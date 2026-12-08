@@ -1890,7 +1890,8 @@ impl GtApp {
     /// Captura de tela automatizada para documentação/testes:
     /// `GT_SCREENSHOT=/tmp/x.png GT_SCENE=props|ops|search|prefs|about|light GTFiles [pasta]`.
     /// Teste de cópia reproduzível: `GT_SCENE=copy GT_COPY_SRC=<origem> GT_COPY_DST=<pasta destino>`
-    /// copia pelo mesmo caminho do "Colar", imprime o tempo de parede e captura a tela ao terminar.
+    /// copia pelo mesmo caminho do "Colar", imprime o tempo de parede e captura a tela ao terminar
+    /// (`GT_SCENE=delete GT_DELETE=<pasta>` faz o mesmo com a exclusão definitiva).
     fn automation(&mut self, ctx: &egui::Context) {
         let Ok(out) = std::env::var("GT_SCREENSHOT") else { return };
         let scene = std::env::var("GT_SCENE").unwrap_or_default();
@@ -1970,6 +1971,13 @@ impl GtApp {
             {
                 self.bench = Some((Instant::now(), None));
                 self.import_paths(vec![PathBuf::from(src)], PathBuf::from(dst), false);
+            }
+            // GT_SCENE=delete + GT_DELETE=<pasta>: exclusão definitiva, a mesma do diálogo confirmado.
+            if scene.contains("delete")
+                && let Ok(path) = std::env::var("GT_DELETE")
+            {
+                self.bench = Some((Instant::now(), None));
+                self.ctrl.start_delete(vec![PathBuf::from(path)]);
             }
             if scene.contains("toast") {
                 self.toast(t!("Cópia concluída — 12.480 arquivos · 18,4 GB em 00:00:07.412", "Copy completed — 12,480 files · 18.4 GB in 00:00:07.412"), ToastKind::Success);
