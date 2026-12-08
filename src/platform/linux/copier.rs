@@ -26,22 +26,58 @@ pub type NativeCopier = LinuxNativeCopier;
 /// - Sparse hole preservation (`SEEK_DATA` / `SEEK_HOLE`)
 /// - `posix_fadvise(POSIX_FADV_DONTNEED)` for >= 1 GiB files (Linux equivalent of unbuffered I/O)
 /// - Nanosecond timestamp (`futimens`), permission (`fchmod`), and `user.*` xattr preservation
-/// - Atomic non-overwriting publish via `renameat2(..., RENAME_NOREPLACE)`
+/// - New files written unnamed (`O_TMPFILE`) and named with `linkat` only when complete; the
+///   classic path (other filesystems, replacing a file) uses a temporary name and `renameat2`
 pub struct LinuxNativeCopier {
     buffer: Vec<u8>,
     /// `false` once `O_TMPFILE` + `linkat` proved unavailable here (filesystem, kernel or no `/proc`).
     #[cfg(target_os = "linux")]
     tmpfile: bool,
+    /// Destination folder of the previous file, still open: the next file of the same folder
+    /// skips opening it again (one `openat2` per folder per worker instead of one per file).
+    #[cfg(target_os = "linux")]
+    dest_dir: Option<File>,
+    #[cfg(target_os = "linux")]
+    dest_dir_path: std::path::PathBuf,
 }
 
 impl LinuxNativeCopier {
     pub fn new() -> Self {
         Self {
             buffer: vec![0u8; FALLBACK_BUF_SIZE],
-            // `linkat` of an unnamed file goes through `/proc/self/fd` (the direct form needs a capability).
+            // `linkat` of an unnamed file: the direct form works for unprivileged processes only on
+            // recent kernels; older ones need the `/proc/self/fd` form, so without `/proc` stay off.
             #[cfg(target_os = "linux")]
             tmpfile: Path::new("/proc/self/fd").is_dir(),
+            #[cfg(target_os = "linux")]
+            dest_dir: None,
+            #[cfg(target_os = "linux")]
+            dest_dir_path: std::path::PathBuf::new(),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn tmpfile_enabled(&self) -> bool {
+        self.tmpfile
+    }
+
+    /// The open destination folder kept by [`Self::keep_dest_dir`], if it is `parent`.
+    #[cfg(target_os = "linux")]
+    pub fn take_dest_dir(&mut self, parent: &Path) -> Option<File> {
+        if self.dest_dir.is_some() && self.dest_dir_path.as_os_str() == parent.as_os_str() {
+            self.dest_dir.take()
+        } else {
+            None
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn keep_dest_dir(&mut self, parent: &Path, dir: File) {
+        if self.dest_dir_path.as_os_str() != parent.as_os_str() {
+            self.dest_dir_path.clear();
+            self.dest_dir_path.push(parent);
+        }
+        self.dest_dir = Some(dir);
     }
 
     /// Copies `src_file` (already opened with `O_RDONLY | O_NOFOLLOW` and locked with `flock`)
@@ -276,16 +312,8 @@ impl LinuxNativeCopier {
                 t!("O arquivo foi truncado durante a cópia.", "The file was truncated during the copy."),
             ));
         }
-
-        // Verify file did not grow past expected_len.
-        let mut probe = [0u8; 1];
-        src_file.seek(SeekFrom::Start(expected_len))?;
-        if src_file.read(&mut probe)? > 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                t!("O arquivo cresceu durante a cópia.", "The file grew during the copy."),
-            ));
-        }
+        // A file that grew meanwhile is caught by the caller, which checks the size on the pinned
+        // descriptor again after the copy (`validate_open_source`).
         Ok(())
     }
 
@@ -382,11 +410,22 @@ impl Default for LinuxNativeCopier {
 }
 
 /// Opens a source regular file without following symlinks and acquires a shared `flock`.
+/// `O_NONBLOCK`: a FIFO swapped in after the scan opens at once (and is then refused by type)
+/// instead of hanging the worker; it changes nothing for regular files.
 pub fn open_source_guarded(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)?;
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|err| match err.raw_os_error() {
+            Some(libc::ELOOP) => io::Error::new(io::ErrorKind::InvalidInput, t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed.")),
+            // With O_NONBLOCK a lease held by another process answers EWOULDBLOCK instead of waiting.
+            Some(libc::EWOULDBLOCK) => io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                t!("O arquivo de origem está bloqueado por outro processo.", "The source file is locked by another process."),
+            ),
+            _ => err,
+        })?;
     // Advisory shared lock prevents cooperative writers while allowing concurrent readers.
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
     if rc != 0 {
@@ -424,9 +463,90 @@ pub fn open_dir_no_symlinks(path: &Path) -> io::Result<Option<File>> {
     };
     if fd < 0 {
         let err = io::Error::last_os_error();
-        return if err.raw_os_error() == Some(libc::ENOSYS) { Ok(None) } else { Err(err) };
+        // ENOSYS: kernel older than 5.6. EPERM: a seccomp profile (old containers) that refuses it.
+        return if matches!(err.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) { Ok(None) } else { Err(err) };
     }
     Ok(Some(unsafe { File::from_raw_fd(fd as libc::c_int) }))
+}
+
+/// Opens folder `dir` for deleting inside it. When `dir` is a selected `root` or lies under one,
+/// the root is opened as usual (its own ancestors may be links, as today) and the rest of the
+/// way is resolved by the kernel with no link and no escape (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`):
+/// a folder swapped for a link after the scan cannot send the deletion elsewhere.
+/// `Ok(None)`: kernel without `openat2`.
+#[cfg(target_os = "linux")]
+pub fn open_dir_beneath(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<Option<File>> {
+    use std::os::fd::FromRawFd;
+    let open_plain = |path: &Path, nofollow: libc::c_int| -> io::Result<File> {
+        let c = path_to_cstring(path)?;
+        let fd = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC | nofollow) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(unsafe { File::from_raw_fd(fd) })
+    };
+    let Some(root) = roots.iter().filter(|r| dir.starts_with(r)).max_by_key(|r| r.as_os_str().len()) else {
+        // Parent of a file selected on its own: opened as today, by its path.
+        return open_plain(dir, 0).map(Some);
+    };
+    let root_fd = open_plain(root, libc::O_NOFOLLOW)?;
+    let rel = dir.strip_prefix(root).unwrap_or(Path::new(""));
+    if rel.as_os_str().is_empty() {
+        return Ok(Some(root_fd));
+    }
+    let c_rel = path_to_cstring(rel)?;
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    how.flags = (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64;
+    how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS;
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            root_fd.as_raw_fd(),
+            c_rel.as_ptr(),
+            &how as *const libc::open_how,
+            std::mem::size_of::<libc::open_how>(),
+        )
+    };
+    if fd < 0 {
+        let err = io::Error::last_os_error();
+        // ENOSYS: kernel older than 5.6. EPERM: a seccomp profile (old containers) that refuses it.
+        return if matches!(err.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) { Ok(None) } else { Err(err) };
+    }
+    Ok(Some(unsafe { File::from_raw_fd(fd as libc::c_int) }))
+}
+
+/// `lstat` of `name` inside `dir`, without resolving the rest of the path again.
+#[cfg(target_os = "linux")]
+pub fn stat_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<libc::stat> {
+    let c_name = CString::new(name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))?;
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatat(dir.as_raw_fd(), c_name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(st)
+}
+
+/// Removes the file `name` inside `dir` (never a folder, never through a link: `unlinkat` acts on the entry).
+#[cfg(target_os = "linux")]
+pub fn unlink_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    let c_name = CString::new(name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))?;
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), c_name.as_ptr(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Creates the folder `name` inside `dir` (mode 0777 minus umask, like `create_dir`).
+#[cfg(target_os = "linux")]
+pub fn make_dir_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    let c_name = CString::new(name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))?;
+    if unsafe { libc::mkdirat(dir.as_raw_fd(), c_name.as_ptr(), 0o777) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Gives the finished unnamed file its `name` inside `dir`. Atomic, and never replaces an

@@ -924,6 +924,88 @@ fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
 
+/// Entre a varredura e a exclusão: um arquivo trocado por outro de mesmo tamanho e mesma data
+/// fica, e uma pasta trocada por link não leva a apagar nada do outro lado.
+#[test]
+fn test_delete_keeps_swapped_file_and_does_not_follow_swapped_folder() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("apagar");
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::write(root.join("a.txt"), "aaaa").unwrap();
+    fs::write(root.join("b.txt"), "bbbb").unwrap();
+    fs::write(root.join("sub/c.txt"), "cccc").unwrap();
+    let outside = tmp.path().join("fora");
+    fs::create_dir_all(&outside).unwrap();
+
+    let (root2, outside2) = (root.clone(), outside.clone());
+    let swapped = AtomicBool::new(false);
+    let same_size_and_date = |from: &Path, to: &Path| {
+        let mtime = fs::metadata(from).unwrap().modified().unwrap();
+        fs::write(to, "xxxx").unwrap();
+        File::options().write(true).open(to).unwrap().set_modified(mtime).unwrap();
+    };
+    let res = FileOperationService::delete(
+        std::slice::from_ref(&root),
+        1,
+        1,
+        CancelToken::new(),
+        1,
+        Some(move |p: gt_files::operation_progress::OperationProgress| {
+            if p.phase == OperationPhase::Deleting && !swapped.swap(true, Ordering::SeqCst) {
+                let a = root2.join("a.txt");
+                fs::rename(&a, root2.join("a.old")).unwrap();
+                same_size_and_date(&root2.join("a.old"), &a);
+                same_size_and_date(&root2.join("sub/c.txt"), &outside2.join("c.txt"));
+                fs::rename(root2.join("sub"), root2.join("sub.real")).unwrap();
+                symlink(&outside2, root2.join("sub")).unwrap();
+            }
+        }),
+    );
+    assert!(!root.join("b.txt").exists());
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "xxxx", "o arquivo novo ficou");
+    assert_eq!(fs::read_to_string(outside.join("c.txt")).unwrap(), "xxxx", "nada do outro lado do link");
+    assert!(root.join("sub.real/c.txt").exists());
+    assert!(res.errors.len() >= 2, "{:?}", res.errors);
+}
+
+/// Mover para outra pasta mesclando ("Substituir"): só sai da origem o que foi copiado; um
+/// arquivo criado na origem durante a cópia fica lá.
+#[test]
+fn test_move_merge_keeps_file_created_during_copy() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("origem/pacote");
+    let dst = tmp.path().join("destino");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(dst.join("pacote")).unwrap();
+    for i in 0..20 {
+        fs::write(src.join(format!("f{i}.txt")), format!("dado {i}")).unwrap();
+    }
+    let late = src.join("tardio.txt");
+    let late2 = late.clone();
+    let res = FileOperationService::move_items(
+        std::slice::from_ref(&src),
+        &dst,
+        2,
+        2,
+        CancelToken::new(),
+        1,
+        CopyConflictMode::Replace,
+        Some(move |p: gt_files::operation_progress::OperationProgress| {
+            if p.phase == OperationPhase::Copying && !late2.exists() {
+                fs::write(&late2, "novo").unwrap();
+            }
+        }),
+    );
+    // A pasta de origem não sai (o arquivo novo está nela) e isso é avisado.
+    assert_eq!(res.errors.len(), 1, "{:?}", res.errors);
+    assert!(res.errors[0].contains("origem/pacote"), "{:?}", res.errors);
+    for i in 0..20 {
+        assert_eq!(fs::read_to_string(dst.join(format!("pacote/f{i}.txt"))).unwrap(), format!("dado {i}"));
+        assert!(!src.join(format!("f{i}.txt")).exists());
+    }
+    assert_eq!(fs::read_to_string(&late).unwrap(), "novo");
+}
+
 #[test]
 fn test_folder_statistics_service_workers_and_circular_symlink() {
     let tmp = TempDir::new().unwrap();
