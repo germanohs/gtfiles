@@ -24,7 +24,7 @@ GT Files does not treat a large folder as a queue of one file at a time. Listing
 | **Compute a folder's size** | Up to 32 threads, in the Properties window. |
 | **Several operations at once** | Copies, deletions and compressions run together, each with its own speed, remaining time and thread count on the Operations page. |
 
-The number of copy and delete threads can be set from 1 to 64 in **Configurações → Desempenho** (Settings → Performance), with ready-made profiles for NVMe and for HDD/USB. On Btrfs the program caps the workers on its own, because more threads make the operation slower there.
+The number of copy and delete threads can be set from 1 to 64 in **Settings → Performance**, with presets for NVMe and for HDD/USB. On Btrfs the program caps the workers on its own, because more threads make the operation slower there.
 
 ![Performance section of the Settings page: copy and delete threads and ready-made profiles](docs/images/08_desempenho_threads.png)
 

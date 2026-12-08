@@ -4,7 +4,7 @@
 
 GT Files é um gerenciador de arquivos para Linux (Wayland e X11) escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
 
-Este manual descreve a versão 0.0.1.
+Este manual descreve a versão 0.0.2.
 
 ## Sumário
 

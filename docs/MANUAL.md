@@ -4,9 +4,9 @@
 
 GT Files is a file manager for Linux (Wayland and X11) written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
-This manual describes version 0.0.1.
+This manual describes version 0.0.2.
 
-The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual shows each label as it appears in the Portuguese interface, followed by its meaning in English the first time it is mentioned; in the English interface the wording may differ slightly.
+The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
 ## Contents
 
@@ -67,21 +67,21 @@ Copying and pasting files between GT Files and other file managers (Dolphin, Nau
 
 On the left is the application navigation, with five pages:
 
-- **Explorador** (Explorer): the folders and the files.
-- **Pesquisa** (Search): the advanced search by name, content and dates.
-- **Operações** (Operations): the progress of copies, moves, deletions and compressions.
-- **Configurações** (Settings) and **Sobre** (About), at the bottom.
+- **Explorer**: the folders and the files.
+- **Search**: the advanced search by name, content and dates.
+- **Operations**: the progress of copies, moves, deletions and compressions.
+- **Settings** and **About**, at the bottom.
 
 The navigation adapts to the window width: open with labels in wide windows, icons only in medium windows and hidden behind the menu button in narrow windows.
 
 The Explorer page has these parts:
 
 - **Tabs**, at the top. Each tab is a folder. Open tabs are remembered when the program closes.
-- **Address bar**, with the path in clickable parts. Right-clicking it offers **Copiar caminho** (Copy path) and **Editar endereço** (Edit address).
+- **Address bar**, with the path in clickable parts. Right-clicking it offers **Copy path** and **Edit address**.
 - **Search box**, to the right of the address.
-- **Command bar**: Nova pasta (New folder), Recortar (Cut), Copiar (Copy), Colar (Paste), Renomear (Rename), Excluir (Delete), Compactar (Compress) and Propriedades (Properties). On the right are Pesquisa avançada (Advanced search), Pesquisar também nas subpastas (Also search in subfolders), Mostrar ocultos (Show hidden), Detalhes (Details), Operações em andamento (Operations in progress) and Preferências (Preferences).
-- **Left pane**, with four groups: **Árvore de pastas** (Folder tree, with Início, your home folder, and Sistema de arquivos, the file system root), **Favoritos** (Favorites), **Este computador** (This computer: disks and partitions) and **Rede** (Network). The arrow of each group expands or collapses it.
-- **File list**, with the columns Nome (Name), Modificado em (Modified), Tipo (Type) and Tamanho (Size). Click a column header to sort by it; click again to reverse. Folders always come before files.
+- **Command bar**: New folder, Cut, Copy, Paste, Rename, Delete, Compress and Properties. On the right are Advanced search, Also search in subfolders, Show hidden files, Details, Operations in progress and Settings.
+- **Left pane**, with four groups: **Folder tree** (with Home, your home folder, and File system, the root), **Favorites**, **This computer** (disks and partitions) and **Network**. The arrow of each group expands or collapses it.
+- **File list**, with the columns Name, Date modified, Type and Size. Click a column header to sort by it; click again to reverse. Folders always come before files.
 - **Details pane**, on the right, with information about the selected item and a preview of text files. It appears in wide windows.
 - **Status bar**, at the bottom, with the number of folders and files, the total size, the selection, the time taken to read the folder and the number of threads in use.
 
@@ -93,9 +93,9 @@ The Explorer page has these parts:
 - **Refresh**: `F5`. The selection is kept.
 - **Type an address**: `Ctrl+L`. Besides local paths, the field accepts `smb://server/folder`, `\\server\folder`, `sftp://`, `nfs://`, `ftp://` and `dav://`.
 - **Jump to an item by name**: with the list focused, type the beginning of the name. Repeating the same letter cycles through the items that start with it.
-- **Tabs**: `Ctrl+T` opens a tab on the current folder, `Ctrl+W` closes the tab and `Ctrl+Tab` switches tabs. The context menu of a folder has **Abrir em nova aba** (Open in new tab).
-- **Favorites**: the `+` button of the Favoritos group pins the current folder. In the context menu of a folder, use **Favoritar pasta** (Add folder to favorites) or **Remover dos favoritos** (Remove from favorites).
-- **Show the current folder in the tree**: the button of the Árvore de pastas group.
+- **Tabs**: `Ctrl+T` opens a tab on the current folder, `Ctrl+W` closes the tab and `Ctrl+Tab` switches tabs. The context menu of a folder has **Open in new tab**.
+- **Favorites**: the `+` button of the Favorites group pins the current folder. In the context menu of a folder, use **Add folder to favorites** or **Remove from favorites**.
+- **Show the current folder in the tree**: the button of the Folder tree group.
 - **Hidden files**: `Ctrl+H` shows or hides them.
 
 If a folder no longer exists (it was deleted or the drive was removed), the program warns you and stays where it was.
@@ -113,25 +113,25 @@ If a folder no longer exists (it was deleted or the drive was removed), the prog
 
 ## 5. Copy, move and paste
 
-**Through the clipboard.** `Ctrl+C` copies, `Ctrl+X` cuts and `Ctrl+V` pastes into the current folder. In the context menu of a folder, **Colar dentro desta pasta** (Paste inside this folder) pastes into it without opening it. With a folder of the left pane focused, the same shortcuts act on it.
+**Through the clipboard.** `Ctrl+C` copies, `Ctrl+X` cuts and `Ctrl+V` pastes into the current folder. In the context menu of a folder, **Paste into this folder** pastes into it without opening it. With a folder of the left pane focused, the same shortcuts act on it.
 
 The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way around.
 
-**Choosing the destination.** In the context menu, **Copiar para…** (Copy to…) and **Mover para…** (Move to…) open a folder picker.
+**Choosing the destination.** In the context menu, **Copy to…** and **Move to…** open a folder picker.
 
-**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. Files dragged from another program into the window are copied to the current folder. To take files to another program, use **Arrastar para outro programa…** (Drag to another program…) in the context menu.
+**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. Files dragged from another program into the window are copied to the current folder. To take files to another program, use **Drag to another program…** in the context menu.
 
 **When an item with the same name already exists.** The program asks before starting:
 
-- **Substituir** (Replace) merges the folders and replaces the files with the same name. Anything else at the destination is kept.
-- **Copiar com outro nome** (Copy with another name), or **Manter os dois** (Keep both) when moving, writes the item with a suffix in its name.
-- **Cancelar** (Cancel) does nothing.
+- **Replace** merges the folders and replaces the files with the same name. Anything else at the destination is kept.
+- **Copy with another name**, or **Keep both** when moving, writes the item with a suffix in its name.
+- **Cancel** does nothing.
 
 **How the copy is done.** Every copy has two stages: first the full inventory of the source, then the parallel execution. On Btrfs, XFS and bcachefs disks the program uses block cloning (reflink), which copies without duplicating the data. Dates, permissions, user extended attributes and sparse files are preserved. A file only appears at the destination when it is complete.
 
 **When moving between disks**, the source is only deleted after everything has been copied without errors.
 
-**As administrator.** In folders where your user cannot write, the context menu offers **Copiar para…**, **Mover para…**, **Colar aqui** (Paste here) and **Excluir…** (Delete…) as administrator. The system asks for the password through the Polkit dialog.
+**As administrator.** In folders where your user cannot write, the context menu offers **Copy to…**, **Move to…**, **Paste here** and **Delete…** as administrator. The system asks for the password through the Polkit dialog.
 
 ## 6. Create, rename and delete
 
@@ -155,40 +155,40 @@ Undo acts only on the items of that operation. Deletions cannot be undone.
 
 ## 8. Quick search and advanced search
 
-**Quick search.** `Ctrl+F` goes to the search box. It filters the current folder by name as you type. With **Pesquisar também nas subpastas** turned on, the search walks the subfolders in parallel. `Esc` cancels a search in progress.
+**Quick search.** `Ctrl+F` goes to the search box. It filters the current folder by name as you type. With **Also search in subfolders** turned on, the search walks the subfolders in parallel. `Esc` cancels a search in progress.
 
-**Advanced search.** `Ctrl+Shift+F` or the Pesquisa page. The criteria can be combined:
+**Advanced search.** `Ctrl+Shift+F` or the Search page. The criteria can be combined:
 
-- **Nome** (Name), in three modes: wildcards (`*.rs; *.toml`, with `;` or `,` separating alternatives), boolean (`report AND 2025`, with `AND`, `OR`, `NOT`, quoted phrases and parentheses) or regular expression.
-- **Conteúdo** (Content), in three modes: literal text, boolean or regular expression. The regular expression runs in linear time and does not hang on malicious patterns.
-- **Codificação** (Encoding) of the text: automatic, UTF-8, ISO-8859-1, Windows-1252 or IBM850 (DOS).
-- **Options**: Subpastas (Subfolders), Diferenciar maiúsculas (Match case), Palavra inteira (Whole word), Ocultos (Hidden) and DOCX/XLSX/PPTX/PDF (also searches inside those documents).
+- **Name**, in three modes: wildcards (`*.rs; *.toml`, with `;` or `,` separating alternatives), boolean (`report AND 2025`, with `AND`, `OR`, `NOT`, quoted phrases and parentheses) or regular expression.
+- **Content**, in three modes: literal text, boolean or regular expression. The regular expression runs in linear time and does not hang on malicious patterns.
+- **Encoding** of the text: automatic, UTF-8, ISO-8859-1, Windows-1252 or IBM850 (DOS).
+- **Options**: Subfolders, Match case, Whole word, Hidden files and DOCX/XLSX/PPTX/PDF (also searches inside those documents).
 - **Dates and threads**: ranges for the modified, created and accessed dates, and the number of reading threads.
 
 Binary files (images, videos, executables) are recognized and skipped in the content search.
 
-In the results, the context menu of each row opens the file, opens its folder with the file already selected, or copies the path. **Exportar com linhas…** (Export with lines…) writes the results with the matching lines and **Exportar caminhos…** (Export paths…) writes only the list of files. A search keeps at most 1,000,000 results; above that the program warns that the result is partial.
+In the results, the context menu of each row opens the file, opens its folder with the file already selected, or copies the path. **Export with lines…** writes the results with the matching lines and **Export paths…** writes only the list of files. A search keeps at most 1,000,000 results; above that the program warns that the result is partial.
 
-**Saving the listing of a folder.** In the context menu, **Salvar lista de pastas e arquivos…** (Save list of folders and files…) writes to a text file everything that exists in the folder and its subfolders.
+**Saving the listing of a folder.** In the context menu, **Save list of folders and files…** writes to a text file everything that exists in the folder and its subfolders.
 
 ## 9. Operations and performance
 
-The **Operações** page shows each operation, in progress or finished, with the percentage, the files and bytes already processed, the speed, the files per second, the estimated remaining time and the threads in use. Several operations can run at the same time, and each one can be cancelled. If there are issues (files that could not be copied or deleted), **Ver detalhes…** (See details…) lists each one.
+The **Operations** page shows each operation, in progress or finished, with the percentage, the files and bytes already processed, the speed, the files per second, the estimated remaining time and the threads in use. Several operations can run at the same time, and each one can be cancelled. If there are issues (files that could not be copied or deleted), **View details…** lists each one.
 
-**Configurações → Desempenho (threads de E/S)** (Settings → Performance, I/O threads) has four settings, each from 1 to 64:
+**Settings → Performance (I/O threads)** has four settings, each from 1 to 64:
 
 | Setting | What it does | Default |
 |---|---|---|
-| Cópia: scanners (Copy: scanners) | threads that take the inventory of the source | 32 |
-| Cópia: workers (Copy: workers) | files copied at the same time | 8 |
-| Exclusão: scanners (Delete: scanners) | threads that take the inventory | 32 |
-| Exclusão: workers (Delete: workers) | files deleted at the same time | 8 |
+| Copy: scanners | threads that take the inventory of the source | 32 |
+| Copy: workers | files copied at the same time | 8 |
+| Delete: scanners | threads that take the inventory | 32 |
+| Delete: workers | files deleted at the same time | 8 |
 
-There are three ready-made profiles:
+There are three presets:
 
-- **Padrão** (Default): 32 scanners and 8 workers.
+- **Default**: 32 scanners and 8 workers.
 - **HD/USB**: few threads, for mechanical disks and USB sticks, where too much concurrency gets in the way.
-- **NVMe máximo** (NVMe maximum): scanners and workers at the limit of the processor.
+- **NVMe max**: scanners and workers at the limit of the processor.
 
 On Btrfs disks the program caps the workers on its own (8 for copying and 4 for deleting), because on that file system more threads make the operation slower.
 
@@ -196,21 +196,21 @@ The file [benchmark/README.md](benchmark/README.md) has a measured copy test, co
 
 ## 10. Drives, network and sharing
 
-**Este computador.** The group lists the disks, the partitions and the USB drives, mounted or not. Click an unmounted drive to mount it. The context menu offers **Abrir** (Open), **Abrir em nova aba**, **Desmontar** (Unmount), **Ejetar com segurança** (Eject safely) and **Propriedades**. Encrypted volumes (LUKS) ask for the password, which goes straight to `udisks` and is never written to disk. The button of the group refreshes the list.
+**This computer.** The group lists the disks, the partitions and the USB drives, mounted or not. Click an unmounted drive to mount it. The context menu offers **Open**, **Open in new tab**, **Unmount**, **Safely eject** and **Properties**. Encrypted volumes (LUKS) ask for the password, which goes straight to `udisks` and is never written to disk. The button of the group refreshes the list.
 
-**Rede.** The group shows the computers found on the local network and the saved shortcuts. **Conectar a servidor…** (Connect to server…) opens the connection form for SMB, SFTP, NFS, FTP and WebDAV, with server, folder, user, domain and port. Network shortcuts are remembered, but passwords are not stored.
+**Network.** The group shows the computers found on the local network and the saved shortcuts. **Connect to server…** opens the connection form for SMB, SFTP, NFS, FTP and WebDAV, with server, folder, user, domain and port. Network shortcuts are remembered, but passwords are not stored.
 
-**Sharing a folder.** In the **Propriedades** of a folder, the **Compartilhar** (Share) tab publishes the folder on the local network through Samba: share name, guest access and per-user permission. **Mostrar o status do Samba** (Show Samba status) checks whether the service is installed and running, and **Ver endereços** (See addresses) shows the addresses by which other computers reach the folder.
+**Sharing a folder.** In the **Properties** of a folder, the **Share** tab publishes the folder on the local network through Samba: share name, guest access and per-user permission. **Show Samba status** checks whether the service is installed and running, and **View addresses** shows the addresses by which other computers reach the folder.
 
 ## 11. Compress and extract (7-Zip)
 
-In the context menu of an archive: **Extrair aqui** (Extract here) and **Extrair para pasta com o nome do arquivo** (Extract to a folder named after the archive).
+In the context menu of an archive: **Extract here** and **Extract to a folder named after the file**.
 
-**Compactar…** (Compress…) opens a dialog with the archive name, the format (7z, zip, tar, gz or xz), the level (from Store to Ultra), an optional password and the option to also encrypt the file names. 7-Zip uses all cores.
+**Compress…** opens a dialog with the archive name, the format (7z, zip, tar, gz or xz), the level (from Store to Ultra), an optional password and the option to also encrypt the file names. 7-Zip uses all cores.
 
 ## 12. Properties
 
-`Alt+Enter` or **Propriedades** in the context menu.
+`Alt+Enter` or **Properties** in the context menu.
 
 - **File or folder**: location, size, space taken on disk, created, modified and accessed dates, permissions and owner. For folders, the size and the count of files and folders are computed in parallel, and the computation can be stopped. Symbolic links are not followed and are counted separately.
 - **Several items**: the totals of the selection.
@@ -218,7 +218,7 @@ In the context menu of an archive: **Extrair aqui** (Extract here) and **Extrair
 
 ## 13. Terminal and cargo commands
 
-`Shift+F4` opens the terminal in the current folder. The context menu of a folder has **Abrir no terminal** (Open in terminal) and, in folders with a `Cargo.toml`, the commands `cargo build`, `cargo build --release`, `cargo clean`, `cargo clean` followed by `build --release`, `cargo run`, `cargo run --release`, `cargo check`, `cargo test`, `cargo clippy` and `cargo update`, which run in the terminal with live output. In **Configurações → Menu das pastas: terminal** (Settings → Folder menu: terminal) you choose which items appear.
+`Shift+F4` opens the terminal in the current folder. The context menu of a folder has **Open in terminal** and, in folders with a `Cargo.toml`, the commands `cargo build`, `cargo build --release`, `cargo clean`, `cargo clean` followed by `build --release`, `cargo run`, `cargo run --release`, `cargo check`, `cargo test`, `cargo clippy` and `cargo update`, which run in the terminal with live output. In **Settings → Folder menu: terminal** you choose which items appear.
 
 ## 14. Settings
 
@@ -226,17 +226,17 @@ Every option takes effect immediately, with no Save button.
 
 | Group | Options |
 |---|---|
-| Aparência (Appearance) | light, dark or system theme; language (Portuguese, English or the system's); row height of the list |
-| Painel de detalhes (Details pane) | show or hide the pane on the right |
-| Colunas da lista de arquivos (File list columns) | show or hide Modificado em, Tipo and Tamanho |
-| Janela (Window) | remember position and size; open through X11/XWayland |
-| Desempenho (threads de E/S) (Performance) | copy and delete scanners and workers; ready-made profiles; progress update interval |
-| Pesquisa (Search) | also search in subfolders |
-| Painel esquerdo ao abrir o app (Left pane at startup) | which groups start open |
-| Menu das pastas: terminal (Folder menu: terminal) | which commands appear in the context menu |
-| Arquivo de configuração (Configuration file) | where the preferences are stored |
+| Appearance | light, dark or system theme; language (Portuguese, English or the system's); row height of the list |
+| Details pane | show or hide the pane on the right |
+| File list columns | show or hide Date modified, Type and Size |
+| Window | remember position and size; open through X11/XWayland |
+| Performance (I/O threads) | copy and delete scanners and workers; presets; progress update interval |
+| Search | also search in subfolders |
+| Left pane when the app opens | which groups start open |
+| Folder menu: terminal | which commands appear in the context menu |
+| Configuration file | where the preferences are stored |
 
-About the window position: on Wayland, applications cannot choose their own position. The size is stored by the program. For the position, on KDE Plasma the **Criar regra** (Create rule) button creates a KWin window rule. The alternative is **Abrir via X11/XWayland** (Open through X11/XWayland), which remembers the position but makes the text less sharp at fractional scaling.
+About the window position: on Wayland, applications cannot choose their own position. The size is stored by the program. For the position, on KDE Plasma the **Create rule** button creates a KWin window rule. The alternative is **Open via X11/XWayland**, which remembers the position but makes the text less sharp at fractional scaling.
 
 ## 15. Keyboard shortcuts
 
@@ -267,7 +267,7 @@ The explorer shortcuts only act when the Explorer page is on screen and no dialo
 
 ## 16. Program files
 
-- **Preferences**: `GTFiles.conf`, in the same folder as the executable. In **Configurações → Arquivo de configuração** you can choose the current folder or a folder you enter. If the executable's folder is not writable, `~/.config/gt-files/settings.json` is used. The `GT_CONFIG` environment variable points to another file.
+- **Preferences**: `GTFiles.conf`, in the same folder as the executable. In **Settings → Configuration file** you can choose the current folder or a folder you enter. If the executable's folder is not writable, `~/.config/gt-files/settings.json` is used. The `GT_CONFIG` environment variable points to another file.
 - **Log of unexpected errors**: `~/.local/state/gt-files/last-error.log`.
 - **Menu shortcut**: `~/.local/share/applications/br.gt.Files.desktop`.
 
@@ -278,6 +278,6 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 - Deletion is always permanent. There is no trash.
 - The interface is available in Portuguese and English only. Dates are always shown as day/month/year.
 - Files dragged from another program always land in the current folder, even when dropped on a subfolder.
-- The **Subpastas** option of the advanced search and the **Pesquisar também nas subpastas** button of the quick search are the same preference.
+- The **Subfolders** option of the advanced search and the **Also search in subfolders** button of the quick search are the same preference.
 - On Wayland, remembering the window position depends on a KDE rule or on opening through X11.
 - The program is developed and tested on Linux. The code has a layer for Windows, which is not part of this version.
