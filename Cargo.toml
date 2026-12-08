@@ -63,6 +63,8 @@ winit = { version = "0.30", default-features = false, features = ["x11", "waylan
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_NetworkManagement_WNet",

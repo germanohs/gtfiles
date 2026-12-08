@@ -1,3 +1,6 @@
+// No Windows, o executável de uso (release) não abre uma janela de console junto.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use jiff::ZonedDateTime;
 use std::fs;
 use std::panic;

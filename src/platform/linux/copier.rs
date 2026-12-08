@@ -473,9 +473,20 @@ pub fn open_dir_no_symlinks(path: &Path) -> io::Result<Option<File>> {
 /// the root is opened as usual (its own ancestors may be links, as today) and the rest of the
 /// way is resolved by the kernel with no link and no escape (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`):
 /// a folder swapped for a link after the scan cannot send the deletion elsewhere.
-/// `Ok(None)`: kernel without `openat2`.
+/// `Ok(None)`: kernel without `openat2`. A folder swapped for a link gives the "link skipped" error.
 #[cfg(target_os = "linux")]
 pub fn open_dir_beneath(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<Option<File>> {
+    open_dir_beneath_raw(dir, roots).map_err(|err| {
+        if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::EXDEV)) {
+            io::Error::new(io::ErrorKind::InvalidInput, t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."))
+        } else {
+            err
+        }
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn open_dir_beneath_raw(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<Option<File>> {
     use std::os::fd::FromRawFd;
     let open_plain = |path: &Path, nofollow: libc::c_int| -> io::Result<File> {
         let c = path_to_cstring(path)?;
@@ -536,6 +547,37 @@ pub fn unlink_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Removes the file `name` inside `dir` if it still is the one of the scan (`expected`): same
+/// inode, size and date (a file swapped for another with the same size and date is preserved
+/// too). Never a link, and a read-only file is preserved.
+#[cfg(target_os = "linux")]
+pub fn remove_file_at_checked(dir: &File, name: &std::ffi::OsStr, expected: &FileSnapshot) -> io::Result<()> {
+    let st = stat_at(dir, name)?;
+    if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
+        ));
+    }
+    if st.st_dev != expected.dev
+        || st.st_ino != expected.ino
+        || st.st_size as u64 != expected.len
+        || st.st_mtime != expected.mtime_sec
+        || st.st_mtime_nsec != expected.mtime_nsec
+    {
+        return Err(io::Error::other(
+            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
+        ));
+    }
+    if st.st_mode & 0o200 == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            t!("O arquivo é somente leitura e foi preservado.", "The file is read-only and was preserved."),
+        ));
+    }
+    unlink_at(dir, name)
 }
 
 /// Creates the folder `name` inside `dir` (mode 0777 minus umask, like `create_dir`).

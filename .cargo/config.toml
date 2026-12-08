@@ -7,3 +7,7 @@ rustflags = [
     "-C", "link-arg=-Wl,--gc-sections",
     "-C", "link-arg=-Wl,--icf=safe",
 ]
+
+# Sem depender do instalador do Visual C++ na máquina de quem usa.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

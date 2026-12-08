@@ -23,6 +23,18 @@ pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSna
     }
 }
 
+/// `true` em btrfs: lá cada criação/remoção é uma transação na árvore de metadados e a
+/// localidade (arquivos da mesma pasta juntos, poucas threads na exclusão) é o que rende.
+/// Em ext4/XFS/F2FS o gargalo é a trava por pasta → intercalar pastas e usar muitas threads.
+pub fn is_btrfs(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    unsafe { libc::statfs(c.as_ptr(), &mut st) == 0 && st.f_type as i64 == 0x9123_683E }
+}
+
 /// Volume em que o item está: mover dentro do mesmo volume é só renomear.
 pub fn volume_id(_path: &Path, meta: &fs::Metadata) -> Option<u64> {
     Some(meta.dev())

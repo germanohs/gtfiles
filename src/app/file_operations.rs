@@ -9,7 +9,7 @@ pub use crate::platform::elevation::{
 };
 #[cfg(not(windows))]
 pub use crate::platform::elevation::build_root_move_args;
-pub use crate::platform::fs_ops::{safe_rename, same_path};
+pub use crate::platform::fs_ops::{is_btrfs, safe_rename, same_path};
 
 use crossbeam_channel::{unbounded, RecvTimeoutError};
 use crate::core::operation_progress::{
@@ -17,7 +17,8 @@ use crate::core::operation_progress::{
     OperationResult, ProgressCallback,
 };
 use crate::platform::copier::{
-    cancelled_error, open_source_guarded, rename_noreplace, NativeCopier as LinuxNativeCopier,
+    cancelled_error, make_dir_at, open_dir_beneath, open_dir_no_symlinks, open_source_guarded,
+    publish_tmpfile, remove_file_at_checked, rename_noreplace, NativeCopier as LinuxNativeCopier,
 };
 use crate::platform::fs_ops::{
     atomic_replace, file_mode, file_snapshot_from_metadata, is_link_or_reparse,
@@ -67,29 +68,6 @@ fn interleave_by_parent(files: Vec<PlannedFile>) -> Vec<PlannedFile> {
         }
     }
     out
-}
-
-/// `true` em btrfs: lá cada criação/remoção é uma transação na árvore de metadados e a
-/// localidade (arquivos da mesma pasta juntos, poucas threads na exclusão) é o que rende.
-/// Em ext4/XFS/F2FS o gargalo é a trava por pasta → intercalar pastas e usar muitas threads.
-pub fn is_btrfs(path: &Path) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statfs(c.as_ptr(), &mut st) } == 0 {
-            return st.f_type as i64 == 0x9123_683E;
-        }
-        false
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = path;
-        false
-    }
 }
 
 /// Máximo de mensagens de erro detalhadas mantidas em memória por operação.
@@ -977,7 +955,6 @@ where
     let parent = target.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, t!("Pasta de destino inválida.", "Invalid destination folder."))
     })?;
-    #[cfg(target_os = "linux")]
     if file.existing_target.is_none() && copy_planned_file_unnamed(file, target, parent, copier, cancel, on_written)? {
         return Ok(());
     }
@@ -1005,14 +982,9 @@ where
         let mut src_file = open_source_guarded(&file.source)?;
         validate_open_source(&file.source, &src_file, &file.snapshot)?;
 
-        let opened = copier.copy_to_new_file(
-            &mut src_file,
-            &file.snapshot,
-            &temp,
-            cancel,
-            on_written,
-        )?;
-        temp_created = opened;
+        // Marcado antes: uma cópia que falha no meio ou é cancelada não deixa o temporário para trás.
+        temp_created = true;
+        copier.copy_to_new_file(&mut src_file, &file.snapshot, &temp, cancel, on_written)?;
 
         validate_open_source(&file.source, &src_file, &file.snapshot)?;
         drop(src_file);
@@ -1049,13 +1021,11 @@ where
     result
 }
 
-/// Cria uma pasta de destino cuja mãe já existe (a criação vai nível por nível). No Linux, a mãe é
-/// aberta com recusa de link em qualquer componente e a pasta nasce dentro dela (`mkdirat`): um
-/// link trocado no caminho no meio da operação não leva a criação para outro lugar.
+/// Cria uma pasta de destino cuja mãe já existe (a criação vai nível por nível). A mãe é aberta
+/// com recusa de link em qualquer componente e a pasta nasce dentro dela: um link trocado no
+/// caminho no meio da operação não leva a criação para outro lugar.
 fn create_destination_dir(target: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
     if let (Some(parent), Some(name)) = (target.parent(), target.file_name()) {
-        use crate::platform::copier::{make_dir_at, open_dir_no_symlinks};
         match open_dir_no_symlinks(&normalize_lexical(parent)) {
             Ok(Some(dir)) => {
                 return match make_dir_at(&dir, name) {
@@ -1074,12 +1044,12 @@ fn create_destination_dir(target: &Path) -> io::Result<()> {
         .and_then(|_| validate_destination_path(target, true))
 }
 
-/// Caminho rápido da cópia quando não há arquivo a substituir (Linux). As garantias são as do
-/// caminho comum, cobradas pelo kernel: a pasta de destino é aberta com recusa de link em qualquer
-/// componente (no lugar de um `lstat` por componente, duas vezes por arquivo) e o arquivo nasce
-/// sem nome, só aparecendo pronto e sem nunca substituir outro (no lugar de temporário + renomear).
-/// `Ok(false)`: sem suporte aqui (kernel ou sistema de arquivos); nada foi feito.
-#[cfg(target_os = "linux")]
+/// Caminho rápido da cópia quando não há arquivo a substituir. As garantias são as do caminho
+/// comum, cobradas pelo sistema: a pasta de destino é aberta com recusa de link em qualquer
+/// componente (no lugar de uma consulta por componente, duas vezes por arquivo) e o arquivo só
+/// aparece com o nome final quando está pronto, sem nunca substituir outro. Cada sistema faz isso
+/// do seu jeito, em `platform::copier`.
+/// `Ok(false)`: sem suporte aqui (sistema ou sistema de arquivos); nada foi feito.
 fn copy_planned_file_unnamed<F>(
     file: &PlannedFile,
     target: &Path,
@@ -1091,7 +1061,6 @@ fn copy_planned_file_unnamed<F>(
 where
     F: FnMut(u64) -> Result<(), io::Error>,
 {
-    use crate::platform::copier::{open_dir_no_symlinks, publish_tmpfile};
     let Some(name) = target.file_name() else {
         return Ok(false);
     };
@@ -1107,8 +1076,8 @@ where
         None => match open_dir_no_symlinks(&normalize_lexical(parent)) {
             Ok(Some(dir)) => dir,
             Ok(None) => return Ok(false),
-            // Link no caminho (ELOOP) ou arquivo onde devia haver pasta (ENOTDIR): a conferência por
-            // componente dá a mensagem certa.
+            // Link no caminho ou arquivo onde devia haver pasta: a conferência por componente dá a
+            // mensagem certa.
             Err(err) => return Err(validate_destination_path(target, false).err().unwrap_or(err)),
         },
     };
@@ -1145,18 +1114,17 @@ where
     Ok(true)
 }
 
-/// Apaga os arquivos de uma unidade (todos da mesma pasta). No Linux a pasta é aberta uma vez,
-/// por baixo da seleção e sem seguir link, e cada arquivo é conferido e apagado por nome dentro
-/// dela (`fstatat` + `unlinkat`): sem percorrer o caminho inteiro duas vezes por arquivo.
+/// Apaga os arquivos de uma unidade (todos da mesma pasta). A pasta é aberta uma vez, por baixo
+/// da seleção e sem seguir link, e cada arquivo é conferido e apagado por nome dentro dela, sem
+/// percorrer o caminho inteiro duas vezes por arquivo.
 fn delete_unit(
     unit: &[PlannedFile],
     roots: &[PathBuf],
     cancel: &CancelToken,
     done: &mut dyn FnMut(&PlannedFile, io::Result<()>),
 ) {
-    #[cfg(target_os = "linux")]
     if let Some(parent) = unit.first().and_then(|f| f.source.parent()) {
-        match crate::platform::copier::open_dir_beneath(parent, roots) {
+        match open_dir_beneath(parent, roots) {
             Ok(Some(dir)) => {
                 for file in unit {
                     if cancel.is_cancelled() {
@@ -1168,12 +1136,7 @@ fn delete_unit(
             }
             Ok(None) => {}
             Err(err) => {
-                // Pasta trocada por link (ELOOP/EXDEV) ou sumiu: nenhum arquivo dela é tocado.
-                let err = if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::EXDEV)) {
-                    io::Error::new(io::ErrorKind::InvalidInput, t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."))
-                } else {
-                    err
-                };
+                // Pasta trocada por link ou sumiu: nenhum arquivo dela é tocado.
                 for file in unit {
                     done(file, Err(io::Error::new(err.kind(), err.to_string())));
                 }
@@ -1181,7 +1144,6 @@ fn delete_unit(
             }
         }
     }
-    let _ = roots;
     for file in unit {
         if cancel.is_cancelled() {
             return;
@@ -1190,37 +1152,9 @@ fn delete_unit(
     }
 }
 
-#[cfg(target_os = "linux")]
 fn delete_planned_file_at(dir: &fs::File, file: &PlannedFile) -> io::Result<()> {
-    use crate::platform::copier::{stat_at, unlink_at};
     let name = file.source.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("Nome de origem inválido.", "Invalid source name.")))?;
-    let st = stat_at(dir, name)?;
-    if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
-        ));
-    }
-    let expected = &file.snapshot;
-    // O mesmo arquivo da varredura: mesmo inode, tamanho e data (um arquivo trocado por outro com
-    // o mesmo tamanho e a mesma data também é preservado).
-    if st.st_dev != expected.dev
-        || st.st_ino != expected.ino
-        || st.st_size as u64 != expected.len
-        || st.st_mtime != expected.mtime_sec
-        || st.st_mtime_nsec != expected.mtime_nsec
-    {
-        return Err(io::Error::other(
-            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
-        ));
-    }
-    if st.st_mode & 0o200 == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            t!("O arquivo é somente leitura e foi preservado.", "The file is read-only and was preserved."),
-        ));
-    }
-    unlink_at(dir, name)
+    remove_file_at_checked(dir, name, &file.snapshot)
 }
 
 fn delete_planned_file(file: &PlannedFile) -> io::Result<()> {
@@ -1378,7 +1312,16 @@ fn existing_destination_snapshot(snap: FileSnapshot) -> io::Result<FileSnapshot>
 fn validate_destination_file(file: &PlannedFile) -> io::Result<()> {
     let target = file.target.as_ref().unwrap();
     let current = capture_destination_file(target)?;
-    if file.existing_target != current {
+    // O mesmo arquivo do inventário: identidade, conteúdo e permissão. A data de acesso fica de
+    // fora, porque uma simples leitura por outro programa a muda.
+    let unchanged = match (&file.existing_target, &current) {
+        (None, None) => true,
+        (Some(old), Some(new)) => {
+            (old.dev, old.ino, old.mode) == (new.dev, new.ino, new.mode) && old.matches_content(new)
+        }
+        _ => false,
+    };
+    if !unchanged {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             if file.existing_target.is_none() {

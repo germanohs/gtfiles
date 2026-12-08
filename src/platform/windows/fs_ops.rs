@@ -10,10 +10,9 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileInformationByHandle, MoveFileExW, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_HIDDEN,
-    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    GetDiskFreeSpaceExW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
 
 pub(crate) fn to_wide_null(s: &OsStr) -> Vec<u16> {
@@ -23,20 +22,22 @@ pub(crate) fn to_wide_null(s: &OsStr) -> Vec<u16> {
 /// Converts a path into a NUL-terminated UTF-16 buffer, prepending `\\?\` (or `\\?\UNC\`)
 /// when the path length approaches MAX_PATH so long Windows paths work reliably.
 pub(crate) fn to_wide_long_path(path: &Path) -> Vec<u16> {
-    let raw = path.to_string_lossy();
-    if raw.starts_with("\\\\?\\") || raw.len() < 240 {
+    const SEP: u16 = b'\\' as u16;
+    const VERBATIM: [u16; 4] = [SEP, SEP, b'?' as u16, SEP];
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.starts_with(&VERBATIM) || wide.len() < 240 {
         return to_wide_null(path.as_os_str());
     }
-    let normalized = raw.replace('/', "\\");
-    let extended = if let Some(unc) = normalized.strip_prefix("\\\\") {
-        format!("\\\\?\\UNC\\{unc}")
+    let mut out: Vec<u16> = VERBATIM.to_vec();
+    let rest = if wide.starts_with(&[SEP, SEP]) {
+        out.extend("UNC\\".encode_utf16());
+        &wide[2..]
     } else {
-        format!("\\\\?\\{normalized}")
+        &wide[..]
     };
-    OsStr::new(&extended)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
+    out.extend(rest.iter().map(|&unit| if unit == b'/' as u16 { SEP } else { unit }));
+    out.push(0);
+    out
 }
 
 pub(crate) fn file_id_for_handle(file: &File) -> Option<(u64, u64)> {
@@ -66,7 +67,7 @@ pub fn volume_id(path: &Path, _meta: &fs::Metadata) -> Option<u64> {
     file_id_for_path(path).map(|(volume, _)| volume)
 }
 
-fn windows_filetime_to_unix(ft: u64) -> (i64, i64) {
+pub(crate) fn windows_filetime_to_unix(ft: u64) -> (i64, i64) {
     // Windows FILETIME epoch is 1601-01-01 in 100ns ticks; Unix epoch is 1970-01-01.
     const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
     let ticks = ft.saturating_sub(EPOCH_DIFF_100NS);
@@ -75,9 +76,12 @@ fn windows_filetime_to_unix(ft: u64) -> (i64, i64) {
     (secs, nsecs)
 }
 
-pub fn file_snapshot_from_metadata(path: &Path, meta: &fs::Metadata) -> FileSnapshot {
+/// Sem identificador de arquivo (`dev` = `ino` = 0): no Windows ele só existe com o arquivo
+/// aberto, e abrir cada arquivo da varredura custaria mais que a própria cópia. Quem precisa do
+/// identificador usa `file_snapshot_from_open_file` ou `same_path`.
+pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSnapshot {
     let attrs = meta.file_attributes();
-    let (dev, ino) = file_id_for_path(path).unwrap_or((0, 0));
+    let (dev, ino) = (0, 0);
     let (mtime_sec, mtime_nsec) = windows_filetime_to_unix(meta.last_write_time());
     let (atime_sec, atime_nsec) = windows_filetime_to_unix(meta.last_access_time());
     FileSnapshot {
@@ -119,7 +123,10 @@ pub fn same_path(left: &Path, right: &Path) -> bool {
     {
         return true;
     }
-    if let (Some((ld, li)), Some((rd, ri))) = (file_id_for_path(&l), file_id_for_path(&r)) {
+    // O destino primeiro: numa cópia ele quase nunca existe, e aí a origem nem é aberta.
+    if let Some((rd, ri)) = file_id_for_path(&r)
+        && let Some((ld, li)) = file_id_for_path(&l)
+    {
         return ld == rd && li == ri && (ld != 0 || li != 0);
     }
     false
@@ -153,21 +160,9 @@ pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
     rename_noreplace(source, target)
 }
 
+/// Troca o destino pelo temporário em uma operação só, como o `rename` do Linux.
 pub fn atomic_replace(tmp_path: &Path, target_path: &Path) -> io::Result<()> {
-    let src = to_wide_long_path(tmp_path);
-    let dst = to_wide_long_path(target_path);
-    let ok = unsafe {
-        MoveFileExW(
-            src.as_ptr(),
-            dst.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
+    fs::rename(tmp_path, target_path)
 }
 
 pub fn is_hidden_entry(name: &str, meta: Option<&fs::Metadata>) -> bool {
@@ -179,8 +174,10 @@ pub fn is_hidden_entry(name: &str, meta: Option<&fs::Metadata>) -> bool {
     name.starts_with('.')
 }
 
+/// Link simbólico ou junção (pontos de nova análise que levam a outro lugar). Os outros pontos de
+/// nova análise, como os arquivos na nuvem do OneDrive, são arquivos e pastas comuns para o app.
 pub fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
-    meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    meta.file_type().is_symlink()
 }
 
 pub fn file_mode(meta: &fs::Metadata) -> u32 {
@@ -199,6 +196,11 @@ pub fn set_owner_rw_permissions(path: &Path) {
 
 pub fn hint_sequential_read(_file: &File) {}
 
+/// A ordem e o número de threads do motor mudam em btrfs, que só existe no Linux.
+pub fn is_btrfs(_path: &Path) -> bool {
+    false
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiskSpace {
     pub total: u64,
@@ -212,6 +214,11 @@ impl DiskSpace {
     }
 }
 
-pub fn disk_space(_path: &std::path::Path) -> std::io::Result<DiskSpace> {
-    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
+    let wide = to_wide_long_path(path);
+    let (mut available, mut total, mut free) = (0u64, 0u64, 0u64);
+    if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(DiskSpace { total, free, available })
 }
