@@ -9,8 +9,9 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FileNetworkOpenInformation, FileRenameInformation, NtCreateFile, NtQueryInformationFile,
-    NtSetInformationFile, FILE_NETWORK_OPEN_INFORMATION, FILE_RENAME_INFORMATION,
+    FileInternalInformation, FileNetworkOpenInformation, FileRenameInformation, NtCreateFile,
+    NtQueryInformationFile, NtSetInformationFile, FILE_INTERNAL_INFORMATION,
+    FILE_NETWORK_OPEN_INFORMATION, FILE_RENAME_INFORMATION,
     FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::{
@@ -203,6 +204,30 @@ pub(crate) fn open_info(file: &File) -> io::Result<OpenInfo> {
         return Err(status_error(status));
     }
     Ok(OpenInfo { len: info.EndOfFile as u64, write_time: info.LastWriteTime, attributes: info.FileAttributes })
+}
+
+/// 0 e -1 são os valores que os sistemas de arquivos usam para "sem identificador" (FAT; ReFS
+/// quando o identificador não cabe em 64 bits).
+pub(crate) fn known_file_id(id: u64) -> bool {
+    id != 0 && id != u64::MAX
+}
+
+/// Identificador do arquivo aberto dentro do volume, o mesmo número que a listagem da pasta traz.
+/// `None` onde não há um: aí a conferência fica só com tamanho e data, em vez de recusar um
+/// arquivo que não mudou.
+pub(crate) fn file_id(file: &File) -> Option<u64> {
+    let mut info = FILE_INTERNAL_INFORMATION { IndexNumber: 0 };
+    let mut iosb: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let status = unsafe {
+        NtQueryInformationFile(
+            file.as_raw_handle(),
+            &mut iosb,
+            &mut info as *mut _ as *mut c_void,
+            size_of::<FILE_INTERNAL_INFORMATION>() as u32,
+            FileInternalInformation,
+        )
+    };
+    (status >= 0).then_some(info.IndexNumber as u64).filter(|&id| known_file_id(id))
 }
 
 /// O item aberto é um link simbólico ou uma junção? `attributes` são os do próprio identificador;

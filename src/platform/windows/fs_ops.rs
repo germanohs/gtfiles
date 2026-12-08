@@ -1,18 +1,22 @@
 use crate::platform::windows::copier::rename_noreplace;
-use crate::core::file_snapshot::FileSnapshot;
+use crate::platform::windows::nt;
+use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
 use crate::core::paths::normalize_lexical;
-use std::ffi::OsStr;
+use std::ffi::{c_void, OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-    FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetDiskFreeSpaceExW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, SYNCHRONIZE,
 };
 
 pub(crate) fn to_wide_null(s: &OsStr) -> Vec<u16> {
@@ -221,4 +225,137 @@ pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
         return Err(io::Error::last_os_error());
     }
     Ok(DiskSpace { total, free, available })
+}
+
+/// Retrato de um item selecionado pelo usuário, com o identificador do arquivo (uma abertura a
+/// mais, que só vale a pena para os poucos itens da seleção; a varredura usa `scan_dir`).
+pub fn file_snapshot_with_id(path: &Path, meta: &fs::Metadata) -> FileSnapshot {
+    let mut snapshot = file_snapshot_from_metadata(path, meta);
+    if let Some((_, id)) = file_id_for_path(path)
+        && nt::known_file_id(id)
+    {
+        snapshot.ino = id;
+    }
+    snapshot
+}
+
+/// Lista `dir` para a varredura. O Windows entrega nome, tamanho, datas, atributos e o
+/// identificador de cada arquivo na própria listagem, 64 KiB de itens por chamada: a varredura não
+/// abre nenhum arquivo e ainda assim sabe reconhecer, na hora de apagar, um arquivo que foi
+/// trocado por outro. `each` devolve `false` para parar.
+pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool) -> io::Result<()> {
+    const BLOCK_BYTES: usize = 64 * 1024;
+    const ERROR_NO_MORE_FILES: i32 = 18;
+    /// Links e junções têm este bit na etiqueta; os outros pontos de nova análise são itens comuns.
+    const NAME_SURROGATE_BIT: u32 = 0x2000_0000;
+    /// Onde o nome começa dentro de cada registro da listagem.
+    const NAME_OFFSET: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
+    // Aberta como o `read_dir` do `std` abre (pastas na nuvem continuam sendo preenchidas pelo
+    // provedor ao listar). A troca da pasta por uma junção depois da conferência é barrada adiante:
+    // a exclusão e a cópia abrem cada pasta recusando link em qualquer componente.
+    let handle = fs::OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY | SYNCHRONIZE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)?;
+    // `u64` para o bloco nascer alinhado como os registros pedem.
+    let mut block = vec![0u64; BLOCK_BYTES / 8];
+    let mut class = FileIdBothDirectoryRestartInfo;
+    loop {
+        let ok = unsafe {
+            GetFileInformationByHandleEx(handle.as_raw_handle(), class, block.as_mut_ptr() as *mut c_void, BLOCK_BYTES as u32)
+        };
+        if ok == 0 {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_NO_MORE_FILES) {
+                return Ok(());
+            }
+            // Sistema de arquivos que não entrega a listagem com identificador (alguns de rede):
+            // vale a listagem comum. Só na primeira chamada, antes de qualquer item ser entregue.
+            return if class == FileIdBothDirectoryRestartInfo { scan_dir_plain(dir, each) } else { Err(err) };
+        }
+        class = FileIdBothDirectoryInfo;
+        let mut offset = 0usize;
+        loop {
+            // Um driver de sistema de arquivos com defeito não pode levar a leitura para fora do bloco.
+            let bad_listing = || io::Error::new(io::ErrorKind::InvalidData, "FILE_ID_BOTH_DIR_INFO");
+            if offset % 8 != 0 || offset + size_of::<FILE_ID_BOTH_DIR_INFO>() > BLOCK_BYTES {
+                return Err(bad_listing());
+            }
+            // SAFETY: o registro inteiro está dentro do bloco e alinhado em 8 bytes (conferido
+            // acima); o nome, que vem logo após o registro, é conferido antes de ser lido.
+            let (next, entry) = unsafe {
+                let record = (block.as_ptr() as *const u8).add(offset) as *const FILE_ID_BOTH_DIR_INFO;
+                let info = &*record;
+                if offset + NAME_OFFSET + info.FileNameLength as usize > BLOCK_BYTES {
+                    return Err(bad_listing());
+                }
+                let name = std::slice::from_raw_parts(
+                    std::ptr::addr_of!((*record).FileName) as *const u16,
+                    info.FileNameLength as usize / 2,
+                );
+                let dot = b'.' as u16;
+                let entry = (name != [dot] && name != [dot, dot]).then(|| {
+                    let attrs = info.FileAttributes;
+                    // Em um ponto de nova análise, `EaSize` traz a etiqueta dele.
+                    let kind = if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && info.EaSize & NAME_SURROGATE_BIT != 0 {
+                        EntryKind::Link
+                    } else if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                        EntryKind::Directory
+                    } else {
+                        EntryKind::File
+                    };
+                    let (mtime_sec, mtime_nsec) = windows_filetime_to_unix(info.LastWriteTime as u64);
+                    let (atime_sec, atime_nsec) = windows_filetime_to_unix(info.LastAccessTime as u64);
+                    let id = info.FileId as u64;
+                    let snapshot = FileSnapshot {
+                        dev: 0,
+                        // 0 = sem identificador: a conferência na hora de apagar fica com tamanho e data.
+                        ino: if nt::known_file_id(id) { id } else { 0 },
+                        len: info.EndOfFile as u64,
+                        mtime_sec,
+                        mtime_nsec,
+                        atime_sec,
+                        atime_nsec,
+                        mode: attrs,
+                        read_only: attrs & FILE_ATTRIBUTE_READONLY != 0,
+                    };
+                    ScanEntry { name: OsString::from_wide(name), info: Ok((kind, snapshot)) }
+                });
+                (info.NextEntryOffset as usize, entry)
+            };
+            if let Some(entry) = entry
+                && !each(Ok(entry))
+            {
+                return Ok(());
+            }
+            if next == 0 {
+                break;
+            }
+            offset += next;
+        }
+    }
+}
+
+/// A listagem comum, sem identificador de arquivo.
+fn scan_dir_plain(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry.map(|e| ScanEntry {
+            name: e.file_name(),
+            info: e.metadata().map(|meta| {
+                let kind = if is_link_or_reparse(&meta) {
+                    EntryKind::Link
+                } else if meta.is_dir() {
+                    EntryKind::Directory
+                } else {
+                    EntryKind::File
+                };
+                (kind, file_snapshot_from_metadata(dir, &meta))
+            }),
+        });
+        if !each(entry) {
+            break;
+        }
+    }
+    Ok(())
 }

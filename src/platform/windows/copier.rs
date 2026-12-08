@@ -456,8 +456,11 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
     if nt::is_link(&file, info.attributes)? {
         return Err(link_error());
     }
+    // O mesmo arquivo da varredura: tamanho, data e, quando a varredura o trouxe, o identificador
+    // (um arquivo trocado por outro com o mesmo tamanho e a mesma data também é preservado).
     if info.len != expected.len
         || windows_filetime_to_unix(info.write_time as u64) != (expected.mtime_sec, expected.mtime_nsec)
+        || (expected.ino != 0 && nt::file_id(&file).is_some_and(|id| id != expected.ino))
     {
         return Err(io::Error::other(t!(
             "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",

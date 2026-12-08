@@ -1,5 +1,5 @@
 use crate::platform::linux::copier::rename_noreplace;
-use crate::core::file_snapshot::FileSnapshot;
+use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
 use crate::core::paths::normalize_lexical;
 use std::fs::{self, File};
 use std::io;
@@ -139,4 +139,36 @@ pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
         free: st.f_bfree as u64 * frsize,
         available: st.f_bavail as u64 * frsize,
     })
+}
+
+/// Retrato de um item selecionado pelo usuário, com o identificador do arquivo.
+pub fn file_snapshot_with_id(path: &Path, meta: &fs::Metadata) -> FileSnapshot {
+    file_snapshot_from_metadata(path, meta)
+}
+
+/// Lista `dir` para a varredura: nome, tipo e retrato de cada item (`statx` relativo ao descritor
+/// da pasta, sem resolver o caminho de novo). `each` devolve `false` para parar; um erro ao ler a
+/// própria pasta no meio da listagem chega a `each` como `Err`.
+pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry.map(|e| ScanEntry {
+            name: e.file_name(),
+            info: e.metadata().map(|meta| {
+                let kind = if is_link_or_reparse(&meta) {
+                    EntryKind::Link
+                } else if meta.is_dir() {
+                    EntryKind::Directory
+                } else if meta.is_file() {
+                    EntryKind::File
+                } else {
+                    EntryKind::Other
+                };
+                (kind, file_snapshot_from_metadata(dir, &meta))
+            }),
+        });
+        if !each(entry) {
+            break;
+        }
+    }
+    Ok(())
 }

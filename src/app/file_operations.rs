@@ -1,4 +1,5 @@
 pub use crate::core::file_snapshot::{CopyConflictMode, FileSnapshot};
+use crate::core::file_snapshot::EntryKind;
 pub use crate::core::paths::{
     detect_paste_conflicts, is_filesystem_root, is_same_or_child, normalize_lexical,
     normalize_roots, unique_path,
@@ -21,8 +22,8 @@ use crate::platform::copier::{
     publish_tmpfile, remove_file_at_checked, rename_noreplace, NativeCopier as LinuxNativeCopier,
 };
 use crate::platform::fs_ops::{
-    atomic_replace, file_mode, file_snapshot_from_metadata, is_link_or_reparse,
-    set_owner_rw_permissions, volume_id,
+    atomic_replace, file_mode, file_snapshot_from_metadata, file_snapshot_with_id,
+    is_link_or_reparse, scan_dir, set_owner_rw_permissions, volume_id,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -597,7 +598,7 @@ impl FileOperationService {
                     let record = build_planned_file(
                         source.clone(),
                         target,
-                        &meta,
+                        file_snapshot_with_id(source, &meta),
                         conflict_mode,
                         &roots,
                         DestParent::Unchecked,
@@ -690,35 +691,27 @@ impl FileOperationService {
                             });
                             metrics.found_directory(&src_dir.to_string_lossy());
 
-                            let entries = match fs::read_dir(&src_dir) {
-                                Ok(rd) => rd,
-                                Err(err) => {
-                                    record_error(&src_dir, &err);
-                                    continue;
-                                }
-                            };
-
-                            for entry_res in entries {
+                            // Cada sistema lista a pasta do seu jeito e já entrega tipo e retrato dos itens.
+                            let listed = scan_dir(&src_dir, &mut |entry_res| {
                                 if cancel.is_cancelled() {
-                                    break;
+                                    return false;
                                 }
                                 let entry = match entry_res {
                                     Ok(e) => e,
                                     Err(err) => {
                                         record_error(&src_dir, &err);
-                                        continue;
+                                        return true;
                                     }
                                 };
-                                let entry_path = entry.path();
+                                let entry_path = src_dir.join(&entry.name);
                                 let entry_res: io::Result<()> = (|| {
-                                    // `statx` relativo ao descritor da pasta (sem resolver o caminho de novo).
-                                    let meta = entry.metadata()?;
-                                    reject_symlink(&meta)?;
-                                    let entry_target = tgt_dir
-                                        .as_ref()
-                                        .map(|t| t.join(entry.file_name()));
+                                    let (kind, snapshot) = entry.info?;
+                                    if kind == EntryKind::Link {
+                                        return Err(link_error());
+                                    }
+                                    let entry_target = tgt_dir.as_ref().map(|t| t.join(&entry.name));
 
-                                    if meta.is_dir() {
+                                    if kind == EntryKind::Directory {
                                         // Pasta de destino que não existia: nada abaixo dela existe, e
                                         // as conferências do destino ficam para a criação e a cópia.
                                         let mut absent = tgt_absent;
@@ -740,11 +733,11 @@ impl FileOperationService {
                                         if tx.send(Some((entry_path.clone(), entry_target, absent))).is_err() {
                                             pending.fetch_sub(1, Ordering::AcqRel);
                                         }
-                                    } else if meta.is_file() {
+                                    } else if kind == EntryKind::File {
                                         let record = build_planned_file(
                                             entry_path.clone(),
                                             entry_target,
-                                            &meta,
+                                            snapshot,
                                             conflict_mode,
                                             &roots_arc,
                                             if tgt_absent { DestParent::Absent } else { DestParent::Checked },
@@ -766,6 +759,10 @@ impl FileOperationService {
                                 if let Err(err) = entry_res {
                                     record_error(&entry_path, &err);
                                 }
+                                true
+                            });
+                            if let Err(err) = listed {
+                                record_error(&src_dir, &err);
                             }
                         }
                         if !local_files.is_empty() {
@@ -1197,12 +1194,11 @@ type ScanJob = (PathBuf, Option<PathBuf>, bool);
 fn build_planned_file(
     source: PathBuf,
     target: Option<PathBuf>,
-    meta: &fs::Metadata,
+    snapshot: FileSnapshot,
     conflict_mode: CopyConflictMode,
     roots: &[PathBuf],
     parent: DestParent,
 ) -> io::Result<PlannedFile> {
-    let snapshot = file_snapshot_from_metadata(&source, meta);
     let mut existing_target = None;
     if let Some(ref t) = target {
         let same_path_error = || {
@@ -1393,12 +1389,16 @@ fn probe_destination_leaf(path: &Path, expect_directory: bool) -> io::Result<Opt
     Ok(Some(meta))
 }
 
+fn link_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
+    )
+}
+
 fn reject_symlink(meta: &fs::Metadata) -> io::Result<()> {
     if is_link_or_reparse(meta) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
-        ));
+        return Err(link_error());
     }
     Ok(())
 }

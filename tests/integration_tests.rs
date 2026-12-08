@@ -1000,14 +1000,10 @@ fn test_delete_keeps_swapped_file_and_does_not_follow_swapped_folder() {
         }),
     );
     assert!(!root.join("b.txt").exists());
-    // shortcut: no Windows a varredura ainda não guarda o identificador do arquivo, então um
-    // arquivo trocado por outro de MESMO tamanho e MESMA data não é reconhecido. Sai daqui quando
-    // a varredura do Windows passar a ler o identificador junto com a listagem da pasta.
-    #[cfg(unix)]
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "xxxx", "o arquivo novo ficou");
     assert_eq!(fs::read_to_string(outside.join("c.txt")).unwrap(), "xxxx", "nada do outro lado do link");
     assert!(root.join("sub.real/c.txt").exists());
-    assert!(res.errors.len() >= if cfg!(unix) { 2 } else { 1 }, "{:?}", res.errors);
+    assert!(res.errors.len() >= 2, "{:?}", res.errors);
 }
 
 /// Mover para outra pasta mesclando ("Substituir"): só sai da origem o que foi copiado; um
