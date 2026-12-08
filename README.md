@@ -10,7 +10,7 @@ GT Files does not treat a large folder as a queue of one file at a time. Listing
 
 ![Explorer in the dark theme](docs/images/01_explorador_escuro.png)
 
-> The interface is available in Portuguese and English: it follows the system language and can be changed in Settings → Appearance → Language. The screenshots show it in Portuguese. GT Files was previously called GHS Explorer.
+> The interface is available in Portuguese and English: it follows the system language and can be changed in Settings → Appearance → Language. GT Files was previously called GHS Explorer.
 
 ## What runs in parallel
 

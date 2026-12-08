@@ -10,6 +10,8 @@ O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. List
 
 ![Explorador no tema escuro](docs/images/01_explorador_escuro.png)
 
+> A interface existe em português e inglês: segue o idioma do sistema e pode ser trocada em Configurações → Aparência → Idioma. As capturas de tela mostram a interface em inglês.
+
 ## O que roda em paralelo
 
 | Tarefa | Como o GT Files faz |
