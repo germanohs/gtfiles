@@ -84,11 +84,11 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
         let is_system_root = format!("{letter}:") == sys_drive;
         let short_label = if label.is_empty() {
             match drive_type {
-                DRIVE_REMOVABLE => format!("Unidade removível ({letter}:)"),
-                DRIVE_CDROM => format!("Unidade óptica ({letter}:)"),
+                DRIVE_REMOVABLE => tf!("Unidade removível ({letter}:)", "Removable drive ({letter}:)"),
+                DRIVE_CDROM => tf!("Unidade óptica ({letter}:)", "Optical drive ({letter}:)"),
                 DRIVE_RAMDISK => format!("RAM Disk ({letter}:)"),
-                DRIVE_FIXED => format!("Disco local ({letter}:)"),
-                _ => format!("Unidade ({letter}:)"),
+                DRIVE_FIXED => tf!("Disco local ({letter}:)", "Local disk ({letter}:)"),
+                _ => tf!("Unidade ({letter}:)", "Drive ({letter}:)"),
             }
         } else {
             format!("{label} ({letter}:)")
@@ -105,8 +105,8 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
             format!("{short_label} · {size_txt}")
         };
 
-        let tooltip = format!(
-            "{short_label}\nSistema de arquivos: {}\nCapacidade: {} · Livre: {}",
+        let tooltip = tf!(
+            "{short_label}\nSistema de arquivos: {}\nCapacidade: {} · Livre: {}", "{short_label}\nFile system: {}\nCapacity: {} · Free: {}",
             if fs_type.is_empty() { "—" } else { &fs_type },
             if total_bytes > 0 { format_size(total_bytes) } else { "—".into() },
             if total_bytes > 0 { format_size(free_bytes) } else { "—".into() },
@@ -144,12 +144,12 @@ pub fn mount_block_device(device_path: &Path) -> Result<PathBuf, String> {
     if device_path.is_dir() {
         Ok(device_path.to_path_buf())
     } else {
-        Err("No Windows as unidades locais são montadas automaticamente pelo sistema.".to_string())
+        Err(t!("No Windows as unidades locais são montadas automaticamente pelo sistema.", "On Windows, local drives are mounted automatically by the system.").to_string())
     }
 }
 
 pub fn unlock_and_mount_luks(_device_path: &Path, _passphrase: &str) -> Result<PathBuf, String> {
-    Err("Volumes LUKS são suportados no Linux; no Windows use o desbloqueio BitLocker do sistema.".to_string())
+    Err(t!("Volumes LUKS são suportados no Linux; no Windows use o desbloqueio BitLocker do sistema.", "LUKS volumes are supported on Linux; on Windows use the system's BitLocker unlock.").to_string())
 }
 
 pub fn unmount_block_device(device_path: &Path) -> Result<(), String> {
@@ -172,8 +172,8 @@ pub fn eject_block_device(device_path: &Path, _parent_disk: Option<&Path>) -> Re
         )
     };
     if handle == INVALID_HANDLE_VALUE {
-        return Err(format!(
-            "Não foi possível abrir a unidade {} para ejeção segura.",
+        return Err(tf!(
+            "Não foi possível abrir a unidade {} para ejeção segura.", "Could not open the drive {} for safe ejection.",
             device_path.display()
         ));
     }
@@ -225,10 +225,10 @@ pub fn eject_block_device(device_path: &Path, _parent_disk: Option<&Path>) -> Re
     unsafe { CloseHandle(handle) };
 
     if locked == 0 {
-        return Err("A unidade está em uso por outro processo. Feche os arquivos abertos e tente novamente.".to_string());
+        return Err(t!("A unidade está em uso por outro processo. Feche os arquivos abertos e tente novamente.", "The drive is in use by another process. Close the open files and try again.").to_string());
     }
     if dismounted == 0 && ejected == 0 {
-        return Err("Não foi possível ejetar a unidade com segurança.".to_string());
+        return Err(t!("Não foi possível ejetar a unidade com segurança.", "Could not eject the drive safely.").to_string());
     }
     Ok(())
 }

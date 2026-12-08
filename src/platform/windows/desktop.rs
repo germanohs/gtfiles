@@ -37,8 +37,8 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
         )
     };
     if (rc as isize) <= 32 {
-        return Err(io::Error::other(format!(
-            "Falha ao abrir arquivo com o aplicativo padrão do Windows (código {}).",
+        return Err(io::Error::other(tf!(
+            "Falha ao abrir arquivo com o aplicativo padrão do Windows (código {}).", "Failed to open the file with the default Windows application (code {}).",
             rc as isize
         )));
     }

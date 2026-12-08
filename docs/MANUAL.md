@@ -6,7 +6,7 @@ GT Files is a file manager for Linux (Wayland and X11) written in Rust. It uses 
 
 This manual describes version 0.0.1.
 
-The interface is in Brazilian Portuguese. This manual shows each label as it appears on screen, followed by its meaning in English the first time it is mentioned.
+The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual shows each label as it appears in the Portuguese interface, followed by its meaning in English the first time it is mentioned; in the English interface the wording may differ slightly.
 
 ## Contents
 
@@ -226,7 +226,7 @@ Every option takes effect immediately, with no Save button.
 
 | Group | Options |
 |---|---|
-| Aparência (Appearance) | light, dark or system theme; row height of the list |
+| Aparência (Appearance) | light, dark or system theme; language (Portuguese, English or the system's); row height of the list |
 | Painel de detalhes (Details pane) | show or hide the pane on the right |
 | Colunas da lista de arquivos (File list columns) | show or hide Modificado em, Tipo and Tamanho |
 | Janela (Window) | remember position and size; open through X11/XWayland |
@@ -276,7 +276,7 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 ## 17. Known limits
 
 - Deletion is always permanent. There is no trash.
-- The interface is available in Brazilian Portuguese only.
+- The interface is available in Portuguese and English only. Dates are always shown as day/month/year.
 - Files dragged from another program always land in the current folder, even when dropped on a subfolder.
 - The **Subpastas** option of the advanced search and the **Pesquisar também nas subpastas** button of the quick search are the same preference.
 - On Wayland, remembering the window position depends on a KDE rule or on opening through X11.

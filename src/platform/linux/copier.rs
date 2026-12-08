@@ -214,7 +214,7 @@ impl LinuxNativeCopier {
         if total != expected_len {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "O arquivo foi truncado durante a cópia.",
+                t!("O arquivo foi truncado durante a cópia.", "The file was truncated during the copy."),
             ));
         }
 
@@ -224,7 +224,7 @@ impl LinuxNativeCopier {
         if src_file.read(&mut probe)? > 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "O arquivo cresceu durante a cópia.",
+                t!("O arquivo cresceu durante a cópia.", "The file grew during the copy."),
             ));
         }
         Ok(())
@@ -302,7 +302,7 @@ impl LinuxNativeCopier {
                     if read == 0 {
                         return Err(io::Error::new(
                             io::ErrorKind::UnexpectedEof,
-                            "O arquivo foi truncado durante a cópia.",
+                            t!("O arquivo foi truncado durante a cópia.", "The file was truncated during the copy."),
                         ));
                     }
                     dst_file.write_all(&self.buffer[..read])?;
@@ -335,7 +335,7 @@ pub fn open_source_guarded(path: &Path) -> io::Result<File> {
         if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "O arquivo de origem está bloqueado por outro processo.",
+                t!("O arquivo de origem está bloqueado por outro processo.", "The source file is locked by another process."),
             ));
         }
         // Ignore ENOSYS / EOPNOTSUPP on filesystems without flock support.
@@ -451,9 +451,9 @@ fn copy_user_xattrs(src_fd: libc::c_int, dst_fd: libc::c_int) {
 
 pub fn path_to_cstring(path: &Path) -> io::Result<CString> {
     CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Caminho contém byte nulo."))
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))
 }
 
 pub fn cancelled_error() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "Operação cancelada.")
+    io::Error::new(io::ErrorKind::Interrupted, t!("Operação cancelada.", "Operation canceled."))
 }

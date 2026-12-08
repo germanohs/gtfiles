@@ -224,7 +224,7 @@ Todas as opções valem na hora, sem botão Salvar.
 
 | Grupo | Opções |
 |---|---|
-| Aparência | tema claro, escuro ou o do sistema; altura das linhas da lista |
+| Aparência | tema claro, escuro ou o do sistema; idioma (português, inglês ou o do sistema); altura das linhas da lista |
 | Painel de detalhes | mostrar ou esconder o painel à direita |
 | Colunas da lista de arquivos | mostrar ou esconder Modificado em, Tipo e Tamanho |
 | Janela | lembrar posição e tamanho; abrir via X11/XWayland |
@@ -274,6 +274,7 @@ Atenção: `cargo clean` apaga a pasta `target/` e, com ela, o `GTFiles.conf` qu
 ## 17. Limites conhecidos
 
 - A exclusão é sempre permanente. Não há lixeira.
+- A interface existe só em português e inglês. As datas aparecem sempre como dia/mês/ano.
 - Arquivos arrastados de outro programa caem sempre na pasta atual, mesmo quando soltos sobre uma subpasta.
 - A opção **Subpastas** da pesquisa avançada e o botão **Pesquisar também nas subpastas** da busca rápida são a mesma preferência.
 - No Wayland, lembrar a posição da janela depende de uma regra do KDE ou de abrir via X11.

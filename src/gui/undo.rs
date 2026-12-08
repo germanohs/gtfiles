@@ -23,11 +23,11 @@ pub enum UndoAction {
 impl UndoAction {
     pub fn label(&self) -> String {
         match self {
-            UndoAction::Rename { to, .. } => format!("renomear “{}”", name(to)),
-            UndoAction::CreatedFolder(p) => format!("criar a pasta “{}”", name(p)),
-            UndoAction::CreatedFile(p) => format!("criar o arquivo “{}”", name(p)),
-            UndoAction::Copied { created } => format!("copiar {} item(ns)", created.len()),
-            UndoAction::Moved { items } => format!("mover {} item(ns)", items.len()),
+            UndoAction::Rename { to, .. } => tf!("renomear “{}”", "rename “{}”", name(to)),
+            UndoAction::CreatedFolder(p) => tf!("criar a pasta “{}”", "create the folder “{}”", name(p)),
+            UndoAction::CreatedFile(p) => tf!("criar o arquivo “{}”", "create the file “{}”", name(p)),
+            UndoAction::Copied { created } => tf!("copiar {} item(ns)", "copy {} item(s)", created.len()),
+            UndoAction::Moved { items } => tf!("mover {} item(ns)", "move {} item(s)", items.len()),
         }
     }
 }
@@ -112,7 +112,7 @@ impl GtApp {
 
     pub fn undo_last(&mut self) {
         let Some(action) = self.undo.actions.pop() else {
-            self.toast("Nada para desfazer.", ToastKind::Info);
+            self.toast(t!("Nada para desfazer.", "Nothing to undo."), ToastKind::Info);
             return;
         };
         let label = action.label();
@@ -121,14 +121,14 @@ impl GtApp {
                 .map_err(|e| e.to_string()),
             UndoAction::CreatedFolder(p) => std::fs::remove_dir(&p).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::DirectoryNotEmpty {
-                    "a pasta já não está vazia".to_string()
+                    t!("a pasta já não está vazia", "the folder is no longer empty").to_string()
                 } else {
                     e.to_string()
                 }
             }),
             UndoAction::CreatedFile(p) => match std::fs::metadata(&p) {
                 Ok(m) if m.len() == 0 => std::fs::remove_file(&p).map_err(|e| e.to_string()),
-                Ok(_) => Err("o arquivo já tem conteúdo".to_string()),
+                Ok(_) => Err(t!("o arquivo já tem conteúdo", "the file already has content").to_string()),
                 Err(e) => Err(e.to_string()),
             },
             UndoAction::Copied { created } => {
@@ -146,16 +146,16 @@ impl GtApp {
                     self.ctrl.start_move(paths, origin, crate::app::file_operations::CopyConflictMode::Rename);
                 }
                 self.show_ops_panel();
-                self.toast(format!("Desfazendo: {label}"), ToastKind::Info);
+                self.toast(tf!("Desfazendo: {label}", "Undoing: {label}"), ToastKind::Info);
                 return;
             }
         };
         match res {
             Ok(()) => {
-                self.toast(format!("Desfeito: {label}"), ToastKind::Success);
+                self.toast(tf!("Desfeito: {label}", "Undone: {label}"), ToastKind::Success);
                 self.reload_keep_selection();
             }
-            Err(e) => self.toast(format!("Não foi possível desfazer {label}: {e}"), ToastKind::Error),
+            Err(e) => self.toast(tf!("Não foi possível desfazer {label}: {e}", "Could not undo {label}: {e}"), ToastKind::Error),
         }
     }
 }

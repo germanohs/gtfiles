@@ -144,15 +144,15 @@ impl ExplorerItem {
 
     pub fn type_label(&self) -> String {
         if self.is_symlink && self.is_directory {
-            "Link simbólico (pasta)".to_string()
+            t!("Link simbólico (pasta)", "Symbolic link (folder)").to_string()
         } else if self.is_symlink {
-            "Link simbólico".to_string()
+            t!("Link simbólico", "Symbolic link").to_string()
         } else if self.is_directory {
-            "Pasta de arquivos".to_string()
+            t!("Pasta de arquivos", "File folder").to_string()
         } else if self.extension.is_empty() {
-            "Arquivo".to_string()
+            t!("Arquivo", "File").to_string()
         } else {
-            format!("Arquivo {}", self.extension)
+            tf!("Arquivo {}", "{} file", self.extension)
         }
     }
 
@@ -250,12 +250,12 @@ pub enum SortColumn {
 impl SortColumn {
     pub fn label(self) -> &'static str {
         match self {
-            SortColumn::Name => "Nome",
-            SortColumn::Modified => "Modificado em",
-            SortColumn::Created => "Criado em",
-            SortColumn::Extension => "Extensão",
-            SortColumn::Size => "Tamanho",
-            SortColumn::Location => "Local",
+            SortColumn::Name => t!("Nome", "Name"),
+            SortColumn::Modified => t!("Modificado em", "Date modified"),
+            SortColumn::Created => t!("Criado em", "Date created"),
+            SortColumn::Extension => t!("Extensão", "Extension"),
+            SortColumn::Size => t!("Tamanho", "Size"),
+            SortColumn::Location => t!("Local", "Location"),
         }
     }
 }
@@ -373,7 +373,7 @@ pub fn format_integer(value: u64) -> String {
     for (idx, &b) in bytes.iter().enumerate() {
         let remaining = bytes.len() - idx;
         if idx > 0 && remaining.is_multiple_of(3) {
-            out.push('.');
+            out.push(if crate::i18n::is_en() { ',' } else { '.' });
         }
         out.push(b as char);
     }
@@ -389,10 +389,11 @@ pub fn format_decimal(value: f64, decimals: usize) -> String {
             .parse::<u64>()
             .map(format_integer)
             .unwrap_or_else(|_| digits.to_string());
+        let sep = if crate::i18n::is_en() { '.' } else { ',' };
         if negative {
-            format!("-{grouped},{frac_part}")
+            format!("-{grouped}{sep}{frac_part}")
         } else {
-            format!("{grouped},{frac_part}")
+            format!("{grouped}{sep}{frac_part}")
         }
     } else {
         formatted

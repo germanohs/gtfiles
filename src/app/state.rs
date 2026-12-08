@@ -313,7 +313,7 @@ impl AppState {
             active_tab_index: 0,
             next_tab_id: 2,
             clipboard_paths: Vec::new(),
-            status: "Pronto para explorar".to_string(),
+            status: t!("Pronto para explorar", "Ready to explore").to_string(),
             next_tree_node_id: 1,
             mounted_network_shares: Vec::new(),
             last_storage_signature: 0,
@@ -468,8 +468,8 @@ impl AppState {
     }
 
     pub fn parallel_summary(&self) -> String {
-        format!(
-            "Cópia {}/{} · Exclusão {}/{}",
+        tf!(
+            "Cópia {}/{} · Exclusão {}/{}", "Copy {}/{} · Delete {}/{}",
             self.settings.copy_scanners,
             self.settings.copy_workers,
             self.settings.delete_scanners,
@@ -479,7 +479,7 @@ impl AppState {
 
     pub fn save_settings(&mut self) {
         if let Err(err) = settings_store::save_settings(&mut self.settings) {
-            self.status = format!("Não foi possível salvar preferências: {err}");
+            self.status = tf!("Não foi possível salvar preferências: {err}", "Could not save preferences: {err}");
         }
     }
 

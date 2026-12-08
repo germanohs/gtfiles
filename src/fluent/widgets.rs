@@ -277,14 +277,16 @@ fn paint_switch(ui: &Ui, track: Rect, resp: &Response, on: bool) {
 /// ou desligar algo com efeito imediato. O texto fica à direita do interruptor; num layout da
 /// direita para a esquerda (lado direito de `settings_card`) fica à esquerda, como no Windows.
 pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
-    let (g_on, g_off) = (galley(ui, TOGGLE_ON, font(BODY)), galley(ui, TOGGLE_OFF, font(BODY)));
+    // GT Files: textos do kit nas duas línguas (refazer se o kit for atualizado).
+    let (txt_on, txt_off) = (t!("Ativado", "On"), t!("Desativado", "Off"));
+    let (g_on, g_off) = (galley(ui, txt_on, font(BODY)), galley(ui, txt_off, font(BODY)));
     let text_w = g_on.size().x.max(g_off.size().x); // largura fixa: nada pula ao alternar
     let (rect, mut resp) = ui.allocate_exact_size(vec2(40.0 + SP_M + text_w, CONTROL_H), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let state = if *on { TOGGLE_ON } else { TOGGLE_OFF };
+    let state = if *on { txt_on } else { txt_off };
     resp.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), *on, state));
     if ui.is_rect_visible(rect) {
         let text_left = ui.layout().prefer_right_to_left();
@@ -432,7 +434,7 @@ pub fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Res
     if has_text && enabled {
         let rect = Rect::from_center_size(pos2(resp.rect.right() - 44.0, resp.rect.center().y), Vec2::splat(24.0));
         let clear = ui.interact(rect, resp.id.with("limpar"), Sense::CLICK);
-        clear.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Limpar"));
+        clear.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("Limpar", "Clear")));
         painter.rect_filled(rect, cr(RADIUS_CONTROL), by_state(&clear, Color32::TRANSPARENT, p.subtle, p.subtle_tertiary));
         cross(&painter, rect.center(), 4.0, fg);
         if clear.clicked() {
@@ -507,7 +509,7 @@ pub fn number_box(
     let (painter, ui_enabled) = control_painter(ui);
     let mut right = field.rect.right() - 4.0;
     // Da direita para a esquerda: diminuir, aumentar (no WinUI o de aumentar vem primeiro).
-    for (up, name) in [(false, "Diminuir"), (true, "Aumentar")] {
+    for (up, name) in [(false, t!("Diminuir", "Decrease")), (true, t!("Aumentar", "Increase"))] {
         let rect = Rect::from_min_max(pos2(right - 32.0, field.rect.top() + 4.0), pos2(right, field.rect.bottom() - 4.0));
         right = rect.left() - 4.0;
         // No limite da faixa o botão fica desabilitado, mas continua recebendo o clique para
@@ -911,7 +913,7 @@ pub fn info_bar(ui: &mut Ui, severity: Severity, title: &str, message: &str, clo
                 });
                 if closable {
                     let (rect, resp) = ui.allocate_exact_size(vec2(38.0, 48.0), Sense::click());
-                    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Fechar"));
+                    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("Fechar", "Close")));
                     let hover = by_state(&resp, Color32::TRANSPARENT, p.subtle, p.subtle_tertiary);
                     let square = Rect::from_center_size(rect.center(), Vec2::splat(32.0));
                     ui.painter().rect_filled(square, cr(RADIUS_CONTROL), hover);

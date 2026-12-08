@@ -45,7 +45,7 @@ pub fn build_ftf_line_segments(
     text: &str,
     matches: &[(usize, usize)],
 ) -> Vec<HighlightedSegment> {
-    let prefix = format!("    Linha {}: ", format_integer(line_number));
+    let prefix = tf!("    Linha {}: ", "    Line {}: ", format_integer(line_number));
     let mut segments = vec![HighlightedSegment {
         text: prefix,
         highlighted: false,

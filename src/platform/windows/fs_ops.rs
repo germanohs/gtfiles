@@ -135,7 +135,7 @@ pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
         }
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            "Já existe um item com esse nome.",
+            t!("Já existe um item com esse nome.", "An item with that name already exists."),
         ));
     }
     rename_noreplace(source, target)

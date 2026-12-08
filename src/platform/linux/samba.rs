@@ -104,23 +104,23 @@ pub fn build_acl(acl: &[(String, ShareAccess)]) -> String {
 pub fn validate_share_name(name: &str) -> Result<(), String> {
     let n = name.trim();
     if n.is_empty() {
-        return Err("Informe o nome do compartilhamento.".into());
+        return Err(t!("Informe o nome do compartilhamento.", "Enter the share name.").into());
     }
     if n.chars().count() > 80 {
-        return Err("O nome pode ter no máximo 80 caracteres.".into());
+        return Err(t!("O nome pode ter no máximo 80 caracteres.", "The name can have at most 80 characters.").into());
     }
     if let Some(c) = n.chars().find(|c| "%<>*?|/\\+=;:\",".contains(*c) || c.is_control()) {
-        return Err(format!("O nome não pode conter o caractere “{c}”."));
+        return Err(tf!("O nome não pode conter o caractere “{c}”.", "The name cannot contain the character “{c}”."));
     }
     if n.eq_ignore_ascii_case("global") || n.eq_ignore_ascii_case("homes") || n.eq_ignore_ascii_case("printers") {
-        return Err(format!("“{n}” é um nome reservado do Samba."));
+        return Err(tf!("“{n}” é um nome reservado do Samba.", "“{n}” is a reserved Samba name."));
     }
     Ok(())
 }
 
 fn net(args: &[&std::ffi::OsStr]) -> Result<String, String> {
     let out = super::samba_setup::run_net_usershare(args)
-        .map_err(|e| format!("Não foi possível executar `net` (instale o pacote samba): {e}"))?;
+        .map_err(|e| tf!("Não foi possível executar `net` (instale o pacote samba): {e}", "Could not run `net` (install the samba package): {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.status.success() {
         Ok(stdout)
@@ -240,7 +240,7 @@ pub fn fix_permissions(issues: &[PermissionIssue]) -> Result<(), String> {
         } else {
             let spec = if i.missing & 0o4 != 0 { "o+rx" } else { "o+x" };
             root_args.extend(["chmod".into(), spec.into(), "--".into(), i.path.as_os_str().to_owned()]);
-            super::elevation::run_pkexec(&root_args, None, "corrigir permissões")?;
+            super::elevation::run_pkexec(&root_args, None, t!("corrigir permissões", "fix permissions"))?;
             root_args.clear();
         }
     }
@@ -250,11 +250,11 @@ pub fn fix_permissions(issues: &[PermissionIssue]) -> Result<(), String> {
 /// Define (ou cria) a senha do usuário no Samba: `pkexec smbpasswd -a -s usuário`.
 pub fn set_samba_password(user: &str, password: &str) -> Result<(), String> {
     if password.contains('\n') {
-        return Err("A senha não pode ter quebra de linha.".into());
+        return Err(t!("A senha não pode ter quebra de linha.", "The password cannot contain a line break.").into());
     }
     let input = format!("{password}\n{password}\n");
     let args: [OsString; 4] = ["smbpasswd".into(), "-a".into(), "-s".into(), user.into()];
-    super::elevation::run_pkexec(&args, Some(input.as_bytes()), "definir a senha do Samba")
+    super::elevation::run_pkexec(&args, Some(input.as_bytes()), t!("definir a senha do Samba", "set the Samba password"))
 }
 
 /// Endereços pelos quais o compartilhamento é acessado na rede.
@@ -286,7 +286,7 @@ fn local_ipv4() -> Vec<String> {
 pub fn samba_status() -> Vec<(String, String, bool)> {
     let mut rows = Vec::new();
     let installed = Command::new("net").arg("help").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok();
-    rows.push(("Samba instalado".into(), if installed { "Sim" } else { "Não (instale o pacote samba)" }.into(), installed));
+    rows.push((t!("Samba instalado", "Samba installed").into(), if installed { t!("Sim", "Yes") } else { t!("Não (instale o pacote samba)", "No (install the samba package)") }.into(), installed));
     for svc in ["smb", "nmb"] {
         let st = Command::new("systemctl")
             .args(["is-active", svc])
@@ -294,19 +294,19 @@ pub fn samba_status() -> Vec<(String, String, bool)> {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or_default();
         let ok = st == "active";
-        let label = if svc == "smb" { "Serviço de arquivos (smb)" } else { "Nomes NetBIOS (nmb)" };
+        let label = if svc == "smb" { t!("Serviço de arquivos (smb)", "File service (smb)") } else { t!("Nomes NetBIOS (nmb)", "NetBIOS names (nmb)") };
         let txt = match st.as_str() {
-            "active" => "Em execução".to_string(),
-            "" => "Desconhecido".to_string(),
-            other => format!("Parado ({other})"),
+            "active" => t!("Em execução", "Running").to_string(),
+            "" => t!("Desconhecido", "Unknown").to_string(),
+            other => tf!("Parado ({other})", "Stopped ({other})"),
         };
         // nmb parado não impede o acesso por IP ou nome mDNS.
         rows.push((label.into(), txt, ok || svc == "nmb"));
     }
     let writable = super::samba_setup::can_create_shares();
     rows.push((
-        "Permissão para compartilhar".into(),
-        if writable { "Sim".into() } else { "Não: use “Preparar agora” na aba Compartilhar".into() },
+        t!("Permissão para compartilhar", "Permission to share").into(),
+        if writable { t!("Sim", "Yes").into() } else { t!("Não: use “Preparar agora” na aba Compartilhar", "No: use “Prepare now” on the Share tab").into() },
         writable,
     ));
     let conf = Command::new("testparm").args(["-s", "--parameter-name=usershare allow guests"]).stderr(Stdio::null()).output();
@@ -314,12 +314,12 @@ pub fn samba_status() -> Vec<(String, String, bool)> {
         let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
         if !v.is_empty() {
             let ok = v.eq_ignore_ascii_case("yes");
-            rows.push(("Convidados permitidos (smb.conf)".into(), if ok { "Sim".into() } else { "Não (usershare allow guests = no)".into() }, true));
+            rows.push((t!("Convidados permitidos (smb.conf)", "Guests allowed (smb.conf)").into(), if ok { t!("Sim", "Yes").into() } else { t!("Não (usershare allow guests = no)", "No (usershare allow guests = no)").into() }, true));
         }
     }
     match list_shares() {
-        Ok(s) => rows.push(("Compartilhamentos de usuário".into(), format!("{} ({})", s.len(), s.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")), true)),
-        Err(e) => rows.push(("Compartilhamentos de usuário".into(), e, false)),
+        Ok(s) => rows.push((t!("Compartilhamentos de usuário", "User shares").into(), format!("{} ({})", s.len(), s.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")), true)),
+        Err(e) => rows.push((t!("Compartilhamentos de usuário", "User shares").into(), e, false)),
     }
     rows
 }
@@ -330,11 +330,11 @@ pub fn samba_connections() -> Result<String, String> {
         .args(["smbstatus", "--shares"])
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Não foi possível iniciar o pkexec: {e}"))?;
+        .map_err(|e| tf!("Não foi possível iniciar o pkexec: {e}", "Could not start pkexec: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else if matches!(out.status.code(), Some(126) | Some(127)) {
-        Err("Autenticação administrativa cancelada.".into())
+        Err(t!("Autenticação administrativa cancelada.", "Administrative authentication canceled.").into())
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }

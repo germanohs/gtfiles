@@ -77,6 +77,7 @@ pub(crate) fn running_on_x11(prefer_x11: bool) -> bool {
 pub fn run() -> eframe::Result {
     desktop::install_desktop_integration();
     let settings = crate::app::settings_store::load_settings();
+    crate::i18n::set(settings.language.lang());
     let title = format!(
         "{} · {}",
         build_info::APP_NAME,

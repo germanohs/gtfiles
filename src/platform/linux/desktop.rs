@@ -41,7 +41,7 @@ pub fn list_mounted_volumes() -> Vec<MountedVolume> {
     let mut seen = HashSet::new();
 
     volumes.push(MountedVolume {
-        name: "Sistema de arquivos (/)".to_string(),
+        name: t!("Sistema de arquivos (/)", "File system (/)").to_string(),
         mount_point: PathBuf::from("/"),
         fs_type: "root".to_string(),
     });
@@ -280,7 +280,7 @@ pub fn launch_app_with_file(app: &InstalledApp, file_path: &Path) -> io::Result<
     if cmd_bin.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "Executável não definido para este aplicativo.",
+            t!("Executável não definido para este aplicativo.", "No executable defined for this application."),
         ));
     }
     Command::new(cmd_bin)

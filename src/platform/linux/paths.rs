@@ -34,7 +34,7 @@ pub fn xdg_data_home() -> PathBuf {
 
 pub fn default_places() -> Vec<Place> {
     vec![Place {
-        name: "Início".to_string(),
+        name: t!("Início", "Home").to_string(),
         path: home_dir(),
         icon_name: "user-home-symbolic".to_string(),
     }]

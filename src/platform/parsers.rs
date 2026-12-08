@@ -249,23 +249,23 @@ fn collect_lsblk_device(
         .map(|p| PathBuf::from(format!("/dev/{p}")));
 
     let status_line = match (&mount_point, is_encrypted) {
-        (Some(mp), _) => format!("Montado em: {}", mp.display()),
-        (None, true) => "Volume criptografado (LUKS) — clique para desbloquear e montar".into(),
-        (None, false) => "Não montado — clique para montar".into(),
+        (Some(mp), _) => tf!("Montado em: {}", "Mounted at: {}", mp.display()),
+        (None, true) => t!("Volume criptografado (LUKS) — clique para desbloquear e montar", "Encrypted volume (LUKS) — click to unlock and mount").into(),
+        (None, false) => t!("Não montado — clique para montar", "Not mounted — click to mount").into(),
     };
     let kind_line = if is_removable {
-        "Dispositivo removível / USB"
+        t!("Dispositivo removível / USB", "Removable device / USB")
     } else {
-        "Disco / partição local"
+        t!("Disco / partição local", "Local disk / partition")
     };
     let tooltip = if size_txt.is_empty() {
-        format!(
-            "{best_label}\n{kind_line} · {fstype}\nDispositivo: {}\n{status_line}",
+        tf!(
+            "{best_label}\n{kind_line} · {fstype}\nDispositivo: {}\n{status_line}", "{best_label}\n{kind_line} · {fstype}\nDevice: {}\n{status_line}",
             dev_path.display()
         )
     } else {
-        format!(
-            "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDispositivo: {}\n{status_line}",
+        tf!(
+            "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDispositivo: {}\n{status_line}", "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDevice: {}\n{status_line}",
             dev_path.display()
         )
     };

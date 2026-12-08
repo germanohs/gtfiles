@@ -208,7 +208,7 @@ impl FileOperationService {
         let dest_dev = match fs::metadata(&dest) {
             Ok(m) if m.is_dir() => Some(m.dev()),
             Ok(_) => {
-                errors.push(format!("{}: o destino não é uma pasta.", dest.display()));
+                errors.push(tf!("{}: o destino não é uma pasta.", "{}: the destination is not a folder.", dest.display()));
                 None
             }
             Err(err) => {
@@ -224,16 +224,16 @@ impl FileOperationService {
                 }
                 let res: io::Result<bool> = (|| {
                     if is_filesystem_root(&src) {
-                        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Não é permitido mover a raiz de uma unidade."));
+                        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("Não é permitido mover a raiz de uma unidade.", "Moving the root of a drive is not allowed.")));
                     }
                     let meta = fs::symlink_metadata(&src)?;
                     if meta.is_dir() && is_same_or_child(&dest, &src) {
-                        return Err(io::Error::new(io::ErrorKind::InvalidInput, "O destino não pode ser a própria origem nem uma subpasta dela."));
+                        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("O destino não pode ser a própria origem nem uma subpasta dela.", "The destination cannot be the source itself or one of its subfolders.")));
                     }
                     if src.parent() == Some(dest.as_path()) {
-                        return Err(io::Error::new(io::ErrorKind::InvalidInput, "O item já está na pasta de destino."));
+                        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("O item já está na pasta de destino.", "The item is already in the destination folder.")));
                     }
-                    let name = src.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Nome de origem inválido."))?;
+                    let name = src.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("Nome de origem inválido.", "Invalid source name.")))?;
                     let mut target = dest.join(name);
                     let exists = fs::symlink_metadata(&target).is_ok() || reserved.contains(&target);
                     if exists {
@@ -289,10 +289,10 @@ impl FileOperationService {
             if copy_ok {
                 let del_res = Self::run(&slow, None, scanners, workers, cancel.clone(), refresh_interval_seconds, CopyConflictMode::Rename, cb.clone());
                 cancelled = del_res.cancelled;
-                errors.extend(del_res.errors.into_iter().map(|e| format!("(origem não removida) {e}")));
+                errors.extend(del_res.errors.into_iter().map(|e| tf!("(origem não removida) {e}", "(source not removed) {e}")));
                 final_progress.errors += del_res.final_progress.errors;
             } else if !cancelled {
-                errors.push("A cópia teve ocorrências: as origens foram mantidas intactas (nada foi apagado).".to_string());
+                errors.push(t!("A cópia teve ocorrências: as origens foram mantidas intactas (nada foi apagado).", "The copy had issues: the sources were kept intact (nothing was deleted).").to_string());
             }
         }
 
@@ -359,7 +359,7 @@ impl FileOperationService {
             ) {
                 Err(_) if cancel.is_cancelled() => cancelled = true,
                 Err(err) => {
-                    record_error(Path::new("Operação"), &err);
+                    record_error(Path::new(t!("Operação", "Operation")), &err);
                 }
                 Ok(mut plan) => {
                     // STRICT STAGE BARRIER: no destination folder, temp file, or delete occurs before here.
@@ -481,7 +481,7 @@ impl FileOperationService {
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.",
+                    t!("O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.", "The destination matches a selected source or is inside it. The source was preserved; use Copy with another name."),
                 ));
             }
             Ok(())
@@ -495,7 +495,7 @@ impl FileOperationService {
                 if is_filesystem_root(source) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "Selecione uma pasta dentro da unidade, não a raiz do sistema de arquivos.",
+                        t!("Selecione uma pasta dentro da unidade, não a raiz do sistema de arquivos.", "Select a folder inside the drive, not the root of the file system."),
                     ));
                 }
                 let meta = fs::symlink_metadata(source)?;
@@ -505,17 +505,17 @@ impl FileOperationService {
                     if is_dir && is_same_or_child(dest, source) {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
-                            "O destino não pode ser a própria origem nem uma subpasta dela.",
+                            t!("O destino não pode ser a própria origem nem uma subpasta dela.", "The destination cannot be the source itself or one of its subfolders."),
                         ));
                     }
                     let file_name = source.file_name().ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidInput, "Nome de origem inválido.")
+                        io::Error::new(io::ErrorKind::InvalidInput, t!("Nome de origem inválido.", "Invalid source name."))
                     })?;
                     let candidate = dest.join(file_name);
                     if conflict_mode == CopyConflictMode::Replace && same_path(source, &candidate) {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
-                            "A origem e o destino são o mesmo caminho. Use Copiar com outro nome para criar uma cópia.",
+                            t!("A origem e o destino são o mesmo caminho. Use Copiar com outro nome para criar uma cópia.", "The source and the destination are the same path. Use Copy with another name to create a copy."),
                         ));
                     }
                     protect_selected_source(&candidate)?;
@@ -541,7 +541,7 @@ impl FileOperationService {
                     if !meta.is_file() {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
-                            "Arquivo especial (FIFO/socket/dispositivo) ignorado.",
+                            t!("Arquivo especial (FIFO/socket/dispositivo) ignorado.", "Special file (FIFO/socket/device) skipped."),
                         ));
                     }
                     let record = build_planned_file(
@@ -674,7 +674,7 @@ impl FileOperationService {
                                             {
                                                 return Err(io::Error::new(
                                                     io::ErrorKind::InvalidInput,
-                                                    "O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.",
+                                                    t!("O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.", "The destination matches a selected source or is inside it. The source was preserved; use Copy with another name."),
                                                 ));
                                             }
                                             validate_destination_path(t, true)?;
@@ -699,7 +699,7 @@ impl FileOperationService {
                                     } else {
                                         return Err(io::Error::new(
                                             io::ErrorKind::InvalidInput,
-                                            "Arquivo especial (FIFO/socket/dispositivo) ignorado.",
+                                            t!("Arquivo especial (FIFO/socket/dispositivo) ignorado.", "Special file (FIFO/socket/device) skipped."),
                                         ));
                                     }
                                     Ok(())
@@ -885,10 +885,10 @@ where
     F: FnMut(u64) -> Result<(), io::Error>,
 {
     let target = file.target.as_ref().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "Destino ausente para cópia.")
+        io::Error::new(io::ErrorKind::InvalidInput, t!("Destino ausente para cópia.", "Missing destination for the copy."))
     })?;
     let parent = target.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "Pasta de destino inválida.")
+        io::Error::new(io::ErrorKind::InvalidInput, t!("Pasta de destino inválida.", "Invalid destination folder."))
     })?;
     let temp = parent.join(format!(".gt-{}.tmp", Uuid::new_v4().simple()));
     let mut temp_created = false;
@@ -902,7 +902,7 @@ where
         if same_path(&file.source, target) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "A origem e o destino do arquivo são o mesmo caminho.",
+                t!("A origem e o destino do arquivo são o mesmo caminho.", "The source and the destination of the file are the same path."),
             ));
         }
         validate_destination_path(target, false)?;
@@ -964,13 +964,13 @@ fn delete_planned_file(file: &PlannedFile) -> io::Result<()> {
     let current = file_snapshot_from_metadata(&file.source, &meta);
     if !current.matches_content(&file.snapshot) {
         return Err(io::Error::other(
-            "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
+            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
         ));
     }
     if current.is_read_only() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "O arquivo é somente leitura e foi preservado.",
+            t!("O arquivo é somente leitura e foi preservado.", "The file is read-only and was preserved."),
         ));
     }
     fs::remove_file(&file.source)
@@ -989,7 +989,7 @@ fn build_planned_file(
         if same_path(&source, t) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "A origem e o destino do arquivo são o mesmo caminho.",
+                t!("A origem e o destino do arquivo são o mesmo caminho.", "The source and the destination of the file are the same path."),
             ));
         }
         if conflict_mode == CopyConflictMode::Replace
@@ -997,7 +997,7 @@ fn build_planned_file(
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.",
+                t!("O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.", "The destination matches a selected source or is inside it. The source was preserved; use Copy with another name."),
             ));
         }
         validate_destination_path(t, false)?;
@@ -1020,7 +1020,7 @@ fn validate_source_path(path: &Path, expected: &FileSnapshot) -> io::Result<()> 
     let current = file_snapshot_from_metadata(path, &meta);
     if !current.matches_content(expected) {
         return Err(io::Error::other(
-            "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
+            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
         ));
     }
     Ok(())
@@ -1031,7 +1031,7 @@ fn validate_open_source(path: &Path, file: &fs::File, expected: &FileSnapshot) -
     let current = file_snapshot_from_metadata(path, &meta);
     if !current.matches_content(expected) {
         return Err(io::Error::other(
-            "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
+            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
         ));
     }
     Ok(())
@@ -1047,14 +1047,14 @@ pub fn capture_destination_file(path: &Path) -> io::Result<Option<FileSnapshot>>
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            "O destino existente é uma pasta, mas a origem é um arquivo.",
+            t!("O destino existente é uma pasta, mas a origem é um arquivo.", "The existing destination is a folder, but the source is a file."),
         ));
     }
     let snap = file_snapshot_from_metadata(path, &meta);
     if snap.is_read_only() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "O arquivo de destino é somente leitura e foi preservado.",
+            t!("O arquivo de destino é somente leitura e foi preservado.", "The destination file is read-only and was preserved."),
         ));
     }
     Ok(Some(snap))
@@ -1067,9 +1067,9 @@ fn validate_destination_file(file: &PlannedFile) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             if file.existing_target.is_none() {
-                "Um arquivo apareceu no destino após o inventário e foi preservado. Atualize a lista e tente novamente."
+                t!("Um arquivo apareceu no destino após o inventário e foi preservado. Atualize a lista e tente novamente.", "A file appeared at the destination after the inventory and was preserved. Refresh the list and try again.")
             } else {
-                "O arquivo de destino foi alterado ou removido após o inventário e foi preservado. Atualize a lista e tente novamente."
+                t!("O arquivo de destino foi alterado ou removido após o inventário e foi preservado. Atualize a lista e tente novamente.", "The destination file was changed or removed after the inventory and was preserved. Refresh the list and try again.")
             },
         ));
     }
@@ -1105,9 +1105,9 @@ pub fn validate_destination_path(path: &Path, expect_directory: bool) -> io::Res
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 if expected_dir {
-                    "Uma pasta de destino coincide com um arquivo existente; o item foi preservado."
+                    t!("Uma pasta de destino coincide com um arquivo existente; o item foi preservado.", "A destination folder matches an existing file; the item was preserved.")
                 } else {
-                    "Um arquivo de destino coincide com uma pasta existente; a pasta foi preservada."
+                    t!("Um arquivo de destino coincide com uma pasta existente; a pasta foi preservada.", "A destination file matches an existing folder; the folder was preserved.")
                 },
             ));
         }
@@ -1119,7 +1119,7 @@ fn reject_symlink(meta: &fs::Metadata) -> io::Result<()> {
     if is_link_or_reparse(meta) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Link ou junção ignorado; não é percorrido.",
+            t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
         ));
     }
     Ok(())

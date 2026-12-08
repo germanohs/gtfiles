@@ -1,3 +1,6 @@
+#[macro_use]
+pub mod i18n;
+
 pub mod app;
 pub mod build_info;
 pub mod core;

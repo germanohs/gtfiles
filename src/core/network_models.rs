@@ -54,7 +54,7 @@ impl NetworkProtocol {
             NetworkProtocol::Nfs => "NFS (Linux / NAS)",
             NetworkProtocol::Ftp => "FTP",
             NetworkProtocol::WebDav => "WebDAV (HTTP)",
-            NetworkProtocol::WebDavs => "WebDAV Seguro (HTTPS)",
+            NetworkProtocol::WebDavs => t!("WebDAV Seguro (HTTPS)", "Secure WebDAV (HTTPS)"),
         }
     }
 
@@ -306,8 +306,8 @@ impl NetworkConnectRequest {
 /// Validates credential fields against line breaks to prevent credentials-file option injection.
 pub fn validate_credential_value(label: &str, value: &str) -> Result<(), String> {
     if value.contains('\n') || value.contains('\r') {
-        return Err(format!(
-            "O campo {label} não pode conter quebras de linha."
+        return Err(tf!(
+            "O campo {label} não pode conter quebras de linha.", "The {label} field cannot contain line breaks."
         ));
     }
     Ok(())

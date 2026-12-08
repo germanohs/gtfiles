@@ -9,7 +9,9 @@ use super::icons as I;
 use crate::fluent;
 use crate::platform::samba::{self, PermissionIssue, ShareAccess, UserShare};
 
-const ACCESS_LABELS: [&str; 4] = ["Sem acesso definido", "Somente leitura", "Controle total", "Negado"];
+fn access_labels() -> [&'static str; 4] {
+    [t!("Sem acesso definido", "No access set"), t!("Somente leitura", "Read only"), t!("Controle total", "Full control"), t!("Negado", "Denied")]
+}
 const ACCESS_W: f32 = 200.0;
 
 fn access_index(a: ShareAccess) -> usize {
@@ -51,7 +53,7 @@ pub struct ShareForm {
     enabled: bool,
     name: String,
     guest_ok: bool,
-    /// (principal, índice em ACCESS_LABELS)
+    /// (principal, índice em `access_labels`)
     rows: Vec<(String, usize)>,
     me: String,
     issues: Vec<PermissionIssue>,
@@ -175,7 +177,7 @@ impl ShareForm {
     /// Instala e configura o que falta (uma autenticação de administrador), em segundo plano.
     fn start_setup(&mut self, apply_after: bool) {
         self.error = None;
-        self.start("Preparando o compartilhamento neste computador…", move || Task::Setup { result: samba::run_setup(), apply_after });
+        self.start(t!("Preparando o compartilhamento neste computador…", "Preparing sharing on this computer…"), move || Task::Setup { result: samba::run_setup(), apply_after });
     }
 
     fn apply(&mut self) {
@@ -194,9 +196,9 @@ impl ShareForm {
         match res {
             Ok(()) => {
                 let msg = if self.enabled {
-                    format!("Pasta compartilhada como “{}”.", self.name.trim())
+                    tf!("Pasta compartilhada como “{}”.", "Folder shared as “{}”.", self.name.trim())
                 } else {
-                    "Compartilhamento removido.".to_string()
+                    t!("Compartilhamento removido.", "Share removed.").to_string()
                 };
                 self.reload();
                 self.notice = Some(msg);
@@ -232,7 +234,7 @@ impl ShareForm {
                 Ok(()) => {
                     self.issues = samba::permission_issues(&self.path);
                     self.error = None;
-                    self.notice = Some("Permissões corrigidas.".into());
+                    self.notice = Some(t!("Permissões corrigidas.", "Permissions fixed.").into());
                 }
                 Err(e) => self.error = Some(e),
             },
@@ -240,7 +242,7 @@ impl ShareForm {
                 Ok(()) => {
                     self.dialog = Dialog::None;
                     self.error = None;
-                    self.notice = Some("Senha do Samba definida.".into());
+                    self.notice = Some(t!("Senha do Samba definida.", "Samba password set.").into());
                 }
                 Err(e) => {
                     if let Dialog::Password { error, .. } = &mut self.dialog {
@@ -254,12 +256,12 @@ impl ShareForm {
                 Ok(()) => {
                     self.setup = samba::setup_problems();
                     if !self.setup.is_empty() {
-                        self.error = Some(format!("O preparo terminou, mas ainda falta: {}.", self.setup.join("; ")));
+                        self.error = Some(tf!("O preparo terminou, mas ainda falta: {}.", "The setup finished, but this is still needed: {}.", self.setup.join("; ")));
                     } else if apply_after {
                         self.apply();
                     } else {
                         self.reload();
-                        self.notice = Some("Este computador está pronto para compartilhar pastas.".into());
+                        self.notice = Some(t!("Este computador está pronto para compartilhar pastas.", "This computer is ready to share folders.").into());
                     }
                 }
                 Err(e) => self.error = Some(e),
@@ -278,12 +280,12 @@ impl ShareForm {
         let busy = self.busy.is_some();
 
         if let Some(e) = self.error.clone()
-            && fluent::info_bar(ui, fluent::Severity::Error, "Não foi possível concluir", &e, true)
+            && fluent::info_bar(ui, fluent::Severity::Error, t!("Não foi possível concluir", "Could not complete"), &e, true)
         {
             self.error = None;
         }
         if let Some(n) = self.notice.clone()
-            && fluent::info_bar(ui, fluent::Severity::Success, "Pronto", &n, true)
+            && fluent::info_bar(ui, fluent::Severity::Success, t!("Pronto", "Done"), &n, true)
         {
             self.notice = None;
         }
@@ -291,16 +293,16 @@ impl ShareForm {
             fluent::info_bar(
                 ui,
                 fluent::Severity::Warning,
-                "Este computador ainda não está pronto para compartilhar",
-                &format!(
-                    "Falta {}. Ao aplicar, isso é feito automaticamente: pede a senha de administrador uma vez e libera o Samba no firewall, se houver um ativo.",
+                t!("Este computador ainda não está pronto para compartilhar", "This computer is not ready to share yet"),
+                &tf!(
+                    "Falta {}. Ao aplicar, isso é feito automaticamente: pede a senha de administrador uma vez e libera o Samba no firewall, se houver um ativo.", "Still needed: {}. When you apply, this is done automatically: it asks for the administrator password once and allows Samba through the firewall, if one is active.",
                     self.setup.join("; ")
                 ),
                 false,
             );
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if fluent::enabled_if(ui, !busy, |ui| fluent::button(ui, fluent::BtnKind::Standard, Some(I::KEY), "Preparar agora (root)")).clicked() {
+                    if fluent::enabled_if(ui, !busy, |ui| fluent::button(ui, fluent::BtnKind::Standard, Some(I::KEY), t!("Preparar agora (root)", "Prepare now (root)"))).clicked() {
                         self.start_setup(false);
                     }
                 });
@@ -309,40 +311,40 @@ impl ShareForm {
         }
         if self.enabled && !self.issues.is_empty() {
             let list: Vec<String> = self.issues.iter().take(4).map(|i| i.path.to_string_lossy().into_owned()).collect();
-            let more = if self.issues.len() > 4 { format!(" e mais {}", self.issues.len() - 4) } else { String::new() };
+            let more = if self.issues.len() > 4 { tf!(" e mais {}", " and {} more", self.issues.len() - 4) } else { String::new() };
             fluent::info_bar(
                 ui,
                 fluent::Severity::Warning,
-                "Esta pasta necessita permissões extras para o compartilhamento funcionar",
-                &format!("Outros usuários e convidados precisam poder entrar em: {}{more}.", list.join(", ")),
+                t!("Esta pasta necessita permissões extras para o compartilhamento funcionar", "This folder needs extra permissions for sharing to work"),
+                &tf!("Outros usuários e convidados precisam poder entrar em: {}{more}.", "Other users and guests need to be able to enter: {}{more}.", list.join(", ")),
                 false,
             );
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let needs_root = self.issues.iter().any(|i| !i.owned_by_me);
-                    let label = if needs_root { "Corrigir permissões (root)" } else { "Corrigir permissões" };
+                    let label = if needs_root { t!("Corrigir permissões (root)", "Fix permissions (root)") } else { t!("Corrigir permissões", "Fix permissions") };
                     if fluent::enabled_if(ui, !busy, |ui| fluent::button(ui, fluent::BtnKind::Standard, Some(I::KEY), label)).clicked() {
                         let issues = self.issues.clone();
-                        self.start("Corrigindo permissões…", move || Task::FixPerms(samba::fix_permissions(&issues)));
+                        self.start(t!("Corrigindo permissões…", "Fixing permissions…"), move || Task::FixPerms(samba::fix_permissions(&issues)));
                     }
                 });
             });
             ui.add_space(8.0);
         }
 
-        fluent::checkbox(ui, &mut self.enabled, "Compartilhar esta pasta com outros computadores na rede local");
+        fluent::checkbox(ui, &mut self.enabled, t!("Compartilhar esta pasta com outros computadores na rede local", "Share this folder with other computers on the local network"));
         ui.add_space(8.0);
 
         let enabled = self.enabled;
         fluent::enabled_if(ui, enabled, |ui| {
             fluent::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(fluent::body("Nome"));
+                    ui.label(fluent::body(t!("Nome", "Name")));
                     ui.add_space(fluent::SP_S);
                     let btn_w = 150.0;
                     let w = (ui.available_width() - btn_w - fluent::SP_S).max(120.0);
-                    fluent::text_box(ui, &mut self.name, "Nome do compartilhamento", w);
-                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::LINK), "Ver endereços").clicked() {
+                    fluent::text_box(ui, &mut self.name, t!("Nome do compartilhamento", "Share name"), w);
+                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::LINK), t!("Ver endereços", "View addresses")).clicked() {
                         self.dialog = Dialog::Addresses(samba::share_addresses(self.name.trim()));
                     }
                 });
@@ -350,18 +352,18 @@ impl ShareForm {
                     ui.label(RichText::new(e).size(12.0).color(p.critical));
                 }
                 ui.add_space(4.0);
-                fluent::checkbox(ui, &mut self.guest_ok, "Permitir que convidados se conectem");
+                fluent::checkbox(ui, &mut self.guest_ok, t!("Permitir que convidados se conectem", "Allow guests to connect"));
                 ui.add_space(8.0);
                 fluent::divider(ui);
                 ui.add_space(4.0);
-                ui.label(fluent::caption("Permissões de acesso"));
+                ui.label(fluent::caption(t!("Permissões de acesso", "Access permissions")));
                 ui.add_space(4.0);
                 let me = self.me.clone();
                 let mut open_pw = false;
                 for (i, (who, acc)) in self.rows.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         ui.set_min_height(fluent::CONTROL_H + 4.0);
-                        let shown = if who == "Everyone" { "Todos (Everyone)" } else { who.as_str() };
+                        let shown = if who == "Everyone" { t!("Todos (Everyone)", "Everyone") } else { who.as_str() };
                         let icon = if who == "Everyone" { I::GLOBE } else { I::USER };
                         // Rótulo com largura fixa: o resto da linha (senha + acesso) vem da direita.
                         let label_w = (ui.available_width() - ACCESS_W - 170.0).max(120.0);
@@ -371,8 +373,8 @@ impl ShareForm {
                             ui.add(egui::Label::new(fluent::body(shown)).truncate());
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            fluent::combo_box(ui, &format!("share-acc-{i}"), acc, &ACCESS_LABELS, ACCESS_W);
-                            if *who == me && fluent::button(ui, fluent::BtnKind::Standard, Some(I::LOCK), "Alterar senha…").clicked() {
+                            fluent::combo_box(ui, &format!("share-acc-{i}"), acc, &access_labels(), ACCESS_W);
+                            if *who == me && fluent::button(ui, fluent::BtnKind::Standard, Some(I::LOCK), t!("Alterar senha…", "Change password…")).clicked() {
                                 open_pw = true;
                             }
                         });
@@ -386,7 +388,7 @@ impl ShareForm {
 
         ui.add_space(8.0);
         let w = ui.available_width();
-        if fluent::button_sized(ui, fluent::BtnKind::Standard, Some(I::INFO), "Mostrar o status do Samba", w).clicked() {
+        if fluent::button_sized(ui, fluent::BtnKind::Standard, Some(I::INFO), t!("Mostrar o status do Samba", "Show Samba status"), w).clicked() {
             self.open_status();
         }
         ui.add_space(12.0);
@@ -394,10 +396,10 @@ impl ShareForm {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let valid = !self.enabled || samba::validate_share_name(&self.name).is_ok();
                 let can = self.dirty() && valid && !busy;
-                if fluent::enabled_if(ui, can, |ui| fluent::button(ui, fluent::BtnKind::Accent, Some(I::CHECK), "Aplicar")).clicked() {
+                if fluent::enabled_if(ui, can, |ui| fluent::button(ui, fluent::BtnKind::Accent, Some(I::CHECK), t!("Aplicar", "Apply"))).clicked() {
                     self.apply();
                 }
-                if fluent::enabled_if(ui, self.dirty() && !busy, |ui| fluent::button(ui, fluent::BtnKind::Standard, None, "Desfazer")).clicked() {
+                if fluent::enabled_if(ui, self.dirty() && !busy, |ui| fluent::button(ui, fluent::BtnKind::Standard, None, t!("Desfazer", "Undo"))).clicked() {
                     self.reload();
                 }
             });
@@ -422,15 +424,15 @@ impl ShareForm {
         match &mut self.dialog {
             Dialog::None => {}
             Dialog::Addresses(addrs) => {
-                let r = fluent::content_dialog(ctx, "Endereços do compartilhamento", None, None, "Fechar", fluent::DialogResult::Close, |ui| {
-                    ui.label(fluent::caption("Use um destes endereços em outro computador da rede:"));
+                let r = fluent::content_dialog(ctx, t!("Endereços do compartilhamento", "Share addresses"), None, None, t!("Fechar", "Close"), fluent::DialogResult::Close, |ui| {
+                    ui.label(fluent::caption(t!("Use um destes endereços em outro computador da rede:", "Use one of these addresses on another computer on the network:")));
                     ui.add_space(8.0);
                     for (label, addr) in addrs.iter() {
                         ui.horizontal(|ui| {
                             ui.add_sized([110.0, 20.0], egui::Label::new(fluent::caption(label)));
                             ui.add(egui::Label::new(fluent::body(addr)).truncate());
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if fluent::icon_button(ui, I::COPY, "Copiar").clicked() {
+                                if fluent::icon_button(ui, I::COPY, t!("Copiar", "Copy")).clicked() {
                                     ui.ctx().copy_text(addr.clone());
                                 }
                             });
@@ -440,16 +442,16 @@ impl ShareForm {
                 close = r.is_some();
             }
             Dialog::Password { user, pw, confirm, error } => {
-                let title = format!("Senha do Samba de {user}");
+                let title = tf!("Senha do Samba de {user}", "Samba password for {user}");
                 let mut submit = false;
-                let r = fluent::content_dialog(ctx, &title, Some("Definir senha"), None, "Cancelar", fluent::DialogResult::Primary, |ui| {
-                    ui.label(fluent::caption("Outros computadores usam esta senha para entrar no compartilhamento. Ela é separada da senha de login. Pede a senha de administrador."));
+                let r = fluent::content_dialog(ctx, &title, Some(t!("Definir senha", "Set password")), None, t!("Cancelar", "Cancel"), fluent::DialogResult::Primary, |ui| {
+                    ui.label(fluent::caption(t!("Outros computadores usam esta senha para entrar no compartilhamento. Ela é separada da senha de login. Pede a senha de administrador.", "Other computers use this password to access the share. It is separate from the login password. Asks for the administrator password.")));
                     ui.add_space(8.0);
-                    ui.label(fluent::body("Nova senha"));
+                    ui.label(fluent::body(t!("Nova senha", "New password")));
                     let w = ui.available_width();
                     fluent::text_field(ui, egui::TextEdit::singleline(pw).password(true).desired_width(w));
                     ui.add_space(6.0);
-                    ui.label(fluent::body("Confirmar senha"));
+                    ui.label(fluent::body(t!("Confirmar senha", "Confirm password")));
                     let r = fluent::text_field(ui, egui::TextEdit::singleline(confirm).password(true).desired_width(w));
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         submit = true;
@@ -462,7 +464,7 @@ impl ShareForm {
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             fluent::progress_ring(ui, None, 16.0);
-                            ui.label(fluent::caption("Aguardando a autenticação de administrador…"));
+                            ui.label(fluent::caption(t!("Aguardando a autenticação de administrador…", "Waiting for administrator authentication…")));
                         });
                     }
                 });
@@ -473,9 +475,9 @@ impl ShareForm {
                 }
                 if submit && !busy {
                     if pw.is_empty() {
-                        *error = Some("Informe a senha.".into());
+                        *error = Some(t!("Informe a senha.", "Enter the password.").into());
                     } else if pw != confirm {
-                        *error = Some("As senhas não conferem.".into());
+                        *error = Some(t!("As senhas não conferem.", "The passwords do not match.").into());
                     } else {
                         *error = None;
                         start_pw = Some((user.clone(), pw.clone()));
@@ -483,7 +485,7 @@ impl ShareForm {
                 }
             }
             Dialog::Status { rows, connections } => {
-                let r = fluent::content_dialog(ctx, "Status do Samba", Some("Ver conexões (root)"), None, "Fechar", fluent::DialogResult::Close, |ui| {
+                let r = fluent::content_dialog(ctx, t!("Status do Samba", "Samba status"), Some(t!("Ver conexões (root)", "View connections (root)")), None, t!("Fechar", "Close"), fluent::DialogResult::Close, |ui| {
                     for (label, value, ok) in rows.iter() {
                         ui.horizontal_top(|ui| {
                             let (icon, col) = if *ok { (I::CHECK_CIRCLE, p.success) } else { (I::WARNING, p.caution) };
@@ -495,8 +497,8 @@ impl ShareForm {
                     match connections {
                         Some(Ok(t)) => {
                             ui.add_space(8.0);
-                            ui.label(fluent::body_strong("Conexões ativas"));
-                            ui.add(egui::Label::new(RichText::new(if t.is_empty() { "Nenhuma." } else { t.as_str() }).monospace().size(11.0)).wrap());
+                            ui.label(fluent::body_strong(t!("Conexões ativas", "Active connections")));
+                            ui.add(egui::Label::new(RichText::new(if t.is_empty() { t!("Nenhuma.", "None.") } else { t.as_str() }).monospace().size(11.0)).wrap());
                         }
                         Some(Err(e)) => {
                             ui.add_space(8.0);
@@ -506,7 +508,7 @@ impl ShareForm {
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 fluent::progress_ring(ui, None, 16.0);
-                                ui.label(fluent::caption("Aguardando a autenticação de administrador…"));
+                                ui.label(fluent::caption(t!("Aguardando a autenticação de administrador…", "Waiting for administrator authentication…")));
                             });
                         }
                         None => {}
@@ -523,17 +525,17 @@ impl ShareForm {
             self.dialog = Dialog::None;
         }
         if let Some((user, pw)) = start_pw {
-            self.start("Definindo a senha do Samba…", move || Task::Password(samba::set_samba_password(&user, &pw)));
+            self.start(t!("Definindo a senha do Samba…", "Setting the Samba password…"), move || Task::Password(samba::set_samba_password(&user, &pw)));
         }
         if start_conn {
-            self.start("Lendo conexões…", || Task::Connections(samba::samba_connections()));
+            self.start(t!("Lendo conexões…", "Reading connections…"), || Task::Connections(samba::samba_connections()));
         }
     }
 }
 
 /// Nome sugerido: o nome da pasta sem caracteres que o Samba não aceita.
 fn default_name(path: &Path) -> String {
-    let base = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Compartilhamento".into());
+    let base = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| t!("Compartilhamento", "Share").into());
     let clean: String = base.chars().filter(|c| !"%<>*?|/\\+=;:\",".contains(*c) && !c.is_control()).take(80).collect();
-    if clean.trim().is_empty() { "Compartilhamento".into() } else { clean.trim().to_string() }
+    if clean.trim().is_empty() { t!("Compartilhamento", "Share").into() } else { clean.trim().to_string() }
 }

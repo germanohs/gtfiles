@@ -142,12 +142,12 @@ impl GtApp {
         });
         let Some(pos) = pos else { return };
         let count = drag.paths.len();
-        let subject = if count == 1 { display_name(&drag.paths[0]) } else { format!("{count} itens") };
+        let subject = if count == 1 { display_name(&drag.paths[0]) } else { tf!("{count} itens", "{count} items") };
         let text = match (kind, hover.as_deref()) {
             (Some(kind), Some(target)) => {
-                let verb = if kind == Transfer::Copy { "Copiar" } else { "Mover" };
+                let verb = if kind == Transfer::Copy { t!("Copiar", "Copy") } else { t!("Mover", "Move") };
                 let dest = display_name(target);
-                if count == 1 { format!("{verb} para {dest}") } else { format!("{verb} {subject} para {dest}") }
+                if count == 1 { tf!("{verb} para {dest}", "{verb} to {dest}") } else { tf!("{verb} {subject} para {dest}", "{verb} {subject} to {dest}") }
             }
             _ => subject,
         };

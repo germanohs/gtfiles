@@ -17,9 +17,13 @@ fn install_panic_hook() {
         let report = format!("{timestamp}\n{info}\n");
         let _ = fs::write(&log_path, &report);
         eprintln!(
-            "O GT Files encontrou um erro inesperado.\nDiagnóstico salvo em: {}\n{}",
-            log_path.display(),
-            report
+            "{}",
+            gt_files::tf!(
+                "O GT Files encontrou um erro inesperado.\nDiagnóstico salvo em: {}\n{}",
+                "GT Files hit an unexpected error.\nDiagnostics saved to: {}\n{}",
+                log_path.display(),
+                report
+            )
         );
         default_hook(info);
     }));
@@ -89,7 +93,7 @@ fn main() {
     #[cfg(feature = "gui")]
     {
         if let Err(err) = gt_files::gui::run() {
-            eprintln!("Falha ao iniciar a interface gráfica: {err}");
+            eprintln!("{}", gt_files::tf!("Falha ao iniciar a interface gráfica: {err}", "Failed to start the graphical interface: {err}"));
             std::process::exit(1);
         }
     }

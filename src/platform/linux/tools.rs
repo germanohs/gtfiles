@@ -28,7 +28,7 @@ pub fn find_7zip_executable() -> io::Result<PathBuf> {
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        "7-Zip não encontrado. Instale o pacote '7zip' ou 'p7zip' no Linux e tente novamente.",
+        t!("7-Zip não encontrado. Instale o pacote '7zip' ou 'p7zip' no Linux e tente novamente.", "7-Zip not found. Install the '7zip' or 'p7zip' package on Linux and try again."),
     ))
 }
 
@@ -56,7 +56,7 @@ pub fn extract_pdf_text(
         Ok(c) => c,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             return Err(PdfExtractError::NotSupported(
-                "A pesquisa em arquivos PDF no Linux requer o utilitário 'pdftotext' (pacote poppler / poppler-utils) instalado."
+                t!("A pesquisa em arquivos PDF no Linux requer o utilitário 'pdftotext' (pacote poppler / poppler-utils) instalado.", "Searching PDF files on Linux requires the 'pdftotext' utility (poppler / poppler-utils package) to be installed.")
                     .to_string(),
             ));
         }
@@ -109,9 +109,9 @@ pub fn extract_pdf_text(
     if !status.success() && raw.is_empty() {
         let reason = err_msg.trim();
         return Err(PdfExtractError::NotSupported(if reason.is_empty() {
-            "Não foi possível extrair texto do arquivo PDF.".to_string()
+            t!("Não foi possível extrair texto do arquivo PDF.", "Could not extract text from the PDF file.").to_string()
         } else {
-            format!("Não foi possível extrair texto do arquivo PDF: {reason}")
+            tf!("Não foi possível extrair texto do arquivo PDF: {reason}", "Could not extract text from the PDF file: {reason}")
         }));
     }
     let text = String::from_utf8_lossy(&raw).into_owned();

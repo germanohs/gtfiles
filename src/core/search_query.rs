@@ -59,8 +59,8 @@ impl DateRange {
         if let (Some(a), Some(b)) = (self.after, self.before)
             && a > b
         {
-            return Err(SearchQueryError(format!(
-                "O período de {label} é inválido: Depois de deve ser anterior ou igual a Antes de."
+            return Err(SearchQueryError(tf!(
+                "O período de {label} é inválido: Depois de deve ser anterior ou igual a Antes de.", "The {label} date range is invalid: the start date must be earlier than or equal to the end date."
             )));
         }
         Ok(*self)
@@ -194,16 +194,16 @@ impl CompiledSearchQuery {
     pub fn compile(request: &SearchRequest) -> Result<Self, SearchQueryError> {
         if !(1..=crate::core::parallel::MAX_PARALLEL).contains(&request.content_workers) {
             return Err(SearchQueryError(
-                format!(
-                    "A quantidade de leitores de conteúdo deve estar entre 1 e {}.",
+                tf!(
+                    "A quantidade de leitores de conteúdo deve estar entre 1 e {}.", "The number of content readers must be between 1 and {}.",
                     crate::core::parallel::MAX_PARALLEL
                 ),
             ));
         }
 
-        let modified = request.modified.validate("modificação")?;
-        let created = request.created.validate("criação")?;
-        let last_accessed = request.last_accessed.validate("último acesso")?;
+        let modified = request.modified.validate(t!("modificação", "modified"))?;
+        let created = request.created.validate(t!("criação", "created"))?;
+        let last_accessed = request.last_accessed.validate(t!("último acesso", "last accessed"))?;
 
         if request.contents_mode == ContentSearchMode::Literal {
             validate_literal(&request.contents_query)?;
@@ -231,7 +231,7 @@ impl CompiledSearchQuery {
                     true,
                 )?),
                 FileNameSearchMode::RegularExpression => {
-                    NameMatcher::Regex(compile_regex(&request.name_query, request.match_case, "nome")?)
+                    NameMatcher::Regex(compile_regex(&request.name_query, request.match_case, t!("nome", "name"))?)
                 }
             }
         };
@@ -267,7 +267,7 @@ impl CompiledSearchQuery {
                 ContentSearchMode::RegularExpression => ContentMatcher::Regex(compile_regex(
                     &request.contents_query,
                     request.match_case,
-                    "conteúdo",
+                    t!("conteúdo", "content"),
                 )?),
             }
         };
@@ -403,12 +403,12 @@ impl CompiledSearchQuery {
 fn validate_literal(text: &str) -> Result<(), SearchQueryError> {
     if text.chars().count() > MAX_LITERAL_CHARACTERS {
         return Err(SearchQueryError(
-            "O texto da pesquisa literal é muito longo (máximo de 32768 caracteres).".to_string(),
+            t!("O texto da pesquisa literal é muito longo (máximo de 32768 caracteres).", "The literal search text is too long (maximum of 32768 characters).").to_string(),
         ));
     }
     if text.contains('\r') || text.contains('\n') {
         return Err(SearchQueryError(
-            "A pesquisa literal deve conter apenas uma linha. Use uma expressão regular para pesquisar quebras de linha."
+            t!("A pesquisa literal deve conter apenas uma linha. Use uma expressão regular para pesquisar quebras de linha.", "The literal search must contain a single line only. Use a regular expression to search for line breaks.")
                 .to_string(),
         ));
     }
@@ -422,8 +422,8 @@ fn compile_regex(pattern: &str, match_case: bool, field: &str) -> Result<Regex, 
         .size_limit(32 * 1024 * 1024)
         .build()
         .map_err(|err| {
-            SearchQueryError(format!(
-                "A expressão regular de {field} é inválida: {err}"
+            SearchQueryError(tf!(
+                "A expressão regular de {field} é inválida: {err}", "The {field} regular expression is invalid: {err}"
             ))
         })
 }
@@ -571,7 +571,7 @@ fn parse_boolean_with_word(
     let chars: Vec<char> = query.chars().collect();
     if chars.len() > MAX_BOOLEAN_CHARACTERS {
         return Err(SearchQueryError(
-            "A pesquisa booleana é muito longa (máximo de 32768 caracteres).".to_string(),
+            t!("A pesquisa booleana é muito longa (máximo de 32768 caracteres).", "The boolean search is too long (maximum of 32768 characters).").to_string(),
         ));
     }
     let mut parser = BooleanParser {
@@ -596,7 +596,7 @@ impl BooleanParser {
     fn parse(&mut self) -> Result<BooleanExpr, SearchQueryError> {
         let expr = self.parse_or()?;
         if self.current.kind != TokenKind::End {
-            return Err(self.error("Termo ou parêntese inesperado"));
+            return Err(self.error(t!("Termo ou parêntese inesperado", "Unexpected term or parenthesis")));
         }
         Ok(expr)
     }
@@ -647,12 +647,12 @@ impl BooleanParser {
             TokenKind::Open => {
                 self.depth += 1;
                 if self.depth > MAX_PAREN_DEPTH {
-                    return Err(self.error("Há parênteses aninhados demais (máximo de 64 níveis)"));
+                    return Err(self.error(t!("Há parênteses aninhados demais (máximo de 64 níveis)", "Too many nested parentheses (maximum of 64 levels)")));
                 }
                 self.advance()?;
                 let inner = self.parse_or()?;
                 if self.current.kind != TokenKind::Close {
-                    return Err(self.error("Falta fechar um parêntese"));
+                    return Err(self.error(t!("Falta fechar um parêntese", "Missing closing parenthesis")));
                 }
                 self.advance()?;
                 self.depth -= 1;
@@ -660,7 +660,7 @@ impl BooleanParser {
             }
             _ => {
                 return Err(self.error(
-                    "Informe uma palavra, uma frase entre aspas ou uma expressão entre parênteses",
+                    t!("Informe uma palavra, uma frase entre aspas ou uma expressão entre parênteses", "Enter a word, a quoted phrase or an expression in parentheses"),
                 ));
             }
         };
@@ -740,7 +740,7 @@ impl BooleanParser {
                 self.pos += 1;
                 if c == '"' {
                     if phrase.is_empty() {
-                        return Err(Self::error_at("A frase entre aspas está vazia", start));
+                        return Err(Self::error_at(t!("A frase entre aspas está vazia", "The quoted phrase is empty"), start));
                     }
                     return Ok(Token {
                         kind: TokenKind::Term,
@@ -758,7 +758,7 @@ impl BooleanParser {
                 }
                 phrase.push(c);
             }
-            return Err(Self::error_at("Falta fechar as aspas da frase", start));
+            return Err(Self::error_at(t!("Falta fechar as aspas da frase", "Missing closing quote for the phrase"), start));
         }
 
         while self.pos < self.chars.len() {
@@ -788,8 +788,8 @@ impl BooleanParser {
     }
 
     fn error_at(message: &str, position: usize) -> SearchQueryError {
-        SearchQueryError(format!(
-            "Pesquisa booleana inválida na posição {}: {message}.",
+        SearchQueryError(tf!(
+            "Pesquisa booleana inválida na posição {}: {message}.", "Invalid boolean search at position {}: {message}.",
             position + 1
         ))
     }

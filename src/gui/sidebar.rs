@@ -100,7 +100,7 @@ impl GtApp {
             if r.clicked() {
                 toggle = true;
             }
-            r.on_hover_text(if collapsed { "Mostrar seção" } else { "Recolher seção" });
+            r.on_hover_text(if collapsed { t!("Mostrar seção", "Show section") } else { t!("Recolher seção", "Collapse section") });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| extra(self, ui));
         });
         ui.add_space(2.0);
@@ -255,27 +255,27 @@ impl GtApp {
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            let show_tree = self.section_header(ui, "arvore", "Árvore de pastas", |app, ui| {
-                if super::app::icon_button_small(ui, I::TREE_STRUCTURE, "Mostrar a pasta atual na árvore").clicked() {
+            let show_tree = self.section_header(ui, "arvore", t!("Árvore de pastas", "Folder tree"), |app, ui| {
+                if super::app::icon_button_small(ui, I::TREE_STRUCTURE, t!("Mostrar a pasta atual na árvore", "Show the current folder in the tree")).clicked() {
                     let cur = app.ctrl.state.current_path.clone();
                     app.reveal_in_tree(&cur);
                 }
             });
             if show_tree {
                 let home = crate::platform::paths::home_dir();
-                self.tree_node(ui, &home, "Início", I::HOUSE, 0, &current, &mut nav);
-                self.tree_node(ui, Path::new("/"), "Sistema de arquivos", I::HARD_DRIVES, 0, &current, &mut nav);
+                self.tree_node(ui, &home, t!("Início", "Home"), I::HOUSE, 0, &current, &mut nav);
+                self.tree_node(ui, Path::new("/"), t!("Sistema de arquivos", "File system"), I::HARD_DRIVES, 0, &current, &mut nav);
             }
 
-            let show_favs = self.section_header(ui, "favoritos", "Favoritos", |app, ui| {
+            let show_favs = self.section_header(ui, "favoritos", t!("Favoritos", "Favorites"), |app, ui| {
                 let fav = app.ctrl.state.is_favorite();
-                if super::app::icon_button_small(ui, if fav { I::X } else { I::PLUS }, if fav { "Remover a pasta atual dos favoritos" } else { "Favoritar a pasta atual" }).clicked() {
+                if super::app::icon_button_small(ui, if fav { I::X } else { I::PLUS }, if fav { t!("Remover a pasta atual dos favoritos", "Remove the current folder from favorites") } else { t!("Favoritar a pasta atual", "Add the current folder to favorites") }).clicked() {
                     app.ctrl.toggle_favorite();
                 }
             });
             let favs = if show_favs { self.ctrl.state.favorites.clone() } else { Vec::new() };
             if favs.is_empty() && show_favs {
-                ui.label(RichText::new("   Use + para fixar a pasta atual").size(11.5).color(p.text_tertiary));
+                ui.label(RichText::new(t!("   Use + para fixar a pasta atual", "   Use + to pin the current folder")).size(11.5).color(p.text_tertiary));
             }
             let star = fluent::kind_color(IconKind::Folder);
             for f in favs {
@@ -286,19 +286,19 @@ impl GtApp {
                 self.drop_target(ui, r.rect, &f.path);
                 let path = f.path.clone();
                 fluent::context_menu(&r, |ui| {
-                    if fluent::menu_item(ui, Some(I::PLUS), "Abrir em nova aba", "").clicked() {
+                    if fluent::menu_item(ui, Some(I::PLUS), t!("Abrir em nova aba", "Open in new tab"), "").clicked() {
                         self.open_tab(path.clone());
                         ui.close();
                     }
-                    if fluent::menu_item(ui, Some(I::X), "Remover dos favoritos", "").clicked() {
+                    if fluent::menu_item(ui, Some(I::X), t!("Remover dos favoritos", "Remove from favorites"), "").clicked() {
                         self.ctrl.remove_favorite(&path);
                         ui.close();
                     }
                 });
             }
 
-            let show_vols = self.section_header(ui, "unidades", "Este computador", |app, ui| {
-                if super::app::icon_button_small(ui, I::ARROWS_CLOCKWISE, "Atualizar discos e partições").clicked() {
+            let show_vols = self.section_header(ui, "unidades", t!("Este computador", "This computer"), |app, ui| {
+                if super::app::icon_button_small(ui, I::ARROWS_CLOCKWISE, t!("Atualizar discos e partições", "Refresh disks and partitions")).clicked() {
                     app.ctrl.refresh_sidebar_data();
                 }
             });
@@ -334,15 +334,15 @@ impl GtApp {
                 }
                 fluent::context_menu(&r, |ui| {
                     if let Some(mp) = &v.mount_point {
-                        if fluent::menu_item(ui, Some(I::FOLDER_OPEN), "Abrir", "").clicked() {
+                        if fluent::menu_item(ui, Some(I::FOLDER_OPEN), t!("Abrir", "Open"), "").clicked() {
                             self.navigate(mp.clone());
                             ui.close();
                         }
-                        if fluent::menu_item(ui, Some(I::PLUS), "Abrir em nova aba", "").clicked() {
+                        if fluent::menu_item(ui, Some(I::PLUS), t!("Abrir em nova aba", "Open in new tab"), "").clicked() {
                             self.open_tab(mp.clone());
                             ui.close();
                         }
-                        if fluent::menu_item(ui, Some(I::INFO), "Propriedades", "").clicked() {
+                        if fluent::menu_item(ui, Some(I::INFO), t!("Propriedades", "Properties"), "").clicked() {
                             self.open_volume_properties(v.clone());
                             ui.close();
                         }
@@ -350,17 +350,17 @@ impl GtApp {
                             && let Some(dev) = &v.device_path
                         {
                             fluent::divider(ui);
-                            if fluent::menu_item(ui, Some(I::EJECT), "Desmontar", "").clicked() {
+                            if fluent::menu_item(ui, Some(I::EJECT), t!("Desmontar", "Unmount"), "").clicked() {
                                 self.ctrl.unmount_or_eject_volume(dev.clone(), v.parent_disk.clone(), v.display_name.clone(), false);
                                 ui.close();
                             }
-                            if v.is_removable && fluent::menu_item(ui, Some(I::EJECT), "Ejetar com segurança", "").clicked() {
+                            if v.is_removable && fluent::menu_item(ui, Some(I::EJECT), t!("Ejetar com segurança", "Safely eject"), "").clicked() {
                                 self.ctrl.unmount_or_eject_volume(dev.clone(), v.parent_disk.clone(), v.display_name.clone(), true);
                                 ui.close();
                             }
                         }
                     } else if let Some(dev) = &v.device_path {
-                        if fluent::menu_item(ui, Some(I::LOCK_OPEN), &format!("{}", if v.is_encrypted { "Desbloquear e montar…" } else { "Montar" }), "").clicked() {
+                        if fluent::menu_item(ui, Some(I::LOCK_OPEN), if v.is_encrypted { t!("Desbloquear e montar…", "Unlock and mount…") } else { t!("Montar", "Mount") }, "").clicked() {
                             if v.is_encrypted {
                                 self.modal = Some(Modal::LuksPassword { device: dev.clone(), label: v.display_name.clone(), pass: String::new() });
                             } else {
@@ -368,7 +368,7 @@ impl GtApp {
                             }
                             ui.close();
                         }
-                        if fluent::menu_item(ui, Some(I::INFO), "Propriedades", "").clicked() {
+                        if fluent::menu_item(ui, Some(I::INFO), t!("Propriedades", "Properties"), "").clicked() {
                             self.open_volume_properties(v.clone());
                             ui.close();
                         }
@@ -376,8 +376,8 @@ impl GtApp {
                 });
             }
 
-            let show_net = self.section_header(ui, "rede", "Rede", |app, ui| {
-                if super::app::icon_button_small(ui, I::PLUS, "Conectar a servidor…").clicked() {
+            let show_net = self.section_header(ui, "rede", t!("Rede", "Network"), |app, ui| {
+                if super::app::icon_button_small(ui, I::PLUS, t!("Conectar a servidor…", "Connect to server…")).clicked() {
                     app.network = Some(NetworkForm::default());
                 }
             });
@@ -391,11 +391,11 @@ impl GtApp {
                 }
                 self.drop_target(ui, r.rect, &s.mount_point);
                 fluent::context_menu(&r, |ui| {
-                    if fluent::menu_item(ui, Some(I::FOLDER_OPEN), "Abrir", "").clicked() {
+                    if fluent::menu_item(ui, Some(I::FOLDER_OPEN), t!("Abrir", "Open"), "").clicked() {
                         self.navigate(s.mount_point.clone());
                         ui.close();
                     }
-                    if fluent::menu_item(ui, Some(I::PLUGS), "Desconectar", "").clicked() {
+                    if fluent::menu_item(ui, Some(I::PLUGS), t!("Desconectar", "Disconnect"), "").clicked() {
                         self.ctrl.disconnect_network(s.clone());
                         ui.close();
                     }
@@ -413,18 +413,18 @@ impl GtApp {
                     self.network = Some(NetworkForm::from_bookmark(&bm));
                 }
                 fluent::context_menu(&r, |ui| {
-                    if fluent::menu_item(ui, Some(I::PLUGS_CONNECTED), "Conectar…", "").clicked() {
+                    if fluent::menu_item(ui, Some(I::PLUGS_CONNECTED), t!("Conectar…", "Connect…"), "").clicked() {
                         self.network = Some(NetworkForm::from_bookmark(&bm));
                         ui.close();
                     }
-                    if fluent::menu_item(ui, Some(I::TRASH), "Remover atalho", "").clicked() {
+                    if fluent::menu_item(ui, Some(I::TRASH), t!("Remover atalho", "Remove shortcut"), "").clicked() {
                         self.ctrl.delete_network_bookmark(&bm);
                         ui.close();
                     }
                 });
             }
             if show_net {
-                let r = self.sidebar_row(ui, I::GLOBE, fluent::accent().fill, "Conectar a servidor…", None, false);
+                let r = self.sidebar_row(ui, I::GLOBE, fluent::accent().fill, t!("Conectar a servidor…", "Connect to server…"), None, false);
                 if r.clicked() {
                     self.network = Some(NetworkForm::default());
                 }
@@ -443,31 +443,31 @@ impl GtApp {
 
     fn path_context_menu(&mut self, r: &egui::Response, path: &Path) {
         fluent::context_menu(&r, |ui| {
-            if fluent::menu_item(ui, Some(I::SCISSORS), "Recortar (Ctrl+X)", "").clicked() {
+            if fluent::menu_item(ui, Some(I::SCISSORS), t!("Recortar (Ctrl+X)", "Cut (Ctrl+X)"), "").clicked() {
                 self.put_paths_on_clipboard(vec![path.to_path_buf()], true);
                 ui.close();
             }
-            if fluent::menu_item(ui, Some(I::COPY), "Copiar (Ctrl+C)", "").clicked() {
+            if fluent::menu_item(ui, Some(I::COPY), t!("Copiar (Ctrl+C)", "Copy (Ctrl+C)"), "").clicked() {
                 self.put_paths_on_clipboard(vec![path.to_path_buf()], false);
                 ui.close();
             }
-            if fluent::menu_item(ui, Some(I::CLIPBOARD), "Colar dentro (Ctrl+V)", "").clicked() {
+            if fluent::menu_item(ui, Some(I::CLIPBOARD), t!("Colar dentro (Ctrl+V)", "Paste inside (Ctrl+V)"), "").clicked() {
                 self.paste_into(Some(path.to_path_buf()), false);
                 ui.close();
             }
             fluent::divider(ui);
-            if fluent::menu_item(ui, Some(I::PLUS), "Abrir em nova aba", "").clicked() {
+            if fluent::menu_item(ui, Some(I::PLUS), t!("Abrir em nova aba", "Open in new tab"), "").clicked() {
                 self.open_tab(path.to_path_buf());
                 ui.close();
             }
             self.terminal_menu_items(ui, path, "");
-            if fluent::menu_item(ui, Some(I::INFO), "Propriedades", "").clicked() {
+            if fluent::menu_item(ui, Some(I::INFO), t!("Propriedades", "Properties"), "").clicked() {
                 self.open_properties(vec![path.to_path_buf()]);
                 ui.close();
             }
             fluent::divider(ui);
             let is_fav = self.ctrl.state.favorites.iter().any(|f| f.path == path);
-            if fluent::menu_item(ui, Some(I::STAR), if is_fav { "Remover dos favoritos" } else { "Favoritar" }, "").clicked() {
+            if fluent::menu_item(ui, Some(I::STAR), if is_fav { t!("Remover dos favoritos", "Remove from favorites") } else { t!("Favoritar", "Add to favorites") }, "").clicked() {
                 self.ctrl.toggle_favorite_path(path);
                 ui.close();
             }

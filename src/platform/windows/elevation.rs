@@ -10,7 +10,7 @@ use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 pub fn elevation_label() -> &'static str {
-    "Administrador (UAC)"
+    t!("Administrador (UAC)", "Administrator (UAC)")
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -27,12 +27,12 @@ pub fn build_root_copy_args(
     conflict_mode: CopyConflictMode,
 ) -> Result<Vec<OsString>, String> {
     if sources.is_empty() {
-        return Err("Nenhum arquivo ou pasta selecionado para copiar.".to_string());
+        return Err(t!("Nenhum arquivo ou pasta selecionado para copiar.", "No file or folder selected to copy.").to_string());
     }
     let norm_dest = normalize_lexical(dest_dir);
     if !norm_dest.is_dir() {
-        return Err(format!(
-            "Pasta de destino inválida ou inexistente: {}",
+        return Err(tf!(
+            "Pasta de destino inválida ou inexistente: {}", "Invalid or missing destination folder: {}",
             norm_dest.display()
         ));
     }
@@ -45,7 +45,7 @@ pub fn build_root_copy_args(
     for src in sources {
         let norm_src = normalize_lexical(src);
         if norm_src == norm_dest {
-            return Err("A origem e o destino são o mesmo diretório.".to_string());
+            return Err(t!("A origem e o destino são o mesmo diretório.", "The source and the destination are the same directory.").to_string());
         }
         args.push(norm_src.into_os_string());
     }
@@ -54,14 +54,14 @@ pub fn build_root_copy_args(
 
 pub fn build_root_delete_args(paths: &[PathBuf]) -> Result<Vec<OsString>, String> {
     if paths.is_empty() {
-        return Err("Nenhum item selecionado para excluir.".to_string());
+        return Err(t!("Nenhum item selecionado para excluir.", "No item selected to delete.").to_string());
     }
     let mut args: Vec<OsString> = vec!["--elevated-delete".into()];
     for p in paths {
         let norm = normalize_lexical(p);
         if norm.as_os_str().is_empty() || is_filesystem_root(&norm) {
             return Err(
-                "Operação bloqueada: não é permitido excluir a raiz da unidade/sistema.".to_string(),
+                t!("Operação bloqueada: não é permitido excluir a raiz da unidade/sistema.", "Operation blocked: deleting the root of the drive/system is not allowed.").to_string(),
             );
         }
         args.push(norm.into_os_string());
@@ -71,15 +71,15 @@ pub fn build_root_delete_args(paths: &[PathBuf]) -> Result<Vec<OsString>, String
 
 fn run_uac_helper(spec: &ElevatedJobSpec, op_label: &str) -> Result<(), String> {
     let exe = std::env::current_exe()
-        .map_err(|e| format!("Não foi possível localizar o executável atual: {e}"))?;
+        .map_err(|e| tf!("Não foi possível localizar o executável atual: {e}", "Could not locate the current executable: {e}"))?;
     let job_path = std::env::temp_dir().join(format!(
         "gt-elevated-{}.json",
         Uuid::new_v4().simple()
     ));
     let json = serde_json::to_string_pretty(spec)
-        .map_err(|e| format!("Falha ao serializar tarefa elevada: {e}"))?;
+        .map_err(|e| tf!("Falha ao serializar tarefa elevada: {e}", "Failed to serialize the elevated job: {e}"))?;
     fs::write(&job_path, json)
-        .map_err(|e| format!("Falha ao gravar tarefa elevada temporária: {e}"))?;
+        .map_err(|e| tf!("Falha ao gravar tarefa elevada temporária: {e}", "Failed to write the temporary elevated job: {e}"))?;
 
     let verb = to_wide_null(OsStr::new("runas"));
     let file_w = to_wide_null(exe.as_os_str());
@@ -97,8 +97,8 @@ fn run_uac_helper(spec: &ElevatedJobSpec, op_label: &str) -> Result<(), String> 
     let ok = unsafe { ShellExecuteExW(&mut sei) };
     if ok == 0 {
         let _ = fs::remove_file(&job_path);
-        return Err(format!(
-            "Autenticação de Administrador (UAC) cancelada ou recusada ao {op_label}."
+        return Err(tf!(
+            "Autenticação de Administrador (UAC) cancelada ou recusada ao {op_label}.", "Administrator authentication (UAC) canceled or refused when trying to {op_label}."
         ));
     }
 
@@ -113,8 +113,8 @@ fn run_uac_helper(spec: &ElevatedJobSpec, op_label: &str) -> Result<(), String> 
             windows_sys::Win32::Foundation::CloseHandle(sei.hProcess);
             let _ = fs::remove_file(&job_path);
             if code != 0 {
-                return Err(format!(
-                    "Falha ao executar {op_label} como Administrador (código {code})."
+                return Err(tf!(
+                    "Falha ao executar {op_label} como Administrador (código {code}).", "Failed to {op_label} as Administrator (code {code})."
                 ));
             }
         }
@@ -136,7 +136,7 @@ pub fn run_root_copy(
         dest_dir: Some(normalize_lexical(dest_dir)),
         replace: conflict_mode == CopyConflictMode::Replace,
     };
-    run_uac_helper(&spec, "copiar arquivos")
+    run_uac_helper(&spec, t!("copiar arquivos", "copy files"))
 }
 
 pub fn run_root_delete(paths: &[PathBuf]) -> Result<(), String> {
@@ -147,7 +147,7 @@ pub fn run_root_delete(paths: &[PathBuf]) -> Result<(), String> {
         dest_dir: None,
         replace: false,
     };
-    run_uac_helper(&spec, "excluir arquivos")
+    run_uac_helper(&spec, t!("excluir arquivos", "delete files"))
 }
 
 pub fn run_root_move(
@@ -155,5 +155,5 @@ pub fn run_root_move(
     _dest_dir: &std::path::Path,
     _conflict_mode: crate::core::file_snapshot::CopyConflictMode,
 ) -> Result<(), String> {
-    Err("Mover como administrador não está disponível nesta plataforma.".to_string())
+    Err(t!("Mover como administrador não está disponível nesta plataforma.", "Move as administrator is not available on this platform.").to_string())
 }

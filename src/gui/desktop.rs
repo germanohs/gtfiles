@@ -314,8 +314,12 @@ pub fn install_desktop_integration() {
             };
             let content = format!(
                 "[Desktop Entry]\nType=Application\nVersion=1.0\nName=GT Files\n\
-                 GenericName=Gerenciador de Arquivos\n\
-                 Comment=Explorador de arquivos multithread de alto desempenho para Linux\n\
+                 GenericName=File Manager\n\
+                 GenericName[pt]=Gerenciador de Arquivos\n\
+                 GenericName[pt_BR]=Gerenciador de Arquivos\n\
+                 Comment=High-performance multithreaded file manager for Linux\n\
+                 Comment[pt]=Explorador de arquivos multithread de alto desempenho para Linux\n\
+                 Comment[pt_BR]=Explorador de arquivos multithread de alto desempenho para Linux\n\
                  Exec={exec} %U\nIcon={APP_ID}\nTerminal=false\n\
                  Categories=System;FileTools;FileManager;Utility;\nStartupNotify=true\n\
                  StartupWMClass={APP_ID}\nMimeType=inode/directory;\n\
@@ -351,13 +355,13 @@ pub fn start_external_drag(paths: &[PathBuf]) -> Result<(), String> {
                 .stderr(Stdio::null())
                 .spawn()
                 .map(|_| ())
-                .map_err(|e| format!("Falha ao abrir {cmd}: {e}"));
+                .map_err(|e| tf!("Falha ao abrir {cmd}: {e}", "Failed to open {cmd}: {e}"));
         }
     }
-    Err("Para arrastar arquivos do GT Files para outros programas, instale o pequeno utilitário \
+    Err(t!("Para arrastar arquivos do GT Files para outros programas, instale o pequeno utilitário \
          ripdrag (AUR):\n\n    yay -S ripdrag\n\nDepois disso, use \"Arrastar para outro programa…\" \
          no menu do arquivo: abre uma janelinha de onde você arrasta para o Dolphin, navegador, e-mail etc.\n\n\
-         Arrastar PARA DENTRO do GT Files já funciona sem nada extra."
+         Arrastar PARA DENTRO do GT Files já funciona sem nada extra.", "To drag files from GT Files to other programs, install the small ripdrag utility (AUR):\n\n    yay -S ripdrag\n\nAfter that, use \"Drag to another program…\" in the file menu: it opens a small window from which you drag to Dolphin, the browser, e-mail etc.\n\nDragging INTO GT Files already works with nothing extra.")
         .to_string())
 }
 
@@ -445,7 +449,7 @@ pub fn is_kde() -> bool {
 /// Wayland vale o tamanho pedido pelo app, não o da regra).
 fn write_kwin_rule(title_prefix: &str, x: i32, y: i32) -> Result<(), String> {
     if !has_cmd("kwriteconfig6") {
-        return Err("O comando kwriteconfig6 (KDE Plasma 6) não foi encontrado.".into());
+        return Err(t!("O comando kwriteconfig6 (KDE Plasma 6) não foi encontrado.", "The kwriteconfig6 command (KDE Plasma 6) was not found.").into());
     }
     let text = std::fs::read_to_string(kwinrules_path()).unwrap_or_default();
     let set = |group: &str, key: &str, val: &str| -> Result<(), String> {
@@ -454,13 +458,13 @@ fn write_kwin_rule(title_prefix: &str, x: i32, y: i32) -> Result<(), String> {
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
-        if ok { Ok(()) } else { Err(format!("Falha ao gravar “{key}” na regra do KWin.")) }
+        if ok { Ok(()) } else { Err(tf!("Falha ao gravar “{key}” na regra do KWin.", "Failed to write “{key}” to the KWin rule.")) }
     };
     let id = match kwin_rule_group(&text) {
         Some(id) => id.to_string(),
         None => {
             let id = uuid::Uuid::new_v4().to_string();
-            set(&id, "Description", "GT Files — lembrar posição")?;
+            set(&id, "Description", t!("GT Files — lembrar posição", "GT Files — remember position"))?;
             set(&id, "wmclass", APP_ID)?;
             set(&id, "wmclassmatch", "1")?;
             set(&id, "wmclasscomplete", "false")?;
@@ -520,11 +524,11 @@ fn reload_kwin() -> bool {
 /// ser avisado (vale a partir da próxima sessão).
 pub fn create_kwin_rule(title_prefix: &str, x: i32, y: i32) -> Result<bool, String> {
     if !is_kde() {
-        return Err("Esta opção usa as regras de janela do KDE Plasma, e a sessão atual não é KDE.".into());
+        return Err(t!("Esta opção usa as regras de janela do KDE Plasma, e a sessão atual não é KDE.", "This option uses KDE Plasma window rules, and the current session is not KDE.").into());
     }
     write_kwin_rule(title_prefix, x, y)?;
     if kwin_rule_state() != KwinRule::Active {
-        return Err(format!("A regra foi gravada, mas não aparece como ativa em {}.", kwinrules_path().display()));
+        return Err(tf!("A regra foi gravada, mas não aparece como ativa em {}.", "The rule was written, but it does not show as active in {}.", kwinrules_path().display()));
     }
     Ok(reload_kwin())
 }

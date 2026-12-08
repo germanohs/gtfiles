@@ -428,7 +428,7 @@ pub fn export_search_results(
         writeln!(writer, "{}", item.full_path.display())?;
         if include_lines && let Some(ref summary) = item.content_matches {
             for line in &summary.lines {
-                writeln!(writer, "\tLinha {}: {}", line.line_number, line.text)?;
+                writeln!(writer, "{}", tf!("\tLinha {}: {}", "\tLine {}: {}", line.line_number, line.text))?;
             }
             if !summary.lines.is_empty() {
                 writeln!(writer)?;
@@ -519,7 +519,7 @@ pub fn export_directory_tree(
     if !root.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            format!("Pasta inválida ou inexistente: {}", root.display()),
+            tf!("Pasta inválida ou inexistente: {}", "Invalid or missing folder: {}", root.display()),
         ));
     }
 
@@ -530,16 +530,16 @@ pub fn export_directory_tree(
     let file = File::create(output_path)?;
     let mut writer = BufWriter::new(file);
 
-    writeln!(writer, "Pasta: {}", root.display())?;
-    let mut summary = format!(
-        "Total: {} pasta(s) · {} arquivo(s)",
+    writeln!(writer, "{}", tf!("Pasta: {}", "Folder: {}", root.display()))?;
+    let mut summary = tf!(
+        "Total: {} pasta(s) · {} arquivo(s)", "Total: {} folder(s) · {} file(s)",
         stats.folders, stats.files
     );
     if stats.symlinks > 0 {
-        summary.push_str(&format!(" · {} link(s) simbólico(s)", stats.symlinks));
+        summary.push_str(&tf!(" · {} link(s) simbólico(s)", " · {} symbolic link(s)", stats.symlinks));
     }
     if stats.errors > 0 {
-        summary.push_str(&format!(" · {} erro(s) de leitura", stats.errors));
+        summary.push_str(&tf!(" · {} erro(s) de leitura", " · {} read error(s)", stats.errors));
     }
     writeln!(writer, "{summary}")?;
     writeln!(
@@ -549,8 +549,8 @@ pub fn export_directory_tree(
 
     for (kind, path) in &entries {
         let tag = match kind {
-            TreeEntryKind::Folder => "[PASTA]  ",
-            TreeEntryKind::File => "[ARQUIVO]",
+            TreeEntryKind::Folder => t!("[PASTA]  ", "[FOLDER] "),
+            TreeEntryKind::File => t!("[ARQUIVO]", "[FILE]   "),
             TreeEntryKind::Symlink => "[LINK]   ",
         };
         writeln!(writer, "{tag} {}", path.display())?;

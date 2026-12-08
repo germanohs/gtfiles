@@ -112,7 +112,9 @@ pub struct GtApp {
 
 /// Largura livre da linha de endereço a partir da qual o botão do terminal mostra o rótulo.
 const TERMINAL_LABEL_MIN_W: f32 = 720.0;
-const TERMINAL_TIP: &str = "Abrir esta pasta no terminal (Shift+F4)";
+fn terminal_tip() -> &'static str {
+    t!("Abrir esta pasta no terminal (Shift+F4)", "Open this folder in the terminal (Shift+F4)")
+}
 
 impl GtApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -336,7 +338,7 @@ impl GtApp {
         if item.is_directory {
             self.navigate(item.full_path.clone());
         } else if let Err(err) = crate::platform::desktop::open_with_default_app(&item.full_path) {
-            self.toast(format!("Não foi possível abrir: {err}"), ToastKind::Error);
+            self.toast(tf!("Não foi possível abrir: {err}", "Could not open: {err}"), ToastKind::Error);
         }
     }
 
@@ -374,15 +376,15 @@ impl GtApp {
         self.ctrl.state.clipboard_paths = paths;
         self.clipboard_cut = cut;
         self.clipboard_on_system = system;
-        let verb = if cut { "recortado(s)" } else { "copiado(s)" };
+        let verb = if cut { t!("recortado(s)", "cut") } else { t!("copiado(s)", "copied") };
         let hint = if cut {
-            "cole aqui ou no Dolphin/Nautilus para mover"
+            t!("cole aqui ou no Dolphin/Nautilus para mover", "paste here or in Dolphin/Nautilus to move")
         } else if system {
-            "cole aqui ou no Dolphin/Nautilus"
+            t!("cole aqui ou no Dolphin/Nautilus", "paste here or in Dolphin/Nautilus")
         } else {
-            "área interna"
+            t!("área interna", "internal clipboard")
         };
-        self.toast(format!("{n} item(ns) {verb} — {hint}"), ToastKind::Info);
+        self.toast(tf!("{n} item(ns) {verb} — {hint}", "{n} item(s) {verb} — {hint}"), ToastKind::Info);
     }
 
     /// Cola na pasta atual (ou em `into`, quando colado sobre uma pasta).
@@ -402,7 +404,7 @@ impl GtApp {
             (internal, self.clipboard_cut)
         };
         if paths.is_empty() {
-            self.toast("A área de transferência não contém arquivos.", ToastKind::Warning);
+            self.toast(t!("A área de transferência não contém arquivos.", "The clipboard does not contain files."), ToastKind::Warning);
             return;
         }
         let target = into.unwrap_or_else(|| self.ctrl.state.current_path.clone());
@@ -430,19 +432,19 @@ impl GtApp {
         }
         let target = normalize_lexical(&target);
         if !target.is_dir() {
-            self.toast(format!("Destino inválido: {}", target.display()), ToastKind::Error);
+            self.toast(tf!("Destino inválido: {}", "Invalid destination: {}", target.display()), ToastKind::Error);
             return;
         }
         // Mover para a mesma pasta não faz nada; mover uma pasta para dentro dela é bloqueado.
         if kind == Transfer::Move {
             if paths.iter().all(|p| p.parent() == Some(target.as_path())) {
-                self.toast("Os itens já estão nesta pasta.", ToastKind::Info);
+                self.toast(t!("Os itens já estão nesta pasta.", "The items are already in this folder."), ToastKind::Info);
                 return;
             }
             if let Some(p) = paths.iter().find(|p| target.starts_with(p)) {
                 self.modal = Some(Modal::Message {
-                    title: "Não é possível mover".into(),
-                    body: format!("{} não pode ser movido para dentro dele mesmo.", p.display()),
+                    title: t!("Não é possível mover", "Cannot move").into(),
+                    body: tf!("{} não pode ser movido para dentro dele mesmo.", "{} cannot be moved into itself.", p.display()),
                     error: true,
                 });
                 return;
@@ -513,7 +515,7 @@ impl GtApp {
     /// Abre o terminal em `dir` já executando `command`, com a saída ao vivo.
     pub fn run_in_terminal_at(&mut self, dir: &std::path::Path, command: &str) {
         if !super::filelist::run_in_terminal(dir, command) {
-            self.toast("Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).", ToastKind::Error);
+            self.toast(t!("Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).", "No terminal found (install Konsole or set $TERMINAL)."), ToastKind::Error);
         }
     }
 
@@ -523,6 +525,7 @@ impl GtApp {
         // Quais itens aparecem é escolha do usuário (Configurações → Menu das pastas: terminal).
         let is_cargo = dir.join("Cargo.toml").is_file();
         for (key, label, command) in crate::core::settings::TERMINAL_MENU {
+            let label = crate::core::settings::terminal_menu_label(key, label);
             if !self.ctrl.state.settings.terminal_menu.iter().any(|k| k == key) {
                 continue;
             }
@@ -534,7 +537,7 @@ impl GtApp {
                     }
                 }
                 Some(cmd) if is_cargo => {
-                    if fluent::menu_item(ui, Some(I::TERMINAL_WINDOW), &format!("{label} (no terminal)"), "").clicked() {
+                    if fluent::menu_item(ui, Some(I::TERMINAL_WINDOW), &tf!("{label} (no terminal)", "{label} (in the terminal)"), "").clicked() {
                         self.run_in_terminal_at(dir, cmd);
                         ui.close();
                     }
@@ -547,7 +550,7 @@ impl GtApp {
     /// Abre `dir` no terminal padrão e avisa se nenhum terminal abriu.
     pub fn open_terminal_at(&mut self, dir: &std::path::Path) {
         if !super::filelist::open_terminal(dir) {
-            self.toast("Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).", ToastKind::Error);
+            self.toast(t!("Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).", "No terminal found (install Konsole or set $TERMINAL)."), ToastKind::Error);
         }
     }
 
@@ -619,10 +622,10 @@ impl GtApp {
                 match crate::app::search_service::export_search_results(&path, &items, include_lines)
                 {
                     Ok(()) => self.toast(
-                        format!("Resultados exportados para {}", path.display()),
+                        tf!("Resultados exportados para {}", "Results exported to {}", path.display()),
                         ToastKind::Success,
                     ),
-                    Err(err) => self.toast(format!("Falha ao exportar: {err}"), ToastKind::Error),
+                    Err(err) => self.toast(tf!("Falha ao exportar: {err}", "Export failed: {err}"), ToastKind::Error),
                 }
             }
         }
@@ -696,8 +699,8 @@ impl GtApp {
             self.results_open = true;
             if let Some(res) = &self.ctrl.state.last_search_result {
                 let found = self.ctrl.state.all_items.len();
-                let msg = format!(
-                    "Pesquisa concluída: {} resultado(s) em {}",
+                let msg = tf!(
+                    "Pesquisa concluída: {} resultado(s) em {}", "Search completed: {} result(s) in {}",
                     format_integer(found as u64),
                     crate::core::models::format_elapsed_precise(res.elapsed)
                 );
@@ -745,9 +748,9 @@ impl GtApp {
                         format!("{} — {}", task.summary, task.status_text),
                     )
                 } else if task.status_text.starts_with("Cancel") {
-                    (ToastKind::Info, format!("{} — cancelada", task.summary))
+                    (ToastKind::Info, tf!("{} — cancelada", "{} — canceled", task.summary))
                 } else {
-                    (ToastKind::Success, format!("{} — concluída", task.summary))
+                    (ToastKind::Success, tf!("{} — concluída", "{} — completed", task.summary))
                 };
                 self.toast(text, kind);
             }
@@ -1155,16 +1158,16 @@ impl GtApp {
             let can_back = !st.back_stack.is_empty();
             let can_fwd = !st.forward_stack.is_empty();
             let can_up = st.current_path.parent().is_some();
-            if fluent::enabled_if(ui, can_back, |ui| fluent::icon_button(ui, I::ARROW_LEFT, "Voltar (Alt+←)")).clicked() {
+            if fluent::enabled_if(ui, can_back, |ui| fluent::icon_button(ui, I::ARROW_LEFT, t!("Voltar (Alt+←)", "Back (Alt+←)"))).clicked() {
                 self.nav_back();
             }
-            if fluent::enabled_if(ui, can_fwd, |ui| fluent::icon_button(ui, I::ARROW_RIGHT, "Avançar (Alt+→)")).clicked() {
+            if fluent::enabled_if(ui, can_fwd, |ui| fluent::icon_button(ui, I::ARROW_RIGHT, t!("Avançar (Alt+→)", "Forward (Alt+→)"))).clicked() {
                 self.nav_forward();
             }
-            if fluent::enabled_if(ui, can_up, |ui| fluent::icon_button(ui, I::ARROW_UP, "Pasta acima (Alt+↑)")).clicked() {
+            if fluent::enabled_if(ui, can_up, |ui| fluent::icon_button(ui, I::ARROW_UP, t!("Pasta acima (Alt+↑)", "Up one folder (Alt+↑)"))).clicked() {
                 self.nav_up();
             }
-            if fluent::icon_button(ui, I::ARROW_CLOCKWISE, "Atualizar (F5)").clicked() {
+            if fluent::icon_button(ui, I::ARROW_CLOCKWISE, t!("Atualizar (F5)", "Refresh (F5)")).clicked() {
                 self.reload_keep_selection();
             }
             ui.add_space(fluent::SP_XS);
@@ -1172,10 +1175,10 @@ impl GtApp {
             let term = if ui.available_width() >= TERMINAL_LABEL_MIN_W {
                 fluent::tooltip(
                     fluent::button(ui, fluent::BtnKind::Standard, Some(I::TERMINAL_WINDOW), "Terminal"),
-                    TERMINAL_TIP,
+                    terminal_tip(),
                 )
             } else {
-                fluent::icon_button(ui, I::TERMINAL_WINDOW, TERMINAL_TIP)
+                fluent::icon_button(ui, I::TERMINAL_WINDOW, terminal_tip())
             };
             if term.clicked() {
                 self.open_terminal_here();
@@ -1237,7 +1240,7 @@ impl GtApp {
                 egui::TextEdit::singleline(&mut text)
                     .frame(egui::Frame::NONE)
                     .desired_width(f32::INFINITY)
-                    .hint_text("Caminho, ~/pasta, smb://servidor/pasta, sftp://…"),
+                    .hint_text(t!("Caminho, ~/pasta, smb://servidor/pasta, sftp://…", "Path, ~/folder, smb://server/folder, sftp://…")),
             );
             if self.focus_address {
                 resp.request_focus();
@@ -1304,11 +1307,11 @@ impl GtApp {
             }
             self.drop_target(&child, r.rect, &c.path);
             fluent::context_menu(&r, |ui| {
-                if ui.button("Abrir em nova aba").clicked() {
+                if ui.button(t!("Abrir em nova aba", "Open in new tab")).clicked() {
                     new_tab = Some(c.path.clone());
                     ui.close();
                 }
-                if ui.button("Copiar caminho").clicked() {
+                if ui.button(t!("Copiar caminho", "Copy path")).clicked() {
                     ui.ctx().copy_text(c.path.to_string_lossy().into_owned());
                     ui.close();
                 }
@@ -1329,11 +1332,11 @@ impl GtApp {
         fluent::context_menu(&resp, |ui| {
             self.terminal_menu_items(ui, &current, "Shift+F4");
             fluent::divider(ui);
-            if fluent::menu_item(ui, None, "Copiar caminho", "").clicked() {
+            if fluent::menu_item(ui, None, t!("Copiar caminho", "Copy path"), "").clicked() {
                 ui.ctx().copy_text(current.to_string_lossy().into_owned());
                 ui.close();
             }
-            if fluent::menu_item(ui, None, "Editar endereço", "Ctrl+L").clicked() {
+            if fluent::menu_item(ui, None, t!("Editar endereço", "Edit address"), "Ctrl+L").clicked() {
                 edit = true;
                 ui.close();
             }
@@ -1342,7 +1345,7 @@ impl GtApp {
             self.address_edit = Some(current.to_string_lossy().into_owned());
             self.focus_address = true;
         }
-        resp.on_hover_text("Clique para digitar um endereço (Ctrl+L)");
+        resp.on_hover_text(t!("Clique para digitar um endereço (Ctrl+L)", "Click to type an address (Ctrl+L)"));
         if let Some(path) = nav {
             self.navigate(path);
         }
@@ -1371,9 +1374,9 @@ impl GtApp {
                 .frame(egui::Frame::NONE)
                 .desired_width(child.available_width() - clear_w)
                 .hint_text(if self.ctrl.state.settings.search_subfolders {
-                    "Buscar nesta pasta e subpastas"
+                    t!("Buscar nesta pasta e subpastas", "Search this folder and subfolders")
                 } else {
-                    "Filtrar nesta pasta"
+                    t!("Filtrar nesta pasta", "Filter this folder")
                 }),
         );
         if self.focus_search {
@@ -1389,7 +1392,7 @@ impl GtApp {
         }
         if !self.search_input.is_empty() {
             let icon = if busy { I::CIRCLE_NOTCH } else { I::X };
-            if icon_button_small(&mut child, icon, "Limpar pesquisa").clicked() {
+            if icon_button_small(&mut child, icon, t!("Limpar pesquisa", "Clear search")).clicked() {
                 self.search_input.clear();
                 self.ctrl.clear_search();
                 self.clear_selection();
@@ -1494,7 +1497,7 @@ impl GtApp {
             }
             ui.vertical(|ui| {
                 ui.add_space(12.0);
-                if fluent::icon_button_small(ui, I::PLUS, "Nova aba (Ctrl+T)", 28.0).clicked() {
+                if fluent::icon_button_small(ui, I::PLUS, t!("Nova aba (Ctrl+T)", "New tab (Ctrl+T)"), 28.0).clicked() {
                     let path = self.ctrl.state.current_path.clone();
                     self.open_tab(path);
                 }
@@ -1520,28 +1523,28 @@ impl GtApp {
             ui.spacing_mut().item_spacing.x = 2.0;
             let has_sel = !self.selected.is_empty();
             let new_folder = if compact {
-                fluent::icon_button(ui, I::FOLDER_PLUS, "Nova pasta (Ctrl+Shift+N)")
+                fluent::icon_button(ui, I::FOLDER_PLUS, t!("Nova pasta (Ctrl+Shift+N)", "New folder (Ctrl+Shift+N)"))
             } else {
-                fluent::button(ui, fluent::BtnKind::Subtle, Some(I::FOLDER_PLUS), "Nova pasta")
+                fluent::button(ui, fluent::BtnKind::Subtle, Some(I::FOLDER_PLUS), t!("Nova pasta", "New folder"))
             };
             if new_folder.clicked() {
                 self.modal = Some(Modal::new_folder());
             }
             fluent::command_separator(ui);
             // Grupo da área de transferência só com ícones, como no Windows 11.
-            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::SCISSORS, "Recortar (Ctrl+X)")).clicked() {
+            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::SCISSORS, t!("Recortar (Ctrl+X)", "Cut (Ctrl+X)"))).clicked() {
                 self.cut_selection_to_clipboard();
             }
-            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::COPY, "Copiar (Ctrl+C)")).clicked() {
+            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::COPY, t!("Copiar (Ctrl+C)", "Copy (Ctrl+C)"))).clicked() {
                 self.copy_selection_to_clipboard();
             }
-            if fluent::icon_button(ui, I::CLIPBOARD, "Colar (Ctrl+V)").clicked() {
+            if fluent::icon_button(ui, I::CLIPBOARD, t!("Colar (Ctrl+V)", "Paste (Ctrl+V)")).clicked() {
                 self.paste(false);
             }
-            if fluent::enabled_if(ui, self.selected.len() == 1, |ui| fluent::icon_button(ui, I::PENCIL_SIMPLE, "Renomear (F2)")).clicked() {
+            if fluent::enabled_if(ui, self.selected.len() == 1, |ui| fluent::icon_button(ui, I::PENCIL_SIMPLE, t!("Renomear (F2)", "Rename (F2)"))).clicked() {
                 self.begin_rename_selected();
             }
-            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::TRASH, "Excluir (Delete)")).clicked() {
+            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::TRASH, t!("Excluir (Delete)", "Delete (Delete)"))).clicked() {
                 self.request_delete(false);
             }
             fluent::command_separator(ui);
@@ -1552,11 +1555,11 @@ impl GtApp {
                     fluent::enabled_if(ui, enabled, |ui| fluent::button(ui, fluent::BtnKind::Subtle, Some(icon), label))
                 }
             };
-            if tb(ui, I::ARCHIVE, "Compactar", has_sel).clicked() {
+            if tb(ui, I::ARCHIVE, t!("Compactar", "Compress"), has_sel).clicked() {
                 let paths = self.selected_paths();
                 self.modal = Some(Modal::compress(paths));
             }
-            if tb(ui, I::INFO, "Propriedades", true).clicked() {
+            if tb(ui, I::INFO, t!("Propriedades", "Properties"), true).clicked() {
                 let paths = self.selected_paths();
                 self.open_properties(paths);
             }
@@ -1573,11 +1576,11 @@ impl GtApp {
     /// Lado direito da barra de comandos (exibição, pesquisa, operações, configurações).
     fn command_bar_right(&mut self, ui: &mut egui::Ui, p: &fluent::Palette, compact: bool) {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if fluent::icon_button(ui, I::GEAR_SIX, "Preferências (Ctrl+,)").clicked() {
+                if fluent::icon_button(ui, I::GEAR_SIX, t!("Preferências (Ctrl+,)", "Settings (Ctrl+,)")).clicked() {
                     self.prefs = Some(PrefsDraft::from_settings(&self.ctrl.state.settings));
                 }
                 let running = self.ctrl.state.active_operation_count();
-                let ops_resp = fluent::icon_toggle(ui, I::STACK, "Operações em andamento", self.ops_open);
+                let ops_resp = fluent::icon_toggle(ui, I::STACK, t!("Operações em andamento", "Operations in progress"), self.ops_open);
                 if running > 0 {
                     let c = ops_resp.rect.right_top() + Vec2::new(-5.0, 5.0);
                     ui.painter().circle_filled(c, 7.0, fluent::accent().fill);
@@ -1588,9 +1591,9 @@ impl GtApp {
                     self.ops_auto_close = None;
                 }
                 let details = if compact {
-                    fluent::icon_toggle(ui, I::SIDEBAR_SIMPLE, "Painel de detalhes", self.show_details)
+                    fluent::icon_toggle(ui, I::SIDEBAR_SIMPLE, t!("Painel de detalhes", "Details pane"), self.show_details)
                 } else {
-                    let r = fluent::button(ui, fluent::BtnKind::Subtle, Some(I::SIDEBAR_SIMPLE), "Detalhes");
+                    let r = fluent::button(ui, fluent::BtnKind::Subtle, Some(I::SIDEBAR_SIMPLE), t!("Detalhes", "Details"));
                     if self.show_details {
                         ui.painter().rect_filled(r.rect, fluent::cr(fluent::RADIUS_CONTROL), p.subtle);
                     }
@@ -1601,15 +1604,15 @@ impl GtApp {
                 }
                 fluent::command_separator(ui);
                 let hidden = self.ctrl.state.show_hidden;
-                if fluent::icon_toggle(ui, if hidden { I::EYE } else { I::EYE_SLASH }, "Mostrar ocultos (Ctrl+H)", hidden).clicked() {
+                if fluent::icon_toggle(ui, if hidden { I::EYE } else { I::EYE_SLASH }, t!("Mostrar ocultos (Ctrl+H)", "Show hidden files (Ctrl+H)"), hidden).clicked() {
                     self.ctrl.set_show_hidden(!hidden);
                 }
                 let sub = self.ctrl.state.settings.search_subfolders;
-                if fluent::icon_toggle(ui, I::TREE_STRUCTURE, "Pesquisar também nas subpastas", sub).clicked() {
+                if fluent::icon_toggle(ui, I::TREE_STRUCTURE, t!("Pesquisar também nas subpastas", "Also search in subfolders"), sub).clicked() {
                     self.ctrl.set_search_subfolders(!sub);
                     self.ctrl.state.save_settings();
                 }
-                if fluent::icon_button(ui, I::FUNNEL, "Pesquisa avançada (Ctrl+Shift+F)").clicked() {
+                if fluent::icon_button(ui, I::FUNNEL, t!("Pesquisa avançada (Ctrl+Shift+F)", "Advanced search (Ctrl+Shift+F)")).clicked() {
                     self.adv_search_open = !self.adv_search_open;
                 }
                 let (loading, searching, adv) = {
@@ -1619,17 +1622,17 @@ impl GtApp {
                 if loading || searching {
                     ui.add_space(4.0);
                     ui.add(egui::Spinner::new().size(15.0).color(fluent::accent().fill));
-                    if searching && fluent::button(ui, fluent::BtnKind::Standard, Some(I::STOP), "Parar").clicked() {
+                    if searching && fluent::button(ui, fluent::BtnKind::Standard, Some(I::STOP), t!("Parar", "Stop")).clicked() {
                         self.ctrl.cancel_search();
                     }
                 }
                 if adv {
-                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::X), "Sair da pesquisa").clicked() {
+                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::X), t!("Sair da pesquisa", "Exit search")).clicked() {
                         self.search_input.clear();
                         self.ctrl.clear_search();
                         self.clear_selection();
                     }
-                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::ROWS), "Resultados").clicked() {
+                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::ROWS), t!("Resultados", "Results")).clicked() {
                         self.results_open = true;
                     }
                 }
@@ -1642,14 +1645,16 @@ impl GtApp {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let st = &self.ctrl.state;
-            let status_color = if st.status.contains("Falha") || st.status.contains("Não foi") {
+            let status_color = if ["Falha", "Não foi", "Fail", "Could not"].iter().any(|mark| st.status.contains(mark)) {
                 p.critical
             } else {
                 p.text_secondary
             };
             ui.label(RichText::new(I::LIGHTNING).font(fluent::icon_font(13.0)).color(fluent::accent().fill));
-            let shown = if !st.is_loading && st.status.ends_with(" arquivos") && st.status.contains(" pastas · ") {
-                "Pronto".to_string()
+            let counts = (st.status.ends_with(" arquivos") && st.status.contains(" pastas · "))
+                || (st.status.ends_with(" files") && st.status.contains(" folders · "));
+            let shown = if !st.is_loading && counts {
+                t!("Pronto", "Ready").to_string()
             } else {
                 st.status.clone()
             };
@@ -1661,17 +1666,17 @@ impl GtApp {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 if wide {
                 ui.label(
-                    RichText::new(format!(
-                        "{} threads · E/S {}",
+                    RichText::new(tf!(
+                        "{} threads · E/S {}", "{} threads · I/O {}",
                         self.threads,
                         self.io_threads
                     ))
                     .size(11.5)
                     .color(p.text_tertiary),
                 )
-                .on_hover_text(format!(
+                .on_hover_text(tf!(
                     "{} threads lógicas detectadas. Varreduras paralelas usam até {} requisições simultâneas \
-                     (fila profunda para NVMe PCIe 4.0/5.0).\nCópia: {} scanners / {} workers · Exclusão: {} / {}",
+                     (fila profunda para NVMe PCIe 4.0/5.0).\nCópia: {} scanners / {} workers · Exclusão: {} / {}", "{} logical threads detected. Parallel scans use up to {} simultaneous requests (deep queue for NVMe PCIe 4.0/5.0).\nCopy: {} scanners / {} workers · Delete: {} / {}",
                     self.threads,
                     self.io_threads,
                     st.settings.copy_scanners,
@@ -1685,16 +1690,16 @@ impl GtApp {
                             .size(11.5)
                             .color(p.text_tertiary),
                     )
-                    .on_hover_text("Tempo da última listagem/pesquisa");
+                    .on_hover_text(t!("Tempo da última listagem/pesquisa", "Time of the last listing/search"));
                 }
                 }
                 let sel = self.selected.len();
                 if sel > 0 {
                     let bytes: u64 = self.selected_items().iter().filter(|i| !i.is_directory).map(|i| i.size).sum();
                     let txt = if bytes > 0 {
-                        format!("{} selecionado(s) · {}", format_integer(sel as u64), format_size(bytes))
+                        tf!("{} selecionado(s) · {}", "{} selected · {}", format_integer(sel as u64), format_size(bytes))
                     } else {
-                        format!("{} selecionado(s)", format_integer(sel as u64))
+                        tf!("{} selecionado(s)", "{} selected", format_integer(sel as u64))
                     };
                     ui.label(
                         RichText::new(txt)
@@ -1703,8 +1708,8 @@ impl GtApp {
                     );
                 }
                 ui.label(
-                    RichText::new(format!(
-                        "{} pastas · {} arquivos · {}",
+                    RichText::new(tf!(
+                        "{} pastas · {} arquivos · {}", "{} folders · {} files · {}",
                         format_integer(st.dir_count as u64),
                         format_integer(st.file_count as u64),
                         format_size(st.visible_bytes)
@@ -1737,35 +1742,35 @@ impl GtApp {
                 fluent::divider(ui);
                 ui.add_space(8.0);
                 if !it.is_directory {
-                    fluent::kv_row(ui, "Tamanho", &format!("{} ({} bytes)", format_size(it.size), format_integer(it.size)));
+                    fluent::kv_row(ui, t!("Tamanho", "Size"), &format!("{} ({} bytes)", format_size(it.size), format_integer(it.size)));
                 }
-                fluent::kv_row(ui, "Modificado", &it.modified_full());
-                fluent::kv_row(ui, "Criado", &it.created_full());
+                fluent::kv_row(ui, t!("Modificado", "Modified"), &it.modified_full());
+                fluent::kv_row(ui, t!("Criado", "Created"), &it.created_full());
                 if it.accessed.is_some() {
-                    fluent::kv_row(ui, "Acessado", &crate::core::models::format_datetime_full(it.accessed));
+                    fluent::kv_row(ui, t!("Acessado", "Accessed"), &crate::core::models::format_datetime_full(it.accessed));
                 }
-                fluent::kv_row(ui, "Local", &it.location());
+                fluent::kv_row(ui, t!("Local", "Location"), &it.location());
                 if it.is_symlink
                     && let Ok(t) = std::fs::read_link(&it.full_path)
                 {
-                    fluent::kv_row(ui, "Aponta para", &t.to_string_lossy());
+                    fluent::kv_row(ui, t!("Aponta para", "Points to"), &t.to_string_lossy());
                 }
                 if let Some(cm) = &it.content_matches {
-                    fluent::kv_row(ui, "Ocorrências", &format!("{} linha(s)", format_integer(cm.matching_lines)));
+                    fluent::kv_row(ui, t!("Ocorrências", "Matches"), &tf!("{} linha(s)", "{} line(s)", format_integer(cm.matching_lines)));
                 }
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
-                    if fluent::button(ui, fluent::BtnKind::Standard, Some(if it.is_directory { I::FOLDER_OPEN } else { I::ARROW_SQUARE_OUT }), "Abrir").clicked() {
+                    if fluent::button(ui, fluent::BtnKind::Standard, Some(if it.is_directory { I::FOLDER_OPEN } else { I::ARROW_SQUARE_OUT }), t!("Abrir", "Open")).clicked() {
                         self.open_item(it);
                     }
-                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::INFO), "Propriedades").clicked() {
+                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::INFO), t!("Propriedades", "Properties")).clicked() {
                         self.open_properties(vec![it.full_path.clone()]);
                     }
                 });
                 // Prévia de texto para arquivos pequenos.
                 if !it.is_directory && it.size > 0 && it.size <= 256 * 1024 && is_text_like(&it.extension) {
                     ui.add_space(10.0);
-                    ui.label(fluent::body_strong("Prévia"));
+                    ui.label(fluent::body_strong(t!("Prévia", "Preview")));
                     let preview = read_preview(&it.full_path);
                     egui::Frame::NONE
                         .fill(p.control_input_active)
@@ -1784,14 +1789,14 @@ impl GtApp {
                     ui.add_space(8.0);
                     fluent::icon_badge(ui, I::STACK, fluent::accent().fill, 72.0);
                     ui.add_space(8.0);
-                    ui.label(RichText::new(format!("{} itens selecionados", format_integer(items.len() as u64))).font(fluent::semibold_font(15.0)));
+                    ui.label(RichText::new(tf!("{} itens selecionados", "{} items selected", format_integer(items.len() as u64))).font(fluent::semibold_font(15.0)));
                 });
                 ui.add_space(12.0);
-                fluent::kv_row(ui, "Pastas", &format_integer(dirs as u64));
-                fluent::kv_row(ui, "Arquivos", &format_integer(files as u64));
-                fluent::kv_row(ui, "Tamanho", &format!("{} (sem subpastas)", format_size(bytes)));
+                fluent::kv_row(ui, t!("Pastas", "Folders"), &format_integer(dirs as u64));
+                fluent::kv_row(ui, t!("Arquivos", "Files"), &format_integer(files as u64));
+                fluent::kv_row(ui, t!("Tamanho", "Size"), &tf!("{} (sem subpastas)", "{} (without subfolders)", format_size(bytes)));
                 ui.add_space(10.0);
-                if fluent::button(ui, fluent::BtnKind::Standard, Some(I::INFO), "Calcular total (Propriedades)").clicked() {
+                if fluent::button(ui, fluent::BtnKind::Standard, Some(I::INFO), t!("Calcular total (Propriedades)", "Calculate total (Properties)")).clicked() {
                     let paths = self.selected_paths();
                     self.open_properties(paths);
                 }
@@ -1802,15 +1807,15 @@ impl GtApp {
                     fluent::icon_badge(ui, I::FOLDER_OPEN, fluent::kind_color(crate::core::models::IconKind::Folder), 72.0);
                     ui.add_space(8.0);
                     ui.label(RichText::new(crate::core::models::folder_display_name(&st.current_path)).font(fluent::semibold_font(15.0)));
-                    ui.label(RichText::new("Pasta atual").size(12.0).color(p.text_tertiary));
+                    ui.label(RichText::new(t!("Pasta atual", "Current folder")).size(12.0).color(p.text_tertiary));
                 });
                 ui.add_space(12.0);
-                fluent::kv_row(ui, "Caminho", &st.current_path.to_string_lossy());
-                fluent::kv_row(ui, "Pastas", &format_integer(st.dir_count as u64));
-                fluent::kv_row(ui, "Arquivos", &format_integer(st.file_count as u64));
-                fluent::kv_row(ui, "Tamanho", &format!("{} (nível atual)", format_size(st.visible_bytes)));
+                fluent::kv_row(ui, t!("Caminho", "Path"), &st.current_path.to_string_lossy());
+                fluent::kv_row(ui, t!("Pastas", "Folders"), &format_integer(st.dir_count as u64));
+                fluent::kv_row(ui, t!("Arquivos", "Files"), &format_integer(st.file_count as u64));
+                fluent::kv_row(ui, t!("Tamanho", "Size"), &tf!("{} (nível atual)", "{} (current level)", format_size(st.visible_bytes)));
                 ui.add_space(10.0);
-                ui.label(RichText::new("Selecione um item para ver detalhes. Alt+Enter abre Propriedades com o cálculo completo em paralelo.").size(11.5).color(p.text_tertiary));
+                ui.label(RichText::new(t!("Selecione um item para ver detalhes. Alt+Enter abre Propriedades com o cálculo completo em paralelo.", "Select an item to see its details. Alt+Enter opens Properties with the full parallel calculation.")).size(11.5).color(p.text_tertiary));
             }
             ui.add_space(16.0);
             fluent::divider(ui);
@@ -1873,7 +1878,7 @@ impl GtApp {
             painter.text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                format!("Solte para copiar para {}", crate::core::models::folder_display_name(&self.ctrl.state.current_path)),
+                tf!("Solte para copiar para {}", "Drop to copy to {}", crate::core::models::folder_display_name(&self.ctrl.state.current_path)),
                 egui::FontId::proportional(20.0),
                 p.text,
             );
@@ -1967,7 +1972,7 @@ impl GtApp {
                 self.import_paths(vec![PathBuf::from(src)], PathBuf::from(dst), false);
             }
             if scene.contains("toast") {
-                self.toast("Cópia concluída — 12.480 arquivos · 18,4 GB em 00:00:07.412", ToastKind::Success);
+                self.toast(t!("Cópia concluída — 12.480 arquivos · 18,4 GB em 00:00:07.412", "Copy completed — 12,480 files · 18.4 GB in 00:00:07.412"), ToastKind::Success);
             }
         }
         ctx.request_repaint();
@@ -2112,7 +2117,7 @@ fn read_preview(path: &Path) -> String {
     let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
     buf.truncate(n);
     if buf.contains(&0) {
-        return "(conteúdo binário)".to_string();
+        return t!("(conteúdo binário)", "(binary content)").to_string();
     }
     let text = String::from_utf8_lossy(&buf);
     let mut out: String = text.lines().take(40).collect::<Vec<_>>().join("\n");
@@ -2169,10 +2174,10 @@ impl GtApp {
                     egui::Sides::new().show(
                         ui,
                         |ui| {
-                            ui.label(fluent::body_strong("Operações"));
+                            ui.label(fluent::body_strong(t!("Operações", "Operations")));
                         },
                         |ui| {
-                            if fluent::icon_button(ui, fluent::icon::X, "Fechar painel").clicked() {
+                            if fluent::icon_button(ui, fluent::icon::X, t!("Fechar painel", "Close panel")).clicked() {
                                 self.ops_open = false;
                                 self.ops_auto_close = None;
                             }
@@ -2235,7 +2240,7 @@ impl eframe::App for GtApp {
         if self.last_hotplug_poll.elapsed() > Duration::from_secs(2) {
             self.last_hotplug_poll = Instant::now();
             if self.ctrl.poll_storage_hotplug() {
-                self.toast("Unidades atualizadas", ToastKind::Info);
+                self.toast(t!("Unidades atualizadas", "Drives refreshed"), ToastKind::Info);
             }
         }
         // Repaint periódico leve apenas para o hotplug e animações; eventos chegam via notificador.
@@ -2286,15 +2291,15 @@ impl eframe::App for GtApp {
             self.page = Page::About;
         }
         let running = self.ctrl.state.active_operation_count();
-        let ops_label = if running > 0 { format!("Operações ({running})") } else { "Operações".to_string() };
+        let ops_label = if running > 0 { tf!("Operações ({running})", "Operations ({running})") } else { t!("Operações", "Operations").to_string() };
         let items = [
-            fluent::NavItem { page: Page::Explorer, icon: fluent::icon::FOLDER, label: "Explorador" },
-            fluent::NavItem { page: Page::Search, icon: fluent::icon::MAGNIFYING_GLASS, label: "Pesquisa" },
+            fluent::NavItem { page: Page::Explorer, icon: fluent::icon::FOLDER, label: t!("Explorador", "Explorer") },
+            fluent::NavItem { page: Page::Search, icon: fluent::icon::MAGNIFYING_GLASS, label: t!("Pesquisa", "Search") },
             fluent::NavItem { page: Page::Operations, icon: I::STACK, label: ops_label.as_str() },
         ];
         let footer = [
-            fluent::NavItem { page: Page::Settings, icon: fluent::icon::GEAR, label: "Configurações" },
-            fluent::NavItem { page: Page::About, icon: fluent::icon::INFO, label: "Sobre" },
+            fluent::NavItem { page: Page::Settings, icon: fluent::icon::GEAR, label: t!("Configurações", "Settings") },
+            fluent::NavItem { page: Page::About, icon: fluent::icon::INFO, label: t!("Sobre", "About") },
         ];
         fluent::nav_view(ui, &mut self.nav, NAV_W, &mut self.page, &items, &footer);
 

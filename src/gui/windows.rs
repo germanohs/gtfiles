@@ -55,7 +55,7 @@ fn window_header(ui: &mut egui::Ui, title: &str) -> bool {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).font(fluent::semibold_font(17.0)).color(p.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if fluent::icon_button_small(ui, I::X, "Fechar (Esc)", 30.0).clicked() {
+            if fluent::icon_button_small(ui, I::X, t!("Fechar (Esc)", "Close (Esc)"), 30.0).clicked() {
                 close = true;
             }
         });
@@ -271,11 +271,11 @@ impl PropertiesWindow {
         let mut open = self.open;
         let mut navigate: Option<PathBuf> = None;
         let title = if let Some(v) = &self.volume {
-            format!("Propriedades — {}", v.volume.display_name)
+            tf!("Propriedades — {}", "Properties — {}", v.volume.display_name)
         } else if self.items.len() == 1 {
-            format!("Propriedades — {}", self.items[0].name)
+            tf!("Propriedades — {}", "Properties — {}", self.items[0].name)
         } else {
-            format!("Propriedades — {} itens", self.items.len())
+            tf!("Propriedades — {} itens", "Properties — {} items", self.items.len())
         };
         let __t: String = (title).to_string();
         let window_id = self.id;
@@ -297,7 +297,7 @@ impl PropertiesWindow {
                 }
                 let can_share = self.volume.is_none() && self.items.len() == 1 && self.items[0].is_directory && !self.items[0].is_symlink;
                 if can_share {
-                    fluent::selector_bar(ui, &["Geral", "Compartilhar"], &mut self.tab);
+                    fluent::selector_bar(ui, &[t!("Geral", "General"), t!("Compartilhar", "Share")], &mut self.tab);
                     ui.add_space(12.0);
                 }
                 if can_share && self.tab == 1 {
@@ -321,7 +321,7 @@ impl PropertiesWindow {
                 } else {
                     ui.horizontal(|ui| {
                         fluent::icon_badge(ui, I::STACK, fluent::accent().fill, 52.0);
-                        ui.label(RichText::new(format!("{} itens selecionados", self.items.len())).font(fluent::semibold_font(16.0)));
+                        ui.label(RichText::new(tf!("{} itens selecionados", "{} items selected", self.items.len())).font(fluent::semibold_font(16.0)));
                     });
                 }
                 ui.add_space(10.0);
@@ -329,7 +329,7 @@ impl PropertiesWindow {
                     ui.set_width(ui.available_width());
                     if self.items.len() == 1 {
                         let it = &self.items[0];
-                        fluent::kv_row(ui, "Local", &it.location());
+                        fluent::kv_row(ui, t!("Local", "Location"), &it.location());
                     }
                     let (files, folders, bytes) = match &stats {
                         Some(s) => (s.files, s.folders, s.bytes),
@@ -339,32 +339,32 @@ impl PropertiesWindow {
                             self.items.iter().filter(|i| !i.is_directory).map(|i| i.size).sum(),
                         ),
                     };
-                    fluent::kv_row(ui, "Tamanho", &format!("{}  ({} bytes)", format_size(bytes), format_integer(bytes)));
+                    fluent::kv_row(ui, t!("Tamanho", "Size"), &format!("{}  ({} bytes)", format_size(bytes), format_integer(bytes)));
                     if self.has_dirs {
-                        fluent::kv_row(ui, "Conteúdo", &format!("{} arquivos · {} pastas", format_integer(files), format_integer(folders)));
+                        fluent::kv_row(ui, t!("Conteúdo", "Contents"), &tf!("{} arquivos · {} pastas", "{} files · {} folders", format_integer(files), format_integer(folders)));
                     }
                     if self.items.len() == 1 {
                         let it = &self.items[0];
-                        fluent::kv_row(ui, "Criado", &it.created_full());
-                        fluent::kv_row(ui, "Modificado", &it.modified_full());
-                        fluent::kv_row(ui, "Acessado", &format_datetime_full(it.accessed));
+                        fluent::kv_row(ui, t!("Criado", "Created"), &it.created_full());
+                        fluent::kv_row(ui, t!("Modificado", "Modified"), &it.modified_full());
+                        fluent::kv_row(ui, t!("Acessado", "Accessed"), &format_datetime_full(it.accessed));
                         if let Ok(meta) = std::fs::symlink_metadata(&it.full_path) {
                             let mode = crate::platform::fs_ops::file_mode(&meta);
-                            fluent::kv_row(ui, "Permissões", &format!("{}  ({:o})", mode_string(mode, it.is_directory), mode & 0o7777));
+                            fluent::kv_row(ui, t!("Permissões", "Permissions"), &format!("{}  ({:o})", mode_string(mode, it.is_directory), mode & 0o7777));
                             #[cfg(unix)]
                             {
                                 use std::os::unix::fs::MetadataExt;
-                                fluent::kv_row(ui, "Dono (uid:gid)", &format!("{}:{}", meta.uid(), meta.gid()));
+                                fluent::kv_row(ui, t!("Dono (uid:gid)", "Owner (uid:gid)"), &format!("{}:{}", meta.uid(), meta.gid()));
                                 if !it.is_directory {
-                                    fluent::kv_row(ui, "Em disco", &format_size(meta.blocks() * 512));
+                                    fluent::kv_row(ui, t!("Em disco", "Size on disk"), &format_size(meta.blocks() * 512));
                                 }
-                                fluent::kv_row(ui, "Inode", &format!("{} · dispositivo {}", meta.ino(), meta.dev()));
+                                fluent::kv_row(ui, "Inode", &tf!("{} · dispositivo {}", "{} · device {}", meta.ino(), meta.dev()));
                             }
                         }
                         if it.is_symlink
                             && let Ok(t) = std::fs::read_link(&it.full_path)
                         {
-                            fluent::kv_row(ui, "Aponta para", &t.to_string_lossy());
+                            fluent::kv_row(ui, t!("Aponta para", "Points to"), &t.to_string_lossy());
                         }
                     }
                 });
@@ -374,12 +374,12 @@ impl PropertiesWindow {
                         ui.set_width(ui.available_width());
                         let running = stats.as_ref().is_none_or(|s| s.state == FolderScanState::Reading);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("{}  Cálculo paralelo", I::CPU)).font(fluent::semibold_font(13.0)));
+                            ui.label(RichText::new(tf!("{}  Cálculo paralelo", "{}  Parallel calculation", I::CPU)).font(fluent::semibold_font(13.0)));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let (txt, col) = match stats.as_ref().map(|s| s.state) {
-                                    Some(FolderScanState::Completed) => ("Concluído", p.success),
-                                    Some(FolderScanState::Cancelled) => ("Cancelado (parcial)", p.caution),
-                                    _ => ("Lendo…", fluent::accent().fill),
+                                    Some(FolderScanState::Completed) => (t!("Concluído", "Completed"), p.success),
+                                    Some(FolderScanState::Cancelled) => (t!("Cancelado (parcial)", "Canceled (partial)"), p.caution),
+                                    _ => (t!("Lendo…", "Reading…"), fluent::accent().fill),
                                 };
                                 fluent::tag(ui, txt, col);
                             });
@@ -390,14 +390,14 @@ impl PropertiesWindow {
                         if let Some(s) = &stats {
                             let secs = s.elapsed.as_secs_f64().max(0.001);
                             let rate = (s.files + s.folders) as f64 / secs;
-                            fluent::kv_row(ui, "Tempo", &format_elapsed_precise(s.elapsed));
-                            fluent::kv_row(ui, "Velocidade", &format!("{} itens/s", format_integer(rate as u64)));
-                            fluent::kv_row(ui, "Threads", &format!("{} workers por pasta", self.workers));
+                            fluent::kv_row(ui, t!("Tempo", "Time"), &format_elapsed_precise(s.elapsed));
+                            fluent::kv_row(ui, t!("Velocidade", "Speed"), &tf!("{} itens/s", "{} items/s", format_integer(rate as u64)));
+                            fluent::kv_row(ui, "Threads", &tf!("{} workers por pasta", "{} workers per folder", self.workers));
                             if s.skipped_links > 0 {
-                                fluent::kv_row(ui, "Links ignorados", &format_integer(s.skipped_links));
+                                fluent::kv_row(ui, t!("Links ignorados", "Links skipped"), &format_integer(s.skipped_links));
                             }
                             if s.errors > 0 {
-                                fluent::kv_row(ui, "Sem acesso", &format_integer(s.errors));
+                                fluent::kv_row(ui, t!("Sem acesso", "No access"), &format_integer(s.errors));
                                 for e in s.error_samples.iter().take(4) {
                                     ui.label(RichText::new(e).size(11.0).color(p.text_tertiary));
                                 }
@@ -406,7 +406,7 @@ impl PropertiesWindow {
                                 ui.add(egui::Label::new(RichText::new(&s.current_folder).size(11.0).color(p.text_tertiary)).truncate());
                             }
                         }
-                        if running && fluent::button(ui, fluent::BtnKind::Standard, Some(I::STOP), "Parar cálculo").clicked() {
+                        if running && fluent::button(ui, fluent::BtnKind::Standard, Some(I::STOP), t!("Parar cálculo", "Stop calculation")).clicked() {
                             self.cancel.cancel();
                         }
                     });
@@ -418,11 +418,11 @@ impl PropertiesWindow {
                         let it = &self.items[0];
                         let target = if it.is_directory { Some(it.full_path.clone()) } else { it.full_path.parent().map(|p| p.to_path_buf()) };
                         if let Some(t) = target
-                            && fluent::button(ui, fluent::BtnKind::Standard, Some(I::FOLDER_OPEN), if it.is_directory { "Abrir pasta" } else { "Abrir local" }).clicked()
+                            && fluent::button(ui, fluent::BtnKind::Standard, Some(I::FOLDER_OPEN), if it.is_directory { t!("Abrir pasta", "Open folder") } else { t!("Abrir local", "Open location") }).clicked()
                         {
                             navigate = Some(t);
                         }
-                        if fluent::button(ui, fluent::BtnKind::Standard, Some(I::CLIPBOARD_TEXT), "Copiar caminho").clicked() {
+                        if fluent::button(ui, fluent::BtnKind::Standard, Some(I::CLIPBOARD_TEXT), t!("Copiar caminho", "Copy path")).clicked() {
                             ui.ctx().copy_text(it.full_path.to_string_lossy().into_owned());
                         }
                     }
@@ -506,7 +506,7 @@ fn volume_body(ui: &mut egui::Ui, v: &VolumeProps) {
     } else {
         I::HARD_DRIVE
     };
-    let kind = if vol.is_removable { "Unidade removível" } else { "Disco local" };
+    let kind = if vol.is_removable { t!("Unidade removível", "Removable drive") } else { t!("Disco local", "Local disk") };
     let fs = if vol.fs_type.is_empty() { String::new() } else { format!(" · {}", vol.fs_type) };
     ui.horizontal(|ui| {
         fluent::icon_badge(ui, icon, fluent::accent().fill, 52.0);
@@ -523,10 +523,10 @@ fn volume_body(ui: &mut egui::Ui, v: &VolumeProps) {
                 let used = sp.used();
                 let frac = used as f64 / sp.total as f64;
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Espaço em disco").font(fluent::semibold_font(13.0)));
+                    ui.label(RichText::new(t!("Espaço em disco", "Disk space")).font(fluent::semibold_font(13.0)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let col = if frac >= 0.9 { p.critical } else { fluent::accent().text };
-                        fluent::tag(ui, &format!("{:.0}% usado", frac * 100.0), col);
+                        fluent::tag(ui, &tf!("{:.0}% usado", "{:.0}% used", frac * 100.0), col);
                     });
                 });
                 ui.add_space(8.0);
@@ -535,22 +535,22 @@ fn volume_body(ui: &mut egui::Ui, v: &VolumeProps) {
                 ui.add_space(10.0);
                 let used_col = if frac >= 0.9 { p.critical } else { fluent::accent().fill };
                 let bytes = |n: u64| format!("{}  ({} bytes)", format_size(n), format_integer(n));
-                fluent::legend_row(ui, used_col, "Usado", &bytes(used));
-                fluent::legend_row(ui, p.control_strong_disabled, "Livre", &bytes(sp.available));
+                fluent::legend_row(ui, used_col, t!("Usado", "Used"), &bytes(used));
+                fluent::legend_row(ui, p.control_strong_disabled, t!("Livre", "Free"), &bytes(sp.available));
                 if sp.free > sp.available {
-                    fluent::kv_row(ui, "Reservado (root)", &format_size(sp.free - sp.available));
+                    fluent::kv_row(ui, t!("Reservado (root)", "Reserved (root)"), &format_size(sp.free - sp.available));
                 }
                 fluent::divider(ui);
-                fluent::kv_row(ui, "Capacidade", &bytes(sp.total));
+                fluent::kv_row(ui, t!("Capacidade", "Capacity"), &bytes(sp.total));
             }
             _ => {
                 if vol.size_bytes > 0 {
-                    fluent::kv_row(ui, "Tamanho", &format!("{}  ({} bytes)", format_size(vol.size_bytes), format_integer(vol.size_bytes)));
+                    fluent::kv_row(ui, t!("Tamanho", "Size"), &format!("{}  ({} bytes)", format_size(vol.size_bytes), format_integer(vol.size_bytes)));
                 }
                 let msg = if vol.is_mounted() {
-                    "Não foi possível ler o espaço livre desta unidade."
+                    t!("Não foi possível ler o espaço livre desta unidade.", "Could not read the free space of this drive.")
                 } else {
-                    "Monte a unidade para ver o espaço usado e livre."
+                    t!("Monte a unidade para ver o espaço usado e livre.", "Mount the drive to see the used and free space.")
                 };
                 ui.label(RichText::new(msg).size(12.0).color(p.text_secondary));
             }
@@ -560,24 +560,24 @@ fn volume_body(ui: &mut egui::Ui, v: &VolumeProps) {
     fluent::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if !vol.fs_type.is_empty() {
-            fluent::kv_row(ui, "Sistema de arquivos", &vol.fs_type);
+            fluent::kv_row(ui, t!("Sistema de arquivos", "File system"), &vol.fs_type);
         }
         if let Some(d) = &vol.device_path {
-            fluent::kv_row(ui, "Dispositivo", &d.to_string_lossy());
+            fluent::kv_row(ui, t!("Dispositivo", "Device"), &d.to_string_lossy());
         }
         if let Some(d) = &vol.parent_disk {
-            fluent::kv_row(ui, "Disco", &d.to_string_lossy());
+            fluent::kv_row(ui, t!("Disco", "Disk"), &d.to_string_lossy());
         }
         if vol.size_bytes > 0 && v.space.is_some() {
-            fluent::kv_row(ui, "Partição", &format_size(vol.size_bytes));
+            fluent::kv_row(ui, t!("Partição", "Partition"), &format_size(vol.size_bytes));
         }
         fluent::kv_row(
             ui,
-            "Montada em",
-            &vol.mount_point.as_ref().map(|m| m.to_string_lossy().into_owned()).unwrap_or_else(|| "Não montada".into()),
+            t!("Montada em", "Mounted at"),
+            &vol.mount_point.as_ref().map(|m| m.to_string_lossy().into_owned()).unwrap_or_else(|| t!("Não montada", "Not mounted").into()),
         );
         if vol.is_encrypted {
-            fluent::kv_row(ui, "Criptografia", "LUKS");
+            fluent::kv_row(ui, t!("Criptografia", "Encryption"), "LUKS");
         }
     });
 }
@@ -641,7 +641,7 @@ fn parse_date(raw: &str, label: &str) -> Result<Option<jiff::civil::Date>, Strin
     jiff::civil::Date::strptime("%d/%m/%Y", raw)
         .or_else(|_| jiff::civil::Date::strptime("%Y-%m-%d", raw))
         .map(Some)
-        .map_err(|_| format!("Data {label} inválida: \"{raw}\". Use dd/mm/aaaa (ex.: 31/12/2025)."))
+        .map_err(|_| tf!("Data {label} inválida: \"{raw}\". Use dd/mm/aaaa (ex.: 31/12/2025).", "Invalid {label} date: \"{raw}\". Use dd/mm/yyyy (e.g. 31/12/2025)."))
 }
 
 impl AdvancedSearchForm {
@@ -649,9 +649,9 @@ impl AdvancedSearchForm {
         let range = |a: usize, la: &str, lb: &str| -> Result<DateRange, String> {
             Ok(DateRange::new(parse_date(&self.dates[a], la)?, parse_date(&self.dates[a + 1], lb)?))
         };
-        let modified = range(0, "de modificação (de)", "de modificação (até)")?;
-        let created = range(2, "de criação (de)", "de criação (até)")?;
-        let accessed = range(4, "de acesso (de)", "de acesso (até)")?;
+        let modified = range(0, t!("de modificação (de)", "modified (from)"), t!("de modificação (até)", "modified (to)"))?;
+        let created = range(2, t!("de criação (de)", "created (from)"), t!("de criação (até)", "created (to)"))?;
+        let accessed = range(4, t!("de acesso (de)", "accessed (from)"), t!("de acesso (até)", "accessed (to)"))?;
         Ok(SearchRequest {
             name_query: self.name.clone(),
             name_mode: self.name_mode,
@@ -664,9 +664,9 @@ impl AdvancedSearchForm {
             search_subfolders: self.subfolders,
             show_hidden: self.hidden,
             search_documents: self.documents,
-            modified: modified.validate("de modificação").map_err(|e| e.0)?,
-            created: created.validate("de criação").map_err(|e| e.0)?,
-            last_accessed: accessed.validate("de acesso").map_err(|e| e.0)?,
+            modified: modified.validate(t!("de modificação", "modified")).map_err(|e| e.0)?,
+            created: created.validate(t!("de criação", "created")).map_err(|e| e.0)?,
+            last_accessed: accessed.validate(t!("de acesso", "accessed")).map_err(|e| e.0)?,
         })
     }
 }
@@ -788,14 +788,14 @@ impl NetworkForm {
 
     fn request(&self) -> Result<NetworkConnectRequest, String> {
         if self.host.trim().is_empty() {
-            return Err("Informe o servidor (nome ou IP).".into());
+            return Err(t!("Informe o servidor (nome ou IP).", "Enter the server (name or IP).").into());
         }
         let port = if self.port.trim().is_empty() {
             None
         } else {
-            Some(self.port.trim().parse::<u16>().map_err(|_| "Porta inválida.".to_string())?)
+            Some(self.port.trim().parse::<u16>().map_err(|_| t!("Porta inválida.", "Invalid port.").to_string())?)
         };
-        for (label, v) in [("Usuário", &self.user), ("Domínio", &self.domain)] {
+        for (label, v) in [(t!("Usuário", "Username"), &self.user), (t!("Domínio", "Domain"), &self.domain)] {
             crate::core::network_models::validate_credential_value(label, v)?;
         }
         Ok(NetworkConnectRequest {
@@ -812,7 +812,7 @@ impl NetworkForm {
 
     fn bookmark(&self) -> NetworkBookmark {
         let name = if self.name.trim().is_empty() {
-            if self.share.trim().is_empty() { self.host.trim().to_string() } else { format!("{} em {}", self.share.trim().trim_matches('/'), self.host.trim()) }
+            if self.share.trim().is_empty() { self.host.trim().to_string() } else { tf!("{} em {}", "{} on {}", self.share.trim().trim_matches('/'), self.host.trim()) }
         } else {
             self.name.trim().to_string()
         };
@@ -878,10 +878,10 @@ impl GtApp {
         const PORT_W: f32 = 96.0;
         let mut connect: Option<(NetworkConnectRequest, Option<NetworkBookmark>)> = None;
         let f = self.network.as_mut().unwrap();
-        let r = content_dialog(ctx, "Conectar a servidor", Some("Conectar"), None, "Cancelar", DialogResult::Primary, |ui| {
+        let r = content_dialog(ctx, t!("Conectar a servidor", "Connect to server"), Some(t!("Conectar", "Connect")), None, t!("Cancelar", "Cancel"), DialogResult::Primary, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(body("Protocolo"));
+                    ui.label(body(t!("Protocolo", "Protocol")));
                     let labels: Vec<&str> = NetworkProtocol::ALL.iter().map(|p| p.label()).collect();
                     let mut i = NetworkProtocol::ALL.iter().position(|p| *p == f.protocol).unwrap_or(0);
                     if combo_box(ui, "proto", &mut i, &labels, 240.0) {
@@ -889,39 +889,39 @@ impl GtApp {
                     }
                 });
                 ui.vertical(|ui| {
-                    ui.label(body("Porta"));
-                    text_box(ui, &mut f.port, "padrão", PORT_W);
+                    ui.label(body(t!("Porta", "Port")));
+                    text_box(ui, &mut f.port, t!("padrão", "default"), PORT_W);
                 });
             });
-            ui.label(body("Servidor"));
-            text_box(ui, &mut f.host, "Nome, IP ou smb://servidor/pasta", FIELD_W);
-            ui.label(body(if f.protocol == NetworkProtocol::Smb { "Compartilhamento" } else { "Caminho" }));
-            text_box(ui, &mut f.share, if f.protocol == NetworkProtocol::Smb { "ex.: Publico" } else { "ex.: /home/usuario" }, FIELD_W);
+            ui.label(body(t!("Servidor", "Server")));
+            text_box(ui, &mut f.host, t!("Nome, IP ou smb://servidor/pasta", "Name, IP or smb://server/folder"), FIELD_W);
+            ui.label(body(if f.protocol == NetworkProtocol::Smb { t!("Compartilhamento", "Share") } else { t!("Caminho", "Path") }));
+            text_box(ui, &mut f.share, if f.protocol == NetworkProtocol::Smb { t!("ex.: Publico", "e.g. Public") } else { t!("ex.: /home/usuario", "e.g. /home/user") }, FIELD_W);
             ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(body("Usuário"));
-                    text_box(ui, &mut f.user, "Opcional", 200.0);
+                    ui.label(body(t!("Usuário", "Username")));
+                    text_box(ui, &mut f.user, t!("Opcional", "Optional"), 200.0);
                 });
                 ui.vertical(|ui| {
-                    ui.label(body("Senha"));
-                    text_field(ui, egui::TextEdit::singleline(&mut f.password).password(true).hint_text("Não é salva em disco").desired_width(200.0));
+                    ui.label(body(t!("Senha", "Password")));
+                    text_field(ui, egui::TextEdit::singleline(&mut f.password).password(true).hint_text(t!("Não é salva em disco", "Not saved to disk")).desired_width(200.0));
                 });
             });
             if f.protocol == NetworkProtocol::Smb {
-                ui.label(body("Domínio"));
-                text_box(ui, &mut f.domain, "Opcional (ex.: WORKGROUP)", FIELD_W);
-                checkbox(ui, &mut f.kernel_cifs, "Preferir a montagem CIFS do kernel (mais rápida)");
+                ui.label(body(t!("Domínio", "Domain")));
+                text_box(ui, &mut f.domain, t!("Opcional (ex.: WORKGROUP)", "Optional (e.g. WORKGROUP)"), FIELD_W);
+                checkbox(ui, &mut f.kernel_cifs, t!("Preferir a montagem CIFS do kernel (mais rápida)", "Prefer the kernel CIFS mount (faster)"));
             }
-            checkbox(ui, &mut f.save, "Salvar atalho na barra lateral");
+            checkbox(ui, &mut f.save, t!("Salvar atalho na barra lateral", "Save shortcut in the sidebar"));
             if f.save {
-                text_box(ui, &mut f.name, "Nome do atalho", FIELD_W);
+                text_box(ui, &mut f.name, t!("Nome do atalho", "Shortcut name"), FIELD_W);
             }
             if let Some(e) = &f.error {
                 ui.label(RichText::new(e).color(fl::pal().critical));
             }
             divider(ui);
             ui.horizontal_wrapped(|ui| {
-                if enabled_if(ui, !f.discovering, |ui| button(ui, BtnKind::Standard, Some(icon::GLOBE), "Descobrir na rede local")).clicked() {
+                if enabled_if(ui, !f.discovering, |ui| button(ui, BtnKind::Standard, Some(icon::GLOBE), t!("Descobrir na rede local", "Discover on the local network"))).clicked() {
                     f.discovering = true;
                     let slot = Arc::clone(&f.discovery);
                     let ctx2 = ui.ctx().clone();
@@ -932,7 +932,7 @@ impl GtApp {
                     });
                 }
                 if f.protocol == NetworkProtocol::Smb
-                    && enabled_if(ui, !f.listing && !f.host.trim().is_empty(), |ui| button(ui, BtnKind::Standard, Some(icon::FOLDER_OPEN), "Listar compartilhamentos")).clicked()
+                    && enabled_if(ui, !f.listing && !f.host.trim().is_empty(), |ui| button(ui, BtnKind::Standard, Some(icon::FOLDER_OPEN), t!("Listar compartilhamentos", "List shares"))).clicked()
                 {
                     f.listing = true;
                     let slot = Arc::clone(&f.shares);
@@ -951,7 +951,7 @@ impl GtApp {
             if let Some(hosts) = f.discovery.lock().unwrap().clone() {
                 f.discovering = false;
                 if hosts.is_empty() {
-                    ui.label(caption("Nenhum computador encontrado (avahi-browse / nmblookup)."));
+                    ui.label(caption(t!("Nenhum computador encontrado (avahi-browse / nmblookup).", "No computers found (avahi-browse / nmblookup).")));
                 }
                 egui::ScrollArea::vertical().id_salt("hosts").max_height(120.0).show(ui, |ui| {
                     for h in &hosts {
@@ -983,7 +983,7 @@ impl GtApp {
                     }
                 }
             }
-            ui.label(caption("Usa KIO-FUSE, GVFS, CIFS/NFS do kernel ou sshfs — o melhor disponível."));
+            ui.label(caption(t!("Usa KIO-FUSE, GVFS, CIFS/NFS do kernel ou sshfs — o melhor disponível.", "Uses KIO-FUSE, GVFS, kernel CIFS/NFS or sshfs — the best available.")));
         });
         let mut close = false;
         match r {

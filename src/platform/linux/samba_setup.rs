@@ -21,7 +21,8 @@ const NET_ARGS_ENV: &str = "GT_NET_ARGS";
 /// em sh, bash, zsh e fish; os argumentos vão pela variável de ambiente, já citados para o sh.
 const NEWGRP_LINE: &[u8] = b"exec /bin/sh -c 'eval \"exec net usershare $GT_NET_ARGS\"'\n";
 
-/// Roda como root (via pkexec), com o nome do usuário em `$1`. Cada passo só age se faltar algo.
+/// Roda como root (via pkexec), com o nome do usuário em `$1` e, em `$2`, a mensagem de
+/// gerenciador de pacotes desconhecido (já na língua da interface). Cada passo só age se faltar algo.
 const SETUP_SCRIPT: &str = r#"set -eu
 user="$1"
 conf=/etc/samba/smb.conf
@@ -33,7 +34,7 @@ if ! have smbd || ! have net || ! have testparm; then
     elif have dnf; then dnf install -y samba
     elif have zypper; then zypper --non-interactive install samba
     else
-        echo "Gerenciador de pacotes não reconhecido: instale o pacote samba manualmente." >&2
+        echo "$2" >&2
         exit 1
     fi
 fi
@@ -232,27 +233,27 @@ fn service_active() -> bool {
 pub fn setup_problems() -> Vec<String> {
     let mut out = Vec::new();
     if !(has_bin("net") && has_bin("smbd") && has_bin("testparm")) {
-        out.push("instalar o Samba".to_string());
-        out.push("ativar os compartilhamentos de usuário e iniciar o serviço".to_string());
+        out.push(t!("instalar o Samba", "install Samba").to_string());
+        out.push(t!("ativar os compartilhamentos de usuário e iniciar o serviço", "enable user shares and start the service").to_string());
         return out;
     }
     if testparm_value("usershare max shares").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) == 0 {
-        out.push("ativar os compartilhamentos de usuário no smb.conf".to_string());
+        out.push(t!("ativar os compartilhamentos de usuário no smb.conf", "enable user shares in smb.conf").to_string());
     }
     let user = super::samba::current_user();
     let dir = usershare_dir();
     let member = match usershare_dir_gid(&dir) {
         Some(gid) => session_gids().contains(&gid) || group_entry(&user, |_, g| g == gid).is_some_and(|g| g.2),
         None => {
-            out.push(format!("criar a pasta {}", dir.display()));
+            out.push(tf!("criar a pasta {}", "create the folder {}", dir.display()));
             group_entry(&user, |n, _| n == DEFAULT_GROUP).is_some_and(|g| g.2)
         }
     };
     if !member {
-        out.push(format!("adicionar {user} ao grupo que pode compartilhar"));
+        out.push(tf!("adicionar {user} ao grupo que pode compartilhar", "add {user} to the group allowed to share"));
     }
     if !service_active() {
-        out.push("iniciar o serviço de arquivos do Samba".to_string());
+        out.push(t!("iniciar o serviço de arquivos do Samba", "start the Samba file service").to_string());
     }
     out
 }
@@ -263,10 +264,14 @@ pub fn run_setup() -> Result<(), String> {
     let user = super::samba::current_user();
     let valid = !user.is_empty() && !user.starts_with('-') && user.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
     if !valid {
-        return Err(format!("Nome de usuário inesperado: “{user}”."));
+        return Err(tf!("Nome de usuário inesperado: “{user}”.", "Unexpected username: “{user}”."));
     }
-    let args: [OsString; 5] = ["sh".into(), "-c".into(), SETUP_SCRIPT.into(), "gt-samba-setup".into(), user.into()];
-    super::elevation::run_pkexec(&args, None, "preparar o compartilhamento de pastas")
+    let no_pm = t!(
+        "Gerenciador de pacotes não reconhecido: instale o pacote samba manualmente.",
+        "Unrecognized package manager: install the samba package manually."
+    );
+    let args: [OsString; 6] = ["sh".into(), "-c".into(), SETUP_SCRIPT.into(), "gt-samba-setup".into(), user.into(), no_pm.into()];
+    super::elevation::run_pkexec(&args, None, t!("preparar o compartilhamento de pastas", "set up folder sharing"))
 }
 
 #[cfg(test)]

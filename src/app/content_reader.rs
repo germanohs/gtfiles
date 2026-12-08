@@ -30,7 +30,7 @@ const SHEET_NS_STRICT: &str = "http://purl.oclc.org/ooxml/spreadsheetml/main";
 
 #[derive(Debug, Error)]
 pub enum ContentReadError {
-    #[error("Operação cancelada.")]
+    #[error("{}", t!("Operação cancelada.", "Operation canceled."))]
     Cancelled,
     #[error("{0}")]
     NotSupported(String),
@@ -350,14 +350,14 @@ impl StrictStreamDecoder {
 
 pub fn invalid_encoding_error() -> ContentReadError {
     ContentReadError::NotSupported(
-        "O arquivo é binário ou contém bytes inválidos para a codificação selecionada. Verifique a opção de codificação do conteúdo."
+        t!("O arquivo é binário ou contém bytes inválidos para a codificação selecionada. Verifique a opção de codificação do conteúdo.", "The file is binary or contains invalid bytes for the selected encoding. Check the content encoding option.")
             .to_string(),
     )
 }
 
 pub fn binary_file_error() -> ContentReadError {
     ContentReadError::NotSupported(
-        "O arquivo contém dados binários e não pode ser pesquisado como texto simples.".to_string(),
+        t!("O arquivo contém dados binários e não pode ser pesquisado como texto simples.", "The file contains binary data and cannot be searched as plain text.").to_string(),
     )
 }
 
@@ -365,9 +365,9 @@ pub fn binary_file_error() -> ContentReadError {
 pub fn is_binary_skip_error(err: &ContentReadError) -> bool {
     match err {
         ContentReadError::NotSupported(msg) => {
-            msg.contains("dados binários")
-                || msg.contains("arquivo é binário")
-                || msg.contains("bytes inválidos")
+            ["dados binários", "arquivo é binário", "bytes inválidos", "binary data", "file is binary", "invalid bytes"]
+                .iter()
+                .any(|mark| msg.contains(mark))
         }
         _ => false,
     }
@@ -375,7 +375,7 @@ pub fn is_binary_skip_error(err: &ContentReadError) -> bool {
 
 /// Indica erro específico de bytes inválidos para UTF-8 (elegível para fallback Windows-1252 em `AutoUtf8OrLatin1`).
 pub fn is_encoding_invalid_error(err: &ContentReadError) -> bool {
-    matches!(err, ContentReadError::NotSupported(msg) if msg.contains("bytes inválidos"))
+    matches!(err, ContentReadError::NotSupported(msg) if msg.contains("bytes inválidos") || msg.contains("invalid bytes"))
 }
 
 pub fn is_disallowed_control(c: char) -> bool {
@@ -566,8 +566,8 @@ pub fn detect_encoding(sample: &[u8]) -> Result<(ResolvedEncoding, usize), Conte
         if let Some(enc) = resolved {
             return Ok((enc, 0));
         }
-        return Err(ContentReadError::NotSupported(format!(
-            "A codificação declarada no XML não é suportada: {label}."
+        return Err(ContentReadError::NotSupported(tf!(
+            "A codificação declarada no XML não é suportada: {label}.", "The encoding declared in the XML is not supported: {label}."
         )));
     }
     Ok((ResolvedEncoding::Utf8, 0))
@@ -593,7 +593,7 @@ impl TextContentReader {
         if is_ooxml_ext(ext) || is_pdf_ext(ext) || is_legacy_office_ext(ext) {
             if !search_documents {
                 return Err(ContentReadError::NotSupported(
-                    "Ative a pesquisa Office/PDF para pesquisar o conteúdo deste documento."
+                    t!("Ative a pesquisa Office/PDF para pesquisar o conteúdo deste documento.", "Enable Office/PDF search to search the content of this document.")
                         .to_string(),
                 ));
             }
@@ -603,8 +603,8 @@ impl TextContentReader {
             if is_pdf_ext(ext) {
                 return read_pdf_linux(path, cancel);
             }
-            return Err(ContentReadError::NotSupported(format!(
-                "A pesquisa de conteúdo em .{ext} (formato Office legado) requer conversão externa não disponível nativamente no Linux. Converta para .docx/.xlsx/.pptx ou PDF."
+            return Err(ContentReadError::NotSupported(tf!(
+                "A pesquisa de conteúdo em .{ext} (formato Office legado) requer conversão externa não disponível nativamente no Linux. Converta para .docx/.xlsx/.pptx ou PDF.", "Content search in .{ext} (legacy Office format) requires an external conversion that is not natively available on Linux. Convert to .docx/.xlsx/.pptx or PDF."
             )));
         }
 
@@ -799,7 +799,7 @@ fn read_office_xml(
     if is_word_ext(ext) {
         let Some(doc_part) = parts.get("word/document.xml") else {
             return Err(ContentReadError::InvalidData(
-                "O documento Word não contém a parte principal esperada.".to_string(),
+                t!("O documento Word não contém a parte principal esperada.", "The Word document does not contain the expected main part.").to_string(),
             ));
         };
         {
@@ -835,7 +835,7 @@ fn read_office_xml(
         sheets.sort_by_key(|n| extract_part_number(n, "xl/worksheets/sheet"));
         if sheets.is_empty() {
             return Err(ContentReadError::InvalidData(
-                "A planilha não contém páginas XML compatíveis.".to_string(),
+                t!("A planilha não contém páginas XML compatíveis.", "The spreadsheet does not contain compatible XML sheets.").to_string(),
             ));
         }
         for name in sheets {
@@ -855,7 +855,7 @@ fn read_office_xml(
         slides.sort_by_key(|n| extract_part_number(n, "ppt/slides/slide"));
         if slides.is_empty() {
             return Err(ContentReadError::InvalidData(
-                "A apresentação não contém slides XML compatíveis.".to_string(),
+                t!("A apresentação não contém slides XML compatíveis.", "The presentation does not contain compatible XML slides.").to_string(),
             ));
         }
         for name in slides {
@@ -904,7 +904,7 @@ fn read_office_xml(
 
 fn zip_err_msg() -> ContentReadError {
     ContentReadError::InvalidData(
-        "O arquivo Office está corrompido, criptografado ou não usa o formato XML compactado compatível."
+        t!("O arquivo Office está corrompido, criptografado ou não usa o formato XML compactado compatível.", "The Office file is corrupted, encrypted or does not use the supported compressed XML format.")
             .to_string(),
     )
 }
@@ -915,7 +915,7 @@ fn zip_err(_: rawzip::Error) -> ContentReadError {
 
 fn xml_err() -> ContentReadError {
     ContentReadError::InvalidData(
-        "O documento Office contém XML inválido, DTD proibido ou uma parte XML acima do limite de leitura."
+        t!("O documento Office contém XML inválido, DTD proibido ou uma parte XML acima do limite de leitura.", "The Office document contains invalid XML, a forbidden DTD or an XML part above the read limit.")
             .to_string(),
     )
 }
@@ -1122,7 +1122,7 @@ fn read_shared_strings<R: Read>(
                 {
                     if strings.len() >= 1_000_000 {
                         return Err(ContentReadError::InvalidData(
-                            "A planilha excede o limite de um milhão de textos compartilhados para pesquisa."
+                            t!("A planilha excede o limite de um milhão de textos compartilhados para pesquisa.", "The spreadsheet exceeds the limit of one million shared strings for searching.")
                                 .to_string(),
                         ));
                     }
@@ -1174,7 +1174,7 @@ fn read_shared_strings<R: Read>(
                     if e.local_name().as_ref() == "si" && depth == item_depth {
                         if strings.len() >= 1_000_000 {
                             return Err(ContentReadError::InvalidData(
-                                "A planilha excede o limite de um milhão de textos compartilhados para pesquisa."
+                                t!("A planilha excede o limite de um milhão de textos compartilhados para pesquisa.", "The spreadsheet exceeds the limit of one million shared strings for searching.")
                                     .to_string(),
                             ));
                         }
@@ -1297,13 +1297,13 @@ fn extract_sheet<R: Read>(
                             if cell_type == "s" {
                                 let idx = cell_value.trim().parse::<usize>().map_err(|_| {
                                     ContentReadError::InvalidData(
-                                        "A planilha contém uma referência inválida a texto compartilhado."
+                                        t!("A planilha contém uma referência inválida a texto compartilhado.", "The spreadsheet contains an invalid reference to a shared string.")
                                             .to_string(),
                                     )
                                 })?;
                                 let resolved = strings.get(idx).ok_or_else(|| {
                                     ContentReadError::InvalidData(
-                                        "A planilha contém uma referência inválida a texto compartilhado."
+                                        t!("A planilha contém uma referência inválida a texto compartilhado.", "The spreadsheet contains an invalid reference to a shared string.")
                                             .to_string(),
                                     )
                                 })?;
@@ -1372,7 +1372,7 @@ impl TextContentBuffer {
 
     fn size_limit() -> ContentReadError {
         ContentReadError::InvalidData(
-            "O texto extraído excede o limite de 32 milhões de caracteres por arquivo (aproximadamente 64 MiB)."
+            t!("O texto extraído excede o limite de 32 milhões de caracteres por arquivo (aproximadamente 64 MiB).", "The extracted text exceeds the limit of 32 million characters per file (about 64 MiB).")
                 .to_string(),
         )
     }

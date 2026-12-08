@@ -22,8 +22,8 @@ pub fn storage_state_signature() -> u64 {
 
 pub fn list_storage_volumes() -> Vec<StorageVolume> {
     let mut result = vec![StorageVolume {
-        display_name: "Sistema de arquivos (/)".to_string(),
-        short_label: "Sistema de arquivos".to_string(),
+        display_name: t!("Sistema de arquivos (/)", "File system (/)").to_string(),
+        short_label: t!("Sistema de arquivos", "File system").to_string(),
         device_path: None,
         parent_disk: None,
         mount_point: Some(PathBuf::from("/")),
@@ -32,7 +32,7 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
         is_removable: false,
         is_system_root: true,
         is_encrypted: false,
-        tooltip: "Sistema de arquivos raiz (/)".to_string(),
+        tooltip: t!("Sistema de arquivos raiz (/)", "Root file system (/)").to_string(),
         icon_name: "drive-harddisk-symbolic".to_string(),
     }];
 
@@ -153,7 +153,7 @@ fn fallback_mounted_local_volumes() -> Vec<StorageVolume> {
             is_removable,
             is_system_root: false,
             is_encrypted: false,
-            tooltip: format!("{label}\n{fs_type}\nMontado em: {mp_raw}"),
+            tooltip: tf!("{label}\n{fs_type}\nMontado em: {mp_raw}", "{label}\n{fs_type}\nMounted at: {mp_raw}"),
             icon_name: if is_removable {
                 "drive-removable-media-symbolic".to_string()
             } else {
@@ -176,8 +176,8 @@ pub fn mount_block_device(device_path: &Path) -> Result<PathBuf, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|err| {
-            format!(
-                "Não foi possível executar `udisksctl` para montar {}: {err}\nInstale o pacote `udisks2`.",
+            tf!(
+                "Não foi possível executar `udisksctl` para montar {}: {err}\nInstale o pacote `udisks2`.", "Could not run `udisksctl` to mount {}: {err}\nInstall the `udisks2` package.",
                 device_path.display()
             )
         })?;
@@ -194,8 +194,8 @@ pub fn mount_block_device(device_path: &Path) -> Result<PathBuf, String> {
         if let Some(mp) = query_device_mountpoint(device_path) {
             return Ok(mp);
         }
-        return Err(format!(
-            "O dispositivo {} foi montado, mas o ponto de montagem não pôde ser determinado.",
+        return Err(tf!(
+            "O dispositivo {} foi montado, mas o ponto de montagem não pôde ser determinado.", "The device {} was mounted, but the mount point could not be determined.",
             device_path.display()
         ));
     }
@@ -217,7 +217,7 @@ pub fn unlock_and_mount_luks(device_path: &Path, passphrase: &str) -> Result<Pat
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| format!("Não foi possível iniciar `udisksctl unlock`: {err}"))?;
+        .map_err(|err| tf!("Não foi possível iniciar `udisksctl unlock`: {err}", "Could not start `udisksctl unlock`: {err}"))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(passphrase.as_bytes());
@@ -225,7 +225,7 @@ pub fn unlock_and_mount_luks(device_path: &Path, passphrase: &str) -> Result<Pat
 
     let output = child
         .wait_with_output()
-        .map_err(|err| format!("Falha ao aguardar `udisksctl unlock`: {err}"))?;
+        .map_err(|err| tf!("Falha ao aguardar `udisksctl unlock`: {err}", "Failed to wait for `udisksctl unlock`: {err}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -236,8 +236,8 @@ pub fn unlock_and_mount_luks(device_path: &Path, passphrase: &str) -> Result<Pat
     let unlocked = parse_udisks_unlock_output(&stdout)
         .or_else(|| query_luks_cleartext_device(device_path))
         .ok_or_else(|| {
-            format!(
-                "Volume {} desbloqueado, mas não foi possível localizar o dispositivo mapeado.",
+            tf!(
+                "Volume {} desbloqueado, mas não foi possível localizar o dispositivo mapeado.", "Volume {} unlocked, but the mapped device could not be found.",
                 device_path.display()
             )
         })?;
@@ -252,7 +252,7 @@ pub fn unmount_block_device(device_path: &Path) -> Result<(), String> {
         .arg(device_path)
         .stdin(Stdio::null())
         .output()
-        .map_err(|err| format!("Não foi possível executar `udisksctl unmount`: {err}"))?;
+        .map_err(|err| tf!("Não foi possível executar `udisksctl unmount`: {err}", "Could not run `udisksctl unmount`: {err}"))?;
 
     if output.status.success() {
         return Ok(());
@@ -281,7 +281,7 @@ pub fn eject_block_device(device_path: &Path, parent_disk: Option<&Path>) -> Res
         .arg(target_disk)
         .stdin(Stdio::null())
         .output()
-        .map_err(|err| format!("Não foi possível executar `udisksctl power-off`: {err}"))?;
+        .map_err(|err| tf!("Não foi possível executar `udisksctl power-off`: {err}", "Could not run `udisksctl power-off`: {err}"))?;
 
     if output.status.success() {
         return Ok(());
@@ -335,32 +335,32 @@ fn humanize_udisks_error(device_path: &Path, stderr: &str) -> String {
     let trimmed = stderr.trim();
     let lower = trimmed.to_ascii_lowercase();
     if lower.contains("notauthorized") || lower.contains("dismissed") {
-        return format!(
-            "Autenticação cancelada ou não autorizada para acessar {}.",
+        return tf!(
+            "Autenticação cancelada ou não autorizada para acessar {}.", "Authentication canceled or not authorized to access {}.",
             device_path.display()
         );
     }
     if lower.contains("target is busy") || lower.contains("busy") {
-        return format!(
-            "A unidade {} está em uso por outro processo ou janela. Feche os arquivos abertos nela e tente novamente.",
+        return tf!(
+            "A unidade {} está em uso por outro processo ou janela. Feche os arquivos abertos nela e tente novamente.", "The drive {} is in use by another process or window. Close the files open on it and try again.",
             device_path.display()
         );
     }
     if lower.contains("passphrase") || lower.contains("key") || lower.contains("failed to activate")
     {
-        return format!(
-            "Senha incorreta ou falha ao desbloquear o volume criptografado {}.",
+        return tf!(
+            "Senha incorreta ou falha ao desbloquear o volume criptografado {}.", "Wrong password or failed to unlock the encrypted volume {}.",
             device_path.display()
         );
     }
     if trimmed.is_empty() {
-        format!(
-            "Não foi possível concluir a operação no dispositivo {}.",
+        tf!(
+            "Não foi possível concluir a operação no dispositivo {}.", "Could not complete the operation on the device {}.",
             device_path.display()
         )
     } else {
-        format!(
-            "Falha na operação com {}:\n{trimmed}",
+        tf!(
+            "Falha na operação com {}:\n{trimmed}", "Operation failed on {}:\n{trimmed}",
             device_path.display()
         )
     }

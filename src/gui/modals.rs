@@ -38,10 +38,10 @@ pub enum Modal {
 
 impl Modal {
     pub fn new_folder() -> Self {
-        Modal::Prompt { kind: PromptKind::NewFolder, value: "Nova pasta".into(), error: None, focus: true }
+        Modal::Prompt { kind: PromptKind::NewFolder, value: t!("Nova pasta", "New folder").into(), error: None, focus: true }
     }
     pub fn new_file() -> Self {
-        Modal::Prompt { kind: PromptKind::NewFile, value: "Novo arquivo.txt".into(), error: None, focus: true }
+        Modal::Prompt { kind: PromptKind::NewFile, value: t!("Novo arquivo.txt", "New file.txt").into(), error: None, focus: true }
     }
     pub fn compress(paths: Vec<PathBuf>) -> Self {
         let name = if paths.len() == 1 {
@@ -51,7 +51,7 @@ impl Modal {
                 .first()
                 .and_then(|p| p.parent())
                 .map(folder_display_name)
-                .unwrap_or_else(|| "Arquivo".into())
+                .unwrap_or_else(|| t!("Arquivo", "File").into())
         };
         Modal::Compress {
             paths,
@@ -74,7 +74,7 @@ fn path_list(ui: &mut egui::Ui, items: &[String]) {
             ui.label(caption(it));
         }
         if items.len() > 30 {
-            ui.label(caption(format!("… e mais {}", items.len() - 30)));
+            ui.label(caption(tf!("… e mais {}", "… and {} more", items.len() - 30)));
         }
     });
 }
@@ -87,9 +87,9 @@ impl GtApp {
         let mut keep = true;
         match &mut modal {
             Modal::Message { title, body: text, error } => {
-                let r = content_dialog(ctx, title, None, None, "Fechar", DialogResult::Close, |ui| {
+                let r = content_dialog(ctx, title, None, None, t!("Fechar", "Close"), DialogResult::Close, |ui| {
                     if *error {
-                        info_bar(ui, Severity::Error, "Ocorreu um problema", "", false);
+                        info_bar(ui, Severity::Error, t!("Ocorreu um problema", "Something went wrong"), "", false);
                     }
                     egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                         ui.label(body(text.as_str()));
@@ -99,16 +99,16 @@ impl GtApp {
             }
             Modal::ConfirmDelete { paths, as_root } => {
                 let elev = crate::platform::elevation::elevation_label();
-                let title = if *as_root { format!("Excluir permanentemente como {elev}?") } else { "Excluir permanentemente?".to_string() };
+                let title = if *as_root { tf!("Excluir permanentemente como {elev}?", "Permanently delete as {elev}?") } else { t!("Excluir permanentemente?", "Permanently delete?").to_string() };
                 let what = if paths.len() == 1 {
-                    format!("“{}” será excluído definitivamente. Ele não vai para a lixeira e não pode ser recuperado.", folder_display_name(&paths[0]))
+                    tf!("“{}” será excluído definitivamente. Ele não vai para a lixeira e não pode ser recuperado.", "“{}” will be permanently deleted. It does not go to the trash and cannot be recovered.", folder_display_name(&paths[0]))
                 } else {
-                    format!("{} itens serão excluídos definitivamente. Eles não vão para a lixeira e não podem ser recuperados.", format_integer(paths.len() as u64))
+                    tf!("{} itens serão excluídos definitivamente. Eles não vão para a lixeira e não podem ser recuperados.", "{} items will be permanently deleted. They do not go to the trash and cannot be recovered.", format_integer(paths.len() as u64))
                 };
                 let list: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-                let r = content_dialog(ctx, &title, Some("Excluir"), None, "Cancelar", DialogResult::Close, |ui| {
+                let r = content_dialog(ctx, &title, Some(t!("Excluir", "Delete")), None, t!("Cancelar", "Cancel"), DialogResult::Close, |ui| {
                     ui.label(body(what));
-                    ui.label(caption("Inventário completo antes de apagar; arquivos alterados depois do inventário, somente leitura ou links simbólicos são preservados."));
+                    ui.label(caption(t!("Inventário completo antes de apagar; arquivos alterados depois do inventário, somente leitura ou links simbólicos são preservados.", "Full inventory before deleting; files changed after the inventory, read-only files and symbolic links are preserved.")));
                     path_list(ui, &list);
                 });
                 match r {
@@ -129,11 +129,11 @@ impl GtApp {
             }
             Modal::Prompt { kind, value, error, focus } => {
                 let (title, hint) = match kind {
-                    PromptKind::NewFolder => ("Nova pasta", "Nome da pasta"),
-                    PromptKind::NewFile => ("Novo arquivo vazio", "Nome do arquivo"),
+                    PromptKind::NewFolder => (t!("Nova pasta", "New folder"), t!("Nome da pasta", "Folder name")),
+                    PromptKind::NewFile => (t!("Novo arquivo vazio", "New empty file"), t!("Nome do arquivo", "File name")),
                 };
-                let r = content_dialog(ctx, title, Some("Criar"), None, "Cancelar", DialogResult::Primary, |ui| {
-                    ui.label(body("Nome"));
+                let r = content_dialog(ctx, title, Some(t!("Criar", "Create")), None, t!("Cancelar", "Cancel"), DialogResult::Primary, |ui| {
+                    ui.label(body(t!("Nome", "Name")));
                     let resp = text_box(ui, value, hint, f32::INFINITY);
                     if std::mem::take(focus) {
                         resp.request_focus();
@@ -173,16 +173,16 @@ impl GtApp {
             }
             Modal::CopyConflict { paths, target, conflicts, as_root, kind } => {
                 let moving = *kind == Transfer::Move;
-                let title = if moving { "Mover: itens com o mesmo nome" } else { "Copiar: itens com o mesmo nome" };
-                let keep_both = if moving { "Manter os dois" } else { "Copiar com outro nome" };
-                let msg = format!("Já existem {} item(ns) com o mesmo nome em {}.", conflicts.len(), target.display());
+                let title = if moving { t!("Mover: itens com o mesmo nome", "Move: items with the same name") } else { t!("Copiar: itens com o mesmo nome", "Copy: items with the same name") };
+                let keep_both = if moving { t!("Manter os dois", "Keep both") } else { t!("Copiar com outro nome", "Copy with another name") };
+                let msg = tf!("Já existem {} item(ns) com o mesmo nome em {}.", "There are already {} item(s) with the same name in {}.", conflicts.len(), target.display());
                 let note = if moving {
-                    "Substituir mescla as pastas e troca arquivos de mesmo nome; a origem só é apagada se tudo for copiado sem erro. Manter os dois move com um sufixo no nome."
+                    t!("Substituir mescla as pastas e troca arquivos de mesmo nome; a origem só é apagada se tudo for copiado sem erro. Manter os dois move com um sufixo no nome.", "Replace merges the folders and overwrites files with the same name; the source is only deleted if everything is copied without errors. Keep both moves the items with a suffix in the name.")
                 } else {
-                    "Substituir mescla as pastas e troca arquivos de mesmo nome (os demais do destino são mantidos). Copiar com outro nome cria uma cópia separada com sufixo."
+                    t!("Substituir mescla as pastas e troca arquivos de mesmo nome (os demais do destino são mantidos). Copiar com outro nome cria uma cópia separada com sufixo.", "Replace merges the folders and overwrites files with the same name (the others in the destination are kept). Copy with another name creates a separate copy with a suffix.")
                 };
                 let list = conflicts.clone();
-                let r = content_dialog(ctx, title, Some(keep_both), Some("Substituir"), "Cancelar", DialogResult::Primary, |ui| {
+                let r = content_dialog(ctx, title, Some(keep_both), Some(t!("Substituir", "Replace")), t!("Cancelar", "Cancel"), DialogResult::Primary, |ui| {
                     ui.label(body(msg));
                     path_list(ui, &list);
                     ui.label(caption(note));
@@ -201,14 +201,14 @@ impl GtApp {
                 }
             }
             Modal::OpenWith { path, apps, filter } => {
-                let title = format!("Abrir “{}” com…", folder_display_name(path));
+                let title = tf!("Abrir “{}” com…", "Open “{}” with…", folder_display_name(path));
                 let mut launch: Option<InstalledApp> = None;
-                let r = content_dialog(ctx, &title, None, Some("Diálogo do sistema"), "Fechar", DialogResult::Close, |ui| {
-                    search_box(ui, filter, "Filtrar aplicativos", f32::INFINITY);
+                let r = content_dialog(ctx, &title, None, Some(t!("Diálogo do sistema", "System dialog")), t!("Fechar", "Close"), DialogResult::Close, |ui| {
+                    search_box(ui, filter, t!("Filtrar aplicativos", "Filter applications"), f32::INFINITY);
                     let f = filter.to_lowercase();
                     let shown: Vec<&InstalledApp> = apps.iter().filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f)).collect();
                     if shown.is_empty() {
-                        ui.label(body("Nenhum aplicativo encontrado."));
+                        ui.label(body(t!("Nenhum aplicativo encontrado.", "No applications found.")));
                     }
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for app in shown {
@@ -225,7 +225,7 @@ impl GtApp {
                 });
                 if let Some(app) = launch {
                     if let Err(e) = crate::platform::desktop::launch_app_with_file(&app, path) {
-                        self.toast(format!("Falha ao abrir com {}: {e}", app.name), ToastKind::Error);
+                        self.toast(tf!("Falha ao abrir com {}: {e}", "Failed to open with {}: {e}", app.name), ToastKind::Error);
                     }
                     keep = false;
                 }
@@ -240,12 +240,12 @@ impl GtApp {
             }
             Modal::Compress { paths, format, level, name, password, encrypt_headers } => {
                 let count = paths.len();
-                let r = content_dialog(ctx, "Compactar com 7-Zip", Some("Compactar"), None, "Cancelar", DialogResult::Primary, |ui| {
-                    ui.label(body("Nome do arquivo"));
-                    text_box(ui, name, "Nome", f32::INFINITY);
+                let r = content_dialog(ctx, t!("Compactar com 7-Zip", "Compress with 7-Zip"), Some(t!("Compactar", "Compress")), None, t!("Cancelar", "Cancel"), DialogResult::Primary, |ui| {
+                    ui.label(body(t!("Nome do arquivo", "File name")));
+                    text_box(ui, name, t!("Nome", "Name"), f32::INFINITY);
                     ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(body("Formato"));
+                            ui.label(body(t!("Formato", "Format")));
                             let fmts = [CompressionFormat::SevenZ, CompressionFormat::Zip, CompressionFormat::Tar, CompressionFormat::Gzip, CompressionFormat::Xz];
                             let mut i = fmts.iter().position(|f| f == format).unwrap_or(0);
                             if combo_box(ui, "cmp-fmt", &mut i, &["7z", "zip", "tar", "gz", "xz"], 120.0) {
@@ -253,21 +253,21 @@ impl GtApp {
                             }
                         });
                         ui.vertical(|ui| {
-                            ui.label(body("Nível"));
+                            ui.label(body(t!("Nível", "Level")));
                             let lvls = [0u8, 1, 5, 7, 9];
                             let mut i = lvls.iter().position(|l| l == level).unwrap_or(2);
-                            if combo_box(ui, "cmp-lvl", &mut i, &["Armazenar", "Rápido", "Normal", "Máximo", "Ultra"], 160.0) {
+                            if combo_box(ui, "cmp-lvl", &mut i, &[t!("Armazenar", "Store"), t!("Rápido", "Fast"), "Normal", t!("Máximo", "Maximum"), "Ultra"], 160.0) {
                                 *level = lvls[i];
                             }
                         });
                     });
                     let can_pw = matches!(format, CompressionFormat::SevenZ | CompressionFormat::Zip);
-                    ui.label(body("Senha (opcional)"));
-                    enabled_if(ui, can_pw, |ui| text_field(ui, egui::TextEdit::singleline(password).password(true).hint_text("Senha").desired_width(FIELD_W)));
+                    ui.label(body(t!("Senha (opcional)", "Password (optional)")));
+                    enabled_if(ui, can_pw, |ui| text_field(ui, egui::TextEdit::singleline(password).password(true).hint_text(t!("Senha", "Password")).desired_width(FIELD_W)));
                     if *format == CompressionFormat::SevenZ {
-                        enabled_if(ui, !password.is_empty(), |ui| checkbox(ui, encrypt_headers, "Criptografar nomes dos arquivos"));
+                        enabled_if(ui, !password.is_empty(), |ui| checkbox(ui, encrypt_headers, t!("Criptografar nomes dos arquivos", "Encrypt file names")));
                     }
-                    ui.label(caption(format!("{count} item(ns) · o 7-Zip usa todos os núcleos (-mmt=on)")));
+                    ui.label(caption(tf!("{count} item(ns) · o 7-Zip usa todos os núcleos (-mmt=on)", "{count} item(s) · 7-Zip uses all cores (-mmt=on)")));
                 });
                 match r {
                     Some(DialogResult::Primary) if !name.trim().is_empty() => {
@@ -288,10 +288,10 @@ impl GtApp {
                 }
             }
             Modal::LuksPassword { device, label, pass } => {
-                let title = format!("Desbloquear {label}");
-                let r = content_dialog(ctx, &title, Some("Desbloquear"), None, "Cancelar", DialogResult::Primary, |ui| {
-                    ui.label(body("Volume criptografado (LUKS). A senha vai direto para o udisks e nunca é gravada em disco."));
-                    let resp = text_field(ui, egui::TextEdit::singleline(pass).password(true).hint_text("Senha").desired_width(f32::INFINITY));
+                let title = tf!("Desbloquear {label}", "Unlock {label}");
+                let r = content_dialog(ctx, &title, Some(t!("Desbloquear", "Unlock")), None, t!("Cancelar", "Cancel"), DialogResult::Primary, |ui| {
+                    ui.label(body(t!("Volume criptografado (LUKS). A senha vai direto para o udisks e nunca é gravada em disco.", "Encrypted volume (LUKS). The password goes straight to udisks and is never written to disk.")));
+                    let resp = text_field(ui, egui::TextEdit::singleline(pass).password(true).hint_text(t!("Senha", "Password")).desired_width(f32::INFINITY));
                     if !resp.has_focus() && pass.is_empty() {
                         resp.request_focus();
                     }
@@ -308,9 +308,9 @@ impl GtApp {
                 }
             }
             Modal::PathInput { purpose, value } => {
-                let r = content_dialog(ctx, "Informe o caminho", Some("Usar este caminho"), None, "Cancelar", DialogResult::Primary, |ui| {
-                    ui.label(body("Nenhum seletor de arquivos do sistema (kdialog ou zenity) foi encontrado. Digite o caminho:"));
-                    text_box(ui, value, "/caminho/para/pasta", f32::INFINITY);
+                let r = content_dialog(ctx, t!("Informe o caminho", "Enter the path"), Some(t!("Usar este caminho", "Use this path")), None, t!("Cancelar", "Cancel"), DialogResult::Primary, |ui| {
+                    ui.label(body(t!("Nenhum seletor de arquivos do sistema (kdialog ou zenity) foi encontrado. Digite o caminho:", "No system file picker (kdialog or zenity) was found. Type the path:")));
+                    text_box(ui, value, t!("/caminho/para/pasta", "/path/to/folder"), f32::INFINITY);
                 });
                 match r {
                     Some(DialogResult::Primary) if !value.trim().is_empty() => {
@@ -326,8 +326,8 @@ impl GtApp {
             }
             Modal::ConfirmQuit => {
                 let n = self.ctrl.state.active_operation_count();
-                let r = content_dialog(ctx, "Há operações em andamento", Some("Cancelar e sair"), None, "Continuar trabalhando", DialogResult::Close, |ui| {
-                    ui.label(body(format!("{n} operação(ões) ainda em execução. Ao sair, elas serão canceladas e os arquivos temporários removidos.")));
+                let r = content_dialog(ctx, t!("Há operações em andamento", "There are operations in progress"), Some(t!("Cancelar e sair", "Cancel and quit")), None, t!("Continuar trabalhando", "Keep working"), DialogResult::Close, |ui| {
+                    ui.label(body(tf!("{n} operação(ões) ainda em execução. Ao sair, elas serão canceladas e os arquivos temporários removidos.", "{n} operation(s) still running. If you quit, they will be canceled and the temporary files removed.")));
                 });
                 match r {
                     Some(DialogResult::Primary) => {

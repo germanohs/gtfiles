@@ -89,7 +89,7 @@ pub fn open_source_guarded(path: &Path) -> io::Result<File> {
     if is_link_or_reparse(&lmeta) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Link ou junção ignorado; não é percorrido.",
+            t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
         ));
     }
     OpenOptions::new()
@@ -110,7 +110,7 @@ pub fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
         if err.raw_os_error() == Some(183) || err.raw_os_error() == Some(80) {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "Destino já existe",
+                t!("Destino já existe", "Destination already exists"),
             ));
         }
         return Err(err);
@@ -149,5 +149,5 @@ fn preserve_timestamps(file: &File, snap: &FileSnapshot) -> io::Result<()> {
 }
 
 pub fn cancelled_error() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "Operação cancelada pelo usuário.")
+    io::Error::new(io::ErrorKind::Interrupted, t!("Operação cancelada pelo usuário.", "Operation canceled by the user."))
 }

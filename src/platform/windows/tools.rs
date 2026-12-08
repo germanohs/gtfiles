@@ -38,7 +38,7 @@ pub fn find_7zip_executable() -> io::Result<PathBuf> {
 
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        "7-Zip não encontrado. Instale o 7-Zip para Windows (7z.exe) e tente novamente.",
+        t!("7-Zip não encontrado. Instale o 7-Zip para Windows (7z.exe) e tente novamente.", "7-Zip not found. Install 7-Zip for Windows (7z.exe) and try again."),
     ))
 }
 
@@ -67,7 +67,7 @@ pub fn extract_pdf_text(
         Ok(c) => c,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             return Err(PdfExtractError::NotSupported(
-                "A pesquisa em PDF no Windows requer 'pdftotext.exe' (Poppler) no PATH.".to_string(),
+                t!("A pesquisa em PDF no Windows requer 'pdftotext.exe' (Poppler) no PATH.", "Searching PDFs on Windows requires 'pdftotext.exe' (Poppler) in the PATH.").to_string(),
             ));
         }
         Err(err) => return Err(PdfExtractError::Io(err)),
@@ -118,9 +118,9 @@ pub fn extract_pdf_text(
     if !status.success() && raw.is_empty() {
         let reason = err_msg.trim();
         return Err(PdfExtractError::NotSupported(if reason.is_empty() {
-            "Não foi possível extrair texto do arquivo PDF.".to_string()
+            t!("Não foi possível extrair texto do arquivo PDF.", "Could not extract text from the PDF file.").to_string()
         } else {
-            format!("Não foi possível extrair texto do arquivo PDF: {reason}")
+            tf!("Não foi possível extrair texto do arquivo PDF: {reason}", "Could not extract text from the PDF file: {reason}")
         }));
     }
     let text = String::from_utf8_lossy(&raw).into_owned();

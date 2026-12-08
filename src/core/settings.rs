@@ -23,9 +23,28 @@ impl ThemeMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeMode::System => "Tema do sistema",
-            ThemeMode::Light => "Claro (GT Clássico)",
-            ThemeMode::Dark => "Escuro",
+            ThemeMode::System => t!("Tema do sistema", "System theme"),
+            ThemeMode::Light => t!("Claro (GT Clássico)", "Light (GT Classic)"),
+            ThemeMode::Dark => t!("Escuro", "Dark"),
+        }
+    }
+}
+
+/// Idioma da interface. `System` segue o idioma do sistema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    System,
+    Portuguese,
+    English,
+}
+
+impl Language {
+    pub fn lang(self) -> crate::i18n::Lang {
+        match self {
+            Language::System => crate::i18n::system(),
+            Language::Portuguese => crate::i18n::Lang::Pt,
+            Language::English => crate::i18n::Lang::En,
         }
     }
 }
@@ -74,6 +93,8 @@ pub struct ExplorerSettings {
     pub file_row_height: i32,
     #[serde(default)]
     pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub language: Language,
     #[serde(default)]
     pub operation_profile_version: i32,
     #[serde(default = "default_window_width")]
@@ -137,9 +158,9 @@ impl ConfigLocation {
 
     pub fn label(self) -> &'static str {
         match self {
-            ConfigLocation::AppFolder => "Pasta do aplicativo",
-            ConfigLocation::WorkingDir => "Pasta corrente (de onde foi iniciado)",
-            ConfigLocation::Manual => "Pasta informada manualmente",
+            ConfigLocation::AppFolder => t!("Pasta do aplicativo", "Application folder"),
+            ConfigLocation::WorkingDir => t!("Pasta corrente (de onde foi iniciado)", "Working folder (where it was started from)"),
+            ConfigLocation::Manual => t!("Pasta informada manualmente", "Manually entered folder"),
         }
     }
 }
@@ -160,6 +181,11 @@ pub const TERMINAL_MENU: &[(&str, &str, Option<&str>)] = &[
     ("update", "cargo update", Some("cargo update")),
 ];
 
+/// Rótulo de um item de `TERMINAL_MENU` na língua ativa (os comandos cargo não se traduzem).
+pub fn terminal_menu_label(key: &str, label: &'static str) -> &'static str {
+    if key == "terminal" { t!("Abrir no terminal", "Open in terminal") } else { label }
+}
+
 /// Por padrão: abrir no terminal, `cargo build --release` e `cargo clean`.
 pub fn default_terminal_menu() -> Vec<String> {
     vec!["terminal".to_string(), "build_release".to_string(), "clean".to_string()]
@@ -170,15 +196,17 @@ pub fn default_start_closed() -> Vec<String> {
     vec!["inicio".to_string(), "sistema".to_string()]
 }
 
-/// Grupos do painel esquerdo configuráveis (chave, rótulo).
-pub const SIDEBAR_GROUPS: &[(&str, &str)] = &[
-    ("arvore", "Árvore de pastas (seção inteira)"),
-    ("inicio", "Início (na árvore)"),
-    ("sistema", "Sistema de arquivos (na árvore)"),
-    ("favoritos", "Favoritos"),
-    ("unidades", "Este computador"),
-    ("rede", "Rede"),
-];
+/// Grupos do painel esquerdo configuráveis (chave, rótulo na língua ativa).
+pub fn sidebar_groups() -> [(&'static str, &'static str); 6] {
+    [
+        ("arvore", t!("Árvore de pastas (seção inteira)", "Folder tree (whole section)")),
+        ("inicio", t!("Início (na árvore)", "Home (in the tree)")),
+        ("sistema", t!("Sistema de arquivos (na árvore)", "File system (in the tree)")),
+        ("favoritos", t!("Favoritos", "Favorites")),
+        ("unidades", t!("Este computador", "This computer")),
+        ("rede", t!("Rede", "Network")),
+    ]
+}
 
 /// Tamanho mínimo da janela principal: o mesmo pedido ao sistema e aceito ao restaurar.
 pub const MIN_WINDOW_WIDTH: i32 = 480;
@@ -231,6 +259,7 @@ impl Default for ExplorerSettings {
             show_column_size: true,
             file_row_height: DEFAULT_FILE_ROW_HEIGHT,
             theme_mode: ThemeMode::System,
+            language: Language::System,
             operation_profile_version: 0,
             window_width: default_window_width(),
             window_height: default_window_height(),

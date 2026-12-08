@@ -159,7 +159,7 @@ impl ExplorerController {
     pub fn navigate(&mut self, path: PathBuf, remember: bool) {
         let full = normalize_lexical(&path);
         if !full.is_dir() {
-            self.state.status = format!("Pasta não encontrada: {}", full.display());
+            self.state.status = tf!("Pasta não encontrada: {}", "Folder not found: {}", full.display());
             return;
         }
         if remember && full != self.state.current_path {
@@ -251,14 +251,14 @@ impl ExplorerController {
         } else {
             self.state.recompute_visible();
             self.state.status = if text.trim().is_empty() {
-                format!(
-                    "{} pastas · {} arquivos",
+                tf!(
+                    "{} pastas · {} arquivos", "{} folders · {} files",
                     format_integer(self.state.dir_count as u64),
                     format_integer(self.state.file_count as u64)
                 )
             } else {
-                format!(
-                    "{} item(ns) encontrado(s) para \"{}\"",
+                tf!(
+                    "{} item(ns) encontrado(s) para \"{}\"", "{} item(s) found for \"{}\"",
                     format_integer(self.state.visible.len() as u64),
                     text.trim()
                 )
@@ -286,7 +286,7 @@ impl ExplorerController {
         }
         self.state.is_searching = false;
         self.state.is_loading = false;
-        self.state.status = "Pesquisa cancelada.".to_string();
+        self.state.status = t!("Pesquisa cancelada.", "Search canceled.").to_string();
     }
 
     pub fn clear_search(&mut self) {
@@ -325,7 +325,7 @@ impl ExplorerController {
     pub fn toggle_favorite_path(&mut self, cur: &Path) {
         if let Some(pos) = self.state.favorites.iter().position(|f| f.path == cur) {
             self.state.favorites.remove(pos);
-            self.state.status = "Pasta removida dos favoritos.".to_string();
+            self.state.status = t!("Pasta removida dos favoritos.", "Folder removed from favorites.").to_string();
         } else {
             self.state.favorites.push(Place {
                 name: folder_display_name(cur),
@@ -333,7 +333,7 @@ impl ExplorerController {
                 icon_name: "starred-symbolic".to_string(),
             });
             sort_places_ci(&mut self.state.favorites);
-            self.state.status = "Pasta adicionada aos favoritos.".to_string();
+            self.state.status = t!("Pasta adicionada aos favoritos.", "Folder added to favorites.").to_string();
         }
         self.persist_favorites();
     }
@@ -358,28 +358,28 @@ impl ExplorerController {
         let name = normalized.name.clone();
         self.state.settings.upsert_network_bookmark(normalized);
         self.state.save_settings();
-        self.state.status = format!("Conexão de rede salva: {name}");
+        self.state.status = tf!("Conexão de rede salva: {name}", "Network connection saved: {name}");
     }
 
     pub fn delete_network_bookmark(&mut self, bookmark: &NetworkBookmark) {
         let name = bookmark.name.clone();
         if self.state.settings.remove_network_bookmark(bookmark) {
             self.state.save_settings();
-            self.state.status = format!("Conexão de rede removida: {name}");
+            self.state.status = tf!("Conexão de rede removida: {name}", "Network connection removed: {name}");
         }
     }
 
     pub fn create_folder(&mut self, name: &str) -> Result<PathBuf, String> {
         let trimmed = name.trim();
         if !valid_entry_name(trimmed) {
-            return Err("Nome de pasta inválido.".to_string());
+            return Err(t!("Nome de pasta inválido.", "Invalid folder name.").to_string());
         }
         let target = self.state.current_path.join(trimmed);
         if fs::symlink_metadata(&target).is_ok() {
-            return Err("Já existe um item com esse nome.".to_string());
+            return Err(t!("Já existe um item com esse nome.", "An item with that name already exists.").to_string());
         }
-        fs::create_dir(&target).map_err(|err| format!("Não foi possível criar a pasta: {err}"))?;
-        self.state.status = format!("Pasta criada: {trimmed}");
+        fs::create_dir(&target).map_err(|err| tf!("Não foi possível criar a pasta: {err}", "Could not create the folder: {err}"))?;
+        self.state.status = tf!("Pasta criada: {trimmed}", "Folder created: {trimmed}");
         self.reload();
         Ok(target)
     }
@@ -387,15 +387,15 @@ impl ExplorerController {
     pub fn create_file(&mut self, name: &str) -> Result<PathBuf, String> {
         let trimmed = name.trim();
         if !valid_entry_name(trimmed) {
-            return Err("Nome de arquivo inválido.".to_string());
+            return Err(t!("Nome de arquivo inválido.", "Invalid file name.").to_string());
         }
         let target = self.state.current_path.join(trimmed);
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target)
-            .map_err(|err| format!("Não foi possível criar o arquivo: {err}"))?;
-        self.state.status = format!("Arquivo criado: {trimmed}");
+            .map_err(|err| tf!("Não foi possível criar o arquivo: {err}", "Could not create the file: {err}"))?;
+        self.state.status = tf!("Arquivo criado: {trimmed}", "File created: {trimmed}");
         self.reload();
         Ok(target)
     }
@@ -403,17 +403,17 @@ impl ExplorerController {
     pub fn rename_item(&mut self, source: &Path, new_name: &str) -> Result<PathBuf, String> {
         let trimmed = new_name.trim();
         if !valid_entry_name(trimmed) {
-            return Err("Nome inválido.".to_string());
+            return Err(t!("Nome inválido.", "Invalid name.").to_string());
         }
         let parent = source
             .parent()
-            .ok_or_else(|| "Não foi possível determinar a pasta pai.".to_string())?;
+            .ok_or_else(|| t!("Não foi possível determinar a pasta pai.", "Could not determine the parent folder.").to_string())?;
         let target = parent.join(trimmed);
         if target == source {
             return Ok(target);
         }
-        safe_rename(source, &target).map_err(|err| format!("Falha ao renomear: {err}"))?;
-        self.state.status = format!("Renomeado para {trimmed}");
+        safe_rename(source, &target).map_err(|err| tf!("Falha ao renomear: {err}", "Failed to rename: {err}"))?;
+        self.state.status = tf!("Renomeado para {trimmed}", "Renamed to {trimmed}");
         self.reload();
         Ok(target)
     }
@@ -434,7 +434,7 @@ impl ExplorerController {
                 self.state.load_version += 1;
                 self.state.is_loading = false;
                 self.state.is_searching = false;
-                self.state.status = format!("Pesquisa por nome inválida: {err}");
+                self.state.status = tf!("Pesquisa por nome inválida: {err}", "Invalid name search: {err}");
                 return;
             }
             self.state.active_search_request = Some(req.clone());
@@ -465,7 +465,7 @@ impl ExplorerController {
         let search_text = self.state.search_text.clone();
 
         if let Some(req) = active_req {
-            self.state.status = "Pesquisando arquivos com os filtros selecionados…".to_string();
+            self.state.status = t!("Pesquisando arquivos com os filtros selecionados…", "Searching files with the selected filters…").to_string();
             let tx = self.tx.clone();
             let literal = req.contents_mode == ContentSearchMode::Literal
                 && !req.contents_query.trim().is_empty();
@@ -506,9 +506,9 @@ impl ExplorerController {
 
         let recursive = search_subfolders && !search_text.trim().is_empty();
         self.state.status = if recursive {
-            "Pesquisando arquivos e pastas nas subpastas…".to_string()
+            t!("Pesquisando arquivos e pastas nas subpastas…", "Searching files and folders in subfolders…").to_string()
         } else {
-            "Carregando pasta…".to_string()
+            t!("Carregando pasta…", "Loading folder…").to_string()
         };
 
         let tx = self.tx.clone();
@@ -563,13 +563,13 @@ impl ExplorerController {
                         version,
                         items,
                         status: if was_truncated {
-                            format!(
-                                "Limite de {} itens atingido (resultado parcial) — refine a pesquisa",
+                            tf!(
+                                "Limite de {} itens atingido (resultado parcial) — refine a pesquisa", "Limit of {} items reached (partial result) — refine the search",
                                 format_integer(count as u64)
                             )
                         } else {
-                            format!(
-                                "{} item(ns) encontrado(s) nas subpastas",
+                            tf!(
+                                "{} item(ns) encontrado(s) nas subpastas", "{} item(s) found in subfolders",
                                 format_integer(count as u64)
                             )
                         },
@@ -585,8 +585,8 @@ impl ExplorerController {
                             let _ = tx.send(UiEvent::DirectoryLoaded {
                                 version,
                                 items: result,
-                                status: format!(
-                                    "{} pastas · {} arquivos",
+                                status: tf!(
+                                    "{} pastas · {} arquivos", "{} folders · {} files",
                                     format_integer(dirs as u64),
                                     format_integer(files as u64)
                                 ),
@@ -595,7 +595,7 @@ impl ExplorerController {
                         Err(err) => {
                             let _ = tx.send(UiEvent::DirectoryLoadFailed {
                                 version,
-                                message: format!("Não foi possível ler a pasta: {err}"),
+                                message: tf!("Não foi possível ler a pasta: {err}", "Could not read the folder: {err}"),
                             });
                         }
                     }
@@ -711,8 +711,8 @@ impl ExplorerController {
         }
         let profile = self.state.settings.get_operation_profile(false);
         let cancel = CancelToken::new();
-        let summary = format!(
-            "Copiar {} item(ns) → {}",
+        let summary = tf!(
+            "Copiar {} item(ns) → {}", "Copy {} item(s) → {}",
             format_integer(paths.len() as u64),
             folder_display_name(&destination)
         );
@@ -723,8 +723,8 @@ impl ExplorerController {
             Some(cancel.clone()),
             Some(destination.clone()),
         );
-        self.state.status = format!(
-            "Copiando {} item(ns) ({} scanners / {} workers)…",
+        self.state.status = tf!(
+            "Copiando {} item(ns) ({} scanners / {} workers)…", "Copying {} item(s) ({} scanners / {} workers)…",
             format_integer(paths.len() as u64),
             profile.scanners,
             profile.workers
@@ -770,8 +770,8 @@ impl ExplorerController {
         }
         let profile = self.state.settings.get_operation_profile(false);
         let cancel = CancelToken::new();
-        let summary = format!(
-            "Mover {} item(ns) → {}",
+        let summary = tf!(
+            "Mover {} item(ns) → {}", "Move {} item(s) → {}",
             format_integer(paths.len() as u64),
             folder_display_name(&destination)
         );
@@ -782,7 +782,7 @@ impl ExplorerController {
             Some(cancel.clone()),
             Some(destination.clone()),
         );
-        self.state.status = format!("Movendo {} item(ns)…", format_integer(paths.len() as u64));
+        self.state.status = tf!("Movendo {} item(ns)…", "Moving {} item(s)…", format_integer(paths.len() as u64));
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
             .name("gt-move".to_string())
@@ -823,8 +823,8 @@ impl ExplorerController {
         let elev = crate::platform::elevation::elevation_label();
         let id = self.push_task(
             OperationKind::RootMove,
-            format!(
-                "Mover como {elev}: {} item(ns) → {}",
+            tf!(
+                "Mover como {elev}: {} item(ns) → {}", "Move as {elev}: {} item(s) → {}",
                 sources.len(),
                 folder_display_name(&destination)
             ),
@@ -832,7 +832,7 @@ impl ExplorerController {
             None,
             Some(destination.clone()),
         );
-        self.state.status = format!("Aguardando autenticação ({elev}) para mover…");
+        self.state.status = tf!("Aguardando autenticação ({elev}) para mover…", "Waiting for authentication ({elev}) to move…");
         let tx = self.tx.clone();
         let count = sources.len();
         let _ = thread::Builder::new()
@@ -841,13 +841,13 @@ impl ExplorerController {
                 let ev = match run_root_move(&sources, &destination, conflict_mode) {
                     Ok(()) => UiEvent::RootOperationFinished {
                         id,
-                        status: format!("{count} item(ns) movido(s) como {elev}."),
+                        status: tf!("{count} item(ns) movido(s) como {elev}.", "{count} item(s) moved as {elev}."),
                         dialog_error: None,
                         refresh: true,
                     },
                     Err(err) => UiEvent::RootOperationFinished {
                         id,
-                        status: format!("Mover como {elev} não concluído."),
+                        status: tf!("Mover como {elev} não concluído.", "Move as {elev} not completed."),
                         dialog_error: Some(err),
                         refresh: false,
                     },
@@ -864,13 +864,13 @@ impl ExplorerController {
         let profile = self.state.settings.get_operation_profile(true);
         let cancel = CancelToken::new();
         let summary = if paths.len() == 1 {
-            format!("Excluir {}", folder_display_name(&paths[0]))
+            tf!("Excluir {}", "Delete {}", folder_display_name(&paths[0]))
         } else {
-            format!("Excluir {} itens", format_integer(paths.len() as u64))
+            tf!("Excluir {} itens", "Delete {} items", format_integer(paths.len() as u64))
         };
         let id = self.push_task(OperationKind::Delete, summary, true, Some(cancel.clone()), None);
-        self.state.status = format!(
-            "Excluindo {} item(ns) ({} scanners / {} workers)…",
+        self.state.status = tf!(
+            "Excluindo {} item(ns) ({} scanners / {} workers)…", "Deleting {} item(s) ({} scanners / {} workers)…",
             format_integer(paths.len() as u64),
             profile.scanners,
             profile.workers
@@ -914,8 +914,8 @@ impl ExplorerController {
         let elev = crate::platform::elevation::elevation_label();
         let id = self.push_task(
             OperationKind::RootCopy,
-            format!(
-                "Copiar como {elev}: {} item(ns) → {}",
+            tf!(
+                "Copiar como {elev}: {} item(ns) → {}", "Copy as {elev}: {} item(s) → {}",
                 sources.len(),
                 folder_display_name(&destination)
             ),
@@ -923,7 +923,7 @@ impl ExplorerController {
             None,
             Some(destination.clone()),
         );
-        self.state.status = format!("Aguardando autenticação ({elev}) para copiar…");
+        self.state.status = tf!("Aguardando autenticação ({elev}) para copiar…", "Waiting for authentication ({elev}) to copy…");
         let tx = self.tx.clone();
         let count = sources.len();
         let _ = thread::Builder::new()
@@ -932,13 +932,13 @@ impl ExplorerController {
                 let ev = match run_root_copy(&sources, &destination, conflict_mode) {
                     Ok(()) => UiEvent::RootOperationFinished {
                         id,
-                        status: format!("{count} item(ns) copiado(s) como {elev}."),
+                        status: tf!("{count} item(ns) copiado(s) como {elev}.", "{count} item(s) copied as {elev}."),
                         dialog_error: None,
                         refresh: true,
                     },
                     Err(err) => UiEvent::RootOperationFinished {
                         id,
-                        status: format!("Cópia como {elev} não concluída."),
+                        status: tf!("Cópia como {elev} não concluída.", "Copy as {elev} not completed."),
                         dialog_error: Some(err),
                         refresh: false,
                     },
@@ -955,12 +955,12 @@ impl ExplorerController {
         let elev = crate::platform::elevation::elevation_label();
         let id = self.push_task(
             OperationKind::RootDelete,
-            format!("Excluir como {elev}: {} item(ns)", paths.len()),
+            tf!("Excluir como {elev}: {} item(ns)", "Delete as {elev}: {} item(s)", paths.len()),
             true,
             None,
             None,
         );
-        self.state.status = format!("Aguardando autenticação ({elev}) para excluir…");
+        self.state.status = tf!("Aguardando autenticação ({elev}) para excluir…", "Waiting for authentication ({elev}) to delete…");
         let tx = self.tx.clone();
         let count = paths.len();
         let _ = thread::Builder::new()
@@ -969,13 +969,13 @@ impl ExplorerController {
                 let ev = match run_root_delete(&paths) {
                     Ok(()) => UiEvent::RootOperationFinished {
                         id,
-                        status: format!("{count} item(ns) excluído(s) como {elev}."),
+                        status: tf!("{count} item(ns) excluído(s) como {elev}.", "{count} item(s) deleted as {elev}."),
                         dialog_error: None,
                         refresh: true,
                     },
                     Err(err) => UiEvent::RootOperationFinished {
                         id,
-                        status: format!("Exclusão como {elev} não concluída."),
+                        status: tf!("Exclusão como {elev} não concluída.", "Delete as {elev} not completed."),
                         dialog_error: Some(err),
                         refresh: false,
                     },
@@ -987,7 +987,7 @@ impl ExplorerController {
 
     pub fn cancel_operation(&mut self, id: u64) {
         self.state.cancel_operation(id);
-        self.state.status = "Cancelando operação e limpando temporários…".to_string();
+        self.state.status = t!("Cancelando operação e limpando temporários…", "Canceling the operation and cleaning up temporary files…").to_string();
     }
 
     pub fn start_archive(
@@ -1000,17 +1000,17 @@ impl ExplorerController {
             return None;
         }
         let (label, kind) = match action {
-            ArchiveAction::Compress => ("Compactando com 7-Zip", OperationKind::ArchiveCompress),
-            ArchiveAction::ExtractHere => ("Extraindo aqui com 7-Zip", OperationKind::ArchiveExtract),
+            ArchiveAction::Compress => (t!("Compactando com 7-Zip", "Compressing with 7-Zip"), OperationKind::ArchiveCompress),
+            ArchiveAction::ExtractHere => (t!("Extraindo aqui com 7-Zip", "Extracting here with 7-Zip"), OperationKind::ArchiveExtract),
             ArchiveAction::ExtractToFolder => {
-                ("Extraindo para pasta com 7-Zip", OperationKind::ArchiveExtract)
+                (t!("Extraindo para pasta com 7-Zip", "Extracting to folder with 7-Zip"), OperationKind::ArchiveExtract)
             }
         };
         let cancel = CancelToken::new();
         let summary = if paths.len() == 1 {
             format!("{label}: {}", folder_display_name(&paths[0]))
         } else {
-            format!("{label}: {} itens", paths.len())
+            tf!("{label}: {} itens", "{label}: {} items", paths.len())
         };
         let id = self.push_task(kind, summary, false, Some(cancel.clone()), None);
         self.state.status = format!("{label}…");
@@ -1040,7 +1040,7 @@ impl ExplorerController {
                 let ev = match job_res {
                     Err(err) => UiEvent::ArchiveFinished {
                         id,
-                        status: format!("Erro 7-Zip: {err}"),
+                        status: tf!("Erro 7-Zip: {err}", "7-Zip error: {err}"),
                         dialog_error: Some(err.to_string()),
                     },
                     Ok(job) => {
@@ -1058,24 +1058,24 @@ impl ExplorerController {
                         ) {
                             Ok(0) => UiEvent::ArchiveFinished {
                                 id,
-                                status: format!("7-Zip concluído: {}", job.destination.display()),
+                                status: tf!("7-Zip concluído: {}", "7-Zip finished: {}", job.destination.display()),
                                 dialog_error: None,
                             },
                             Ok(255) => UiEvent::ArchiveFinished {
                                 id,
-                                status: "Operação 7-Zip cancelada.".to_string(),
+                                status: t!("Operação 7-Zip cancelada.", "7-Zip operation canceled.").to_string(),
                                 dialog_error: None,
                             },
                             Ok(code) => UiEvent::ArchiveFinished {
                                 id,
-                                status: format!("7-Zip terminou com código {code}."),
-                                dialog_error: Some(format!(
-                                    "O 7-Zip retornou o código de erro {code}."
+                                status: tf!("7-Zip terminou com código {code}.", "7-Zip exited with code {code}."),
+                                dialog_error: Some(tf!(
+                                    "O 7-Zip retornou o código de erro {code}.", "7-Zip returned error code {code}."
                                 )),
                             },
                             Err(err) => UiEvent::ArchiveFinished {
                                 id,
-                                status: format!("Erro ao executar 7-Zip: {err}"),
+                                status: tf!("Erro ao executar 7-Zip: {err}", "Error running 7-Zip: {err}"),
                                 dialog_error: Some(err.to_string()),
                             },
                         }
@@ -1087,7 +1087,7 @@ impl ExplorerController {
     }
 
     pub fn mount_volume(&mut self, device_path: PathBuf, label: String) {
-        self.state.status = format!("Montando {label}…");
+        self.state.status = tf!("Montando {label}…", "Mounting {label}…");
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
             .name("gt-mount".to_string())
@@ -1105,7 +1105,7 @@ impl ExplorerController {
     }
 
     pub fn unlock_and_mount_luks(&mut self, device_path: PathBuf, label: String, passphrase: String) {
-        self.state.status = format!("Desbloqueando {label}…");
+        self.state.status = tf!("Desbloqueando {label}…", "Unlocking {label}…");
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
             .name("gt-luks".to_string())
@@ -1132,9 +1132,9 @@ impl ExplorerController {
         eject: bool,
     ) {
         self.state.status = if eject {
-            format!("Ejetando {label}…")
+            tf!("Ejetando {label}…", "Ejecting {label}…")
         } else {
-            format!("Desmontando {label}…")
+            tf!("Desmontando {label}…", "Unmounting {label}…")
         };
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
@@ -1161,7 +1161,7 @@ impl ExplorerController {
 
     pub fn connect_network(&mut self, req: NetworkConnectRequest) {
         let label = req.display_label();
-        self.state.status = format!("Conectando em {label}…");
+        self.state.status = tf!("Conectando em {label}…", "Connecting to {label}…");
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
             .name("gt-net-connect".to_string())
@@ -1180,7 +1180,7 @@ impl ExplorerController {
 
     pub fn disconnect_network(&mut self, share: MountedNetworkShare) {
         let label = share.display_name.clone();
-        self.state.status = format!("Desconectando {label}…");
+        self.state.status = tf!("Desconectando {label}…", "Disconnecting {label}…");
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
             .name("gt-net-disconnect".to_string())
@@ -1195,7 +1195,7 @@ impl ExplorerController {
     }
 
     pub fn export_directory_tree_async(&mut self, target_dir: PathBuf, output_file: PathBuf) {
-        self.state.status = "Exportando lista de pastas e subpastas…".to_string();
+        self.state.status = t!("Exportando lista de pastas e subpastas…", "Exporting the list of folders and subfolders…").to_string();
         let show_hidden = self.state.show_hidden;
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
@@ -1203,8 +1203,8 @@ impl ExplorerController {
             .spawn(move || match export_directory_tree(&target_dir, &output_file, show_hidden) {
                 Ok(stats) => {
                     let _ = tx.send(UiEvent::DirectoryTreeExported {
-                        status: format!(
-                            "Lista exportada: {} pastas · {} arquivos em {}",
+                        status: tf!(
+                            "Lista exportada: {} pastas · {} arquivos em {}", "List exported: {} folders · {} files to {}",
                             format_integer(stats.folders),
                             format_integer(stats.files),
                             output_file.display()
@@ -1214,7 +1214,7 @@ impl ExplorerController {
                 }
                 Err(err) => {
                     let _ = tx.send(UiEvent::DirectoryTreeExported {
-                        status: "Falha ao exportar lista de pastas.".to_string(),
+                        status: t!("Falha ao exportar lista de pastas.", "Failed to export the folder list.").to_string(),
                         dialog_error: Some(err.to_string()),
                     });
                 }
@@ -1274,12 +1274,12 @@ impl ExplorerController {
                     return;
                 }
                 let lines_part = if literal || progress.matching_lines > 0 {
-                    format!(" · {} linhas", format_integer(progress.matching_lines))
+                    tf!(" · {} linhas", " · {} lines", format_integer(progress.matching_lines))
                 } else {
                     String::new()
                 };
-                self.state.status = format!(
-                    "Pesquisando… {} examinados · {} encontrados{lines_part} · {}",
+                self.state.status = tf!(
+                    "Pesquisando… {} examinados · {} encontrados{lines_part} · {}", "Searching… {} examined · {} found{lines_part} · {}",
                     format_integer(progress.examined_files),
                     format_integer(progress.found_files as u64),
                     format_elapsed_precise(progress.elapsed)
@@ -1322,19 +1322,19 @@ impl ExplorerController {
                     })
                     .collect();
                 let lines_part = if literal || result.matching_lines > 0 {
-                    format!(" · {} linhas", format_integer(result.matching_lines))
+                    tf!(" · {} linhas", " · {} lines", format_integer(result.matching_lines))
                 } else {
                     String::new()
                 };
                 let headline = if result.truncated {
-                    "Limite de resultados atingido (parcial)"
+                    t!("Limite de resultados atingido (parcial)", "Result limit reached (partial)")
                 } else if result.cancelled {
-                    "Busca cancelada (parcial)"
+                    t!("Busca cancelada (parcial)", "Search canceled (partial)")
                 } else {
-                    "Busca concluída"
+                    t!("Busca concluída", "Search completed")
                 };
-                self.state.status = format!(
-                    "{headline}: {} encontrados em {} examinados{lines_part} · Tempo: {}",
+                self.state.status = tf!(
+                    "{headline}: {} encontrados em {} examinados{lines_part} · Tempo: {}", "{headline}: {} found in {} examined{lines_part} · Time: {}",
                     format_integer(items.len() as u64),
                     format_integer(result.examined_files),
                     format_elapsed_precise(result.elapsed)
@@ -1361,21 +1361,21 @@ impl ExplorerController {
                     task.error_samples = result.errors.iter().take(200).cloned().collect();
                     task.progress = Some(result.final_progress.clone());
                     task.status_text = match result.final_progress.phase {
-                        OperationPhase::Cancelled => "Cancelada".to_string(),
+                        OperationPhase::Cancelled => t!("Cancelada", "Canceled").to_string(),
                         _ if task.error_count > 0 => {
-                            format!("Concluída com {} erro(s)", format_integer(task.error_count as u64))
+                            tf!("Concluída com {} erro(s)", "Completed with {} error(s)", format_integer(task.error_count as u64))
                         }
-                        _ => "Concluída".to_string(),
+                        _ => t!("Concluída", "Completed").to_string(),
                     };
                     summary_status = Some(match result.final_progress.phase {
-                        OperationPhase::Cancelled => "Operação cancelada.".to_string(),
-                        _ if task.error_count > 0 => format!(
-                            "Concluído com {} erro(s) ({} arquivos).",
+                        OperationPhase::Cancelled => t!("Operação cancelada.", "Operation canceled.").to_string(),
+                        _ if task.error_count > 0 => tf!(
+                            "Concluído com {} erro(s) ({} arquivos).", "Completed with {} error(s) ({} files).",
                             format_integer(task.error_count as u64),
                             format_integer(result.final_progress.completed_files)
                         ),
-                        _ => format!(
-                            "Operação concluída: {} arquivos · {} em {}.",
+                        _ => tf!(
+                            "Operação concluída: {} arquivos · {} em {}.", "Operation completed: {} files · {} in {}.",
                             format_integer(result.final_progress.completed_files),
                             crate::core::models::format_size(result.final_progress.completed_bytes),
                             format_elapsed_precise(result.final_progress.elapsed)
@@ -1434,46 +1434,46 @@ impl ExplorerController {
                 out.tree_children_loaded.push((node_id, children, error));
             }
             UiEvent::VolumeMounted { label, mount_point } => {
-                self.state.status = format!("{label} montado em {}", mount_point.display());
+                self.state.status = tf!("{label} montado em {}", "{label} mounted at {}", mount_point.display());
                 self.refresh_sidebar_data();
                 out.refresh_sidebar = true;
                 out.navigate_to = Some(mount_point);
             }
             UiEvent::VolumeMountFailed { label, message } => {
-                self.state.status = format!("Não foi possível montar {label}.");
-                out.dialog_error = Some((format!("Montar {label}"), message));
+                self.state.status = tf!("Não foi possível montar {label}.", "Could not mount {label}.");
+                out.dialog_error = Some((tf!("Montar {label}", "Mount {label}"), message));
             }
             UiEvent::VolumeUnmounted { label, ejected } => {
                 self.state.status = if ejected {
-                    format!("{label} ejetado com segurança.")
+                    tf!("{label} ejetado com segurança.", "{label} safely ejected.")
                 } else {
-                    format!("{label} desmontado.")
+                    tf!("{label} desmontado.", "{label} unmounted.")
                 };
                 self.refresh_sidebar_data();
                 out.refresh_sidebar = true;
             }
             UiEvent::VolumeUnmountFailed { label, message } => {
-                self.state.status = format!("Falha ao desconectar {label}.");
-                out.dialog_error = Some((format!("Unidade {label}"), message));
+                self.state.status = tf!("Falha ao desconectar {label}.", "Failed to disconnect {label}.");
+                out.dialog_error = Some((tf!("Unidade {label}", "Drive {label}"), message));
             }
             UiEvent::NetworkConnected { label, mount_point } => {
-                self.state.status = format!("Conectado a {label}");
+                self.state.status = tf!("Conectado a {label}", "Connected to {label}");
                 self.refresh_sidebar_data();
                 out.refresh_sidebar = true;
                 out.navigate_to = Some(mount_point);
             }
             UiEvent::NetworkConnectFailed { label, message } => {
-                self.state.status = format!("Falha ao conectar em {label}.");
-                out.dialog_error = Some((format!("Conectar em {label}"), message));
+                self.state.status = tf!("Falha ao conectar em {label}.", "Failed to connect to {label}.");
+                out.dialog_error = Some((tf!("Conectar em {label}", "Connect to {label}"), message));
             }
             UiEvent::NetworkDisconnected { label } => {
-                self.state.status = format!("{label} desconectado.");
+                self.state.status = tf!("{label} desconectado.", "{label} disconnected.");
                 self.refresh_sidebar_data();
                 out.refresh_sidebar = true;
             }
             UiEvent::NetworkDisconnectFailed { label, message } => {
-                self.state.status = format!("Falha ao desconectar {label}.");
-                out.dialog_error = Some((format!("Desconectar {label}"), message));
+                self.state.status = tf!("Falha ao desconectar {label}.", "Failed to disconnect {label}.");
+                out.dialog_error = Some((tf!("Desconectar {label}", "Disconnect {label}"), message));
             }
             UiEvent::DirectoryTreeExported {
                 status,
@@ -1481,7 +1481,7 @@ impl ExplorerController {
             } => {
                 self.state.status = status;
                 if let Some(err) = dialog_error {
-                    out.dialog_error = Some(("Exportar lista de pastas".to_string(), err));
+                    out.dialog_error = Some((t!("Exportar lista de pastas", "Export folder list").to_string(), err));
                 }
             }
             UiEvent::RootOperationFinished {
@@ -1503,7 +1503,7 @@ impl ExplorerController {
                 out.operations_finished.push(id);
                 if let Some(err) = dialog_error {
                     out.dialog_error = Some((
-                        format!("Operação como {}", crate::platform::elevation::elevation_label()),
+                        tf!("Operação como {}", "Operation as {}", crate::platform::elevation::elevation_label()),
                         err,
                     ));
                 }

@@ -10,7 +10,7 @@ GT Files does not treat a large folder as a queue of one file at a time. Listing
 
 ![Explorer in the dark theme](docs/images/01_explorador_escuro.png)
 
-> The interface is currently in Brazilian Portuguese, so the screenshots show it in that language. GT Files was previously called GHS Explorer.
+> The interface is available in Portuguese and English: it follows the system language and can be changed in Settings → Appearance → Language. The screenshots show it in Portuguese. GT Files was previously called GHS Explorer.
 
 ## What runs in parallel
 
@@ -86,6 +86,7 @@ Besides threads, the copy uses what the Linux kernel offers: block cloning (`FIC
 - **7-Zip**: extract and compress, with an optional password.
 - **Administrator operations** when the folder requires them.
 - **Theme**: light, dark or the system's, and navigation that adapts to the window width.
+- **Language**: Portuguese or English, following the system by default.
 
 The [manual](docs/MANUAL.md) explains every feature and has the shortcut table.
 
@@ -133,7 +134,7 @@ cargo test
 - [User manual](docs/MANUAL.md) ([Português](docs/MANUAL.pt-BR.md))
 - [Copy benchmark: method, numbers and how to reproduce](docs/benchmark/README.md) ([Português](docs/benchmark/README.pt-BR.md))
 
-For those working on the code: the interface uses the `src/fluent/` kit (colors, metrics and components in the WinUI 3 style). The program's own components live in `src/fluent/extra.rs`. Code comments and interface strings are in Portuguese.
+For those working on the code: the interface uses the `src/fluent/` kit (colors, metrics and components in the WinUI 3 style). The program's own components live in `src/fluent/extra.rs`. Code comments are in Portuguese. Interface strings are written in both languages at the point of use, with the `t!("português", "english")` and `tf!` macros of `src/i18n.rs`.
 
 ## License
 

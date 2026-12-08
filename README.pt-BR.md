@@ -84,6 +84,7 @@ Além das threads, a cópia usa o que o kernel do Linux oferece: clonagem de blo
 - **7-Zip**: extrair e compactar, com senha opcional.
 - **Operações como administrador** quando a pasta exige.
 - **Tema** claro, escuro ou o do sistema, e navegação que se adapta à largura da janela.
+- **Idioma**: português ou inglês; por padrão, o mesmo do sistema.
 
 O [manual](docs/MANUAL.pt-BR.md) explica cada recurso e traz a tabela de atalhos.
 

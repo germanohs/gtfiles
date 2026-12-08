@@ -81,7 +81,7 @@ impl NeedleMatcher {
                 .case_insensitive(true)
                 .unicode(true)
                 .build()
-                .map_err(|err| SearchQueryError(format!("Erro ao preparar busca literal: {err}")))?;
+                .map_err(|err| SearchQueryError(tf!("Erro ao preparar busca literal: {err}", "Error preparing the literal search: {err}")))?;
             Ok(NeedleMatcher::UnicodeInsensitive(re))
         }
     }
@@ -245,18 +245,18 @@ impl FindTextContentWorker {
     ) -> Result<Self, SearchQueryError> {
         if text.is_empty() {
             return Err(SearchQueryError(
-                "Informe um texto para a pesquisa literal de conteúdo.".to_string(),
+                t!("Informe um texto para a pesquisa literal de conteúdo.", "Enter a text for the literal content search.").to_string(),
             ));
         }
         let needle_chars = text.chars().count();
         if needle_chars > MAX_LITERAL_CHARACTERS {
             return Err(SearchQueryError(
-                "O texto da pesquisa literal deve ter no máximo 32.768 caracteres.".to_string(),
+                t!("O texto da pesquisa literal deve ter no máximo 32.768 caracteres.", "The literal search text must be at most 32,768 characters long.").to_string(),
             ));
         }
         if text.contains('\r') || text.contains('\n') {
             return Err(SearchQueryError(
-                "A pesquisa literal aceita somente um texto de uma única linha.".to_string(),
+                t!("A pesquisa literal aceita somente um texto de uma única linha.", "The literal search accepts only a single-line text.").to_string(),
             ));
         }
         let overlap_min = if whole_word {

@@ -102,7 +102,7 @@ impl SevenZipJob {
         let mut child = cmd.spawn().map_err(|e| {
             io::Error::new(
                 e.kind(),
-                format!("Não foi possível iniciar o 7-Zip ({}): {e}", self.executable.display()),
+                tf!("Não foi possível iniciar o 7-Zip ({}): {e}", "Could not start 7-Zip ({}): {e}", self.executable.display()),
             )
         })?;
 
@@ -218,19 +218,19 @@ impl SevenZipIntegration {
                 paths[0]
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Arquivos".to_string())
+                    .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
             } else {
                 paths[0]
                     .file_stem()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Arquivos".to_string())
+                    .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
             }
         } else {
             common
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Arquivos".to_string())
+                .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
         };
         let clean = safe_name(&base_name);
         let ext = format.extension();
@@ -258,11 +258,11 @@ impl SevenZipIntegration {
         if !Self::is_archive(&archive) || meta.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Selecione um arquivo compactado compatível com o 7-Zip.",
+                t!("Selecione um arquivo compactado compatível com o 7-Zip.", "Select a compressed file supported by 7-Zip."),
             ));
         }
         let parent = archive.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "Pasta pai do arquivo inválida.")
+            io::Error::new(io::ErrorKind::InvalidInput, t!("Pasta pai do arquivo inválida.", "Invalid parent folder for the file."))
         })?;
         let destination = if named_folder {
             parent.join(Self::archive_folder_name(&archive))
@@ -274,14 +274,14 @@ impl SevenZipIntegration {
             if dest_meta.file_type().is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "A pasta de destino é um link simbólico. Escolha uma pasta normal para extrair.",
+                    t!("A pasta de destino é um link simbólico. Escolha uma pasta normal para extrair.", "The destination folder is a symbolic link. Choose a regular folder to extract to."),
                 ));
             }
             if !dest_meta.is_dir() {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
-                    format!(
-                        "Já existe um arquivo com o nome da pasta de destino: {}",
+                    tf!(
+                        "Já existe um arquivo com o nome da pasta de destino: {}", "A file with the destination folder's name already exists: {}",
                         destination.display()
                     ),
                 ));
@@ -331,7 +331,7 @@ impl SevenZipIntegration {
             if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\0') {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "Nome de arquivo compactado inválido.",
+                    t!("Nome de arquivo compactado inválido.", "Invalid archive file name."),
                 ));
             }
             let ext = options.format.extension();
@@ -347,19 +347,19 @@ impl SevenZipIntegration {
                     paths[0]
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "Arquivos".to_string())
+                        .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
                 } else {
                     paths[0]
                         .file_stem()
                         .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "Arquivos".to_string())
+                        .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
                 }
             } else {
                 common
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "Arquivos".to_string())
+                    .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
             };
             let clean = safe_name(&name);
             let ext = options.format.extension();
@@ -447,7 +447,7 @@ fn normalize_compression_selection(
     if paths.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Selecione os arquivos ou pastas que deseja compactar.",
+            t!("Selecione os arquivos ou pastas que deseja compactar.", "Select the files or folders you want to compress."),
         ));
     }
 
@@ -456,7 +456,7 @@ fn normalize_compression_selection(
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Selecione uma pasta dentro do sistema de arquivos para compactar.",
+                t!("Selecione uma pasta dentro do sistema de arquivos para compactar.", "Select a folder inside the file system to compress."),
             )
         })?
         .to_path_buf();
@@ -468,7 +468,7 @@ fn normalize_compression_selection(
                 .ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "Não foi possível determinar uma pasta comum para compactar a seleção.",
+                        t!("Não foi possível determinar uma pasta comum para compactar a seleção.", "Could not determine a common folder to compress the selection."),
                     )
                 })?
                 .to_path_buf();
@@ -481,7 +481,7 @@ fn normalize_compression_selection(
 fn safe_name(name: &str) -> String {
     let trimmed = name.trim_end_matches(['.', ' ']).replace(['/', '\0'], "_");
     if trimmed.trim().is_empty() {
-        "Arquivos".to_string()
+        t!("Arquivos", "Files").to_string()
     } else {
         trimmed
     }
