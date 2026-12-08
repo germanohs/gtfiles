@@ -232,3 +232,21 @@ pub fn eject_block_device(device_path: &Path, _parent_disk: Option<&Path>) -> Re
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_drive_comes_first_with_size_and_file_system() {
+        let volumes = list_storage_volumes();
+        for v in &volumes {
+            println!("{:?}", (&v.display_name, &v.mount_point, &v.fs_type, v.size_bytes, v.is_removable));
+        }
+        for share in crate::platform::windows::network::list_mounted_network_shares() {
+            println!("rede: {:?}", (&share.display_name, &share.mount_point, &share.source));
+        }
+        let first = volumes.first().expect("pelo menos o disco do sistema");
+        assert!(first.is_system_root && first.size_bytes > 0 && !first.fs_type.is_empty());
+    }
+}

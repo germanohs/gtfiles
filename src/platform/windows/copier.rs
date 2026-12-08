@@ -191,7 +191,9 @@ impl WindowsNativeCopier {
             Some(file) => file,
             None => {
                 let temp: Vec<u16> = format!(".gt-{}.tmp", Uuid::new_v4().simple()).encode_utf16().collect();
-                let Ok(file) = create_in(dir, &temp, src_meta.len, FILE_SHARE_READ, 0) else {
+                // Sem compartilhamento também aqui: o nome temporário aparece na pasta, mas
+                // ninguém abre o arquivo pela metade.
+                let Ok(file) = create_in(dir, &temp, src_meta.len, 0, 0) else {
                     return Ok(None);
                 };
                 UnnamedFile { file, direct: false, published: Cell::new(false) }
@@ -722,6 +724,7 @@ mod tests {
         let cancel = CancelToken::default();
         let mut written = 0u64;
         let mut copy = |name: &str| {
+            let taken = base.join("dest").join(name).exists();
             let mut src_file = open_source_guarded(&src, &snapshot).unwrap();
             let unnamed = copier
                 .copy_to_tmpfile(&mut src_file, &snapshot, &dest, OsStr::new(name), &cancel, &mut |n| {
@@ -729,8 +732,9 @@ mod tests {
                     Ok(())
                 })?
                 .expect("arquivo criado dentro da pasta aberta");
-            // Antes de publicar ninguém abre o arquivo; se não for publicado, ele some.
-            assert!(File::open(base.join("dest").join(name)).is_err());
+            // Antes de publicar ninguém abre o arquivo; se não for publicado, ele some. (Com nome
+            // temporário, um nome já em uso só é recusado na hora de publicar.)
+            assert!(taken || File::open(base.join("dest").join(name)).is_err());
             if name == "abandonado.bin" {
                 return Ok(());
             }
@@ -740,7 +744,9 @@ mod tests {
         copy("abandonado.bin").unwrap();
         // O nome em uso não é substituído.
         assert_eq!(copy("b.bin").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(written, 2 * snapshot.len);
+        // Com nome temporário, a terceira cópia grava tudo antes de saber que o nome está em uso.
+        let copies = if copier.direct == Some(true) { 2 } else { 3 };
+        assert_eq!(written, copies * snapshot.len);
         let copied = base.join("dest").join("b.bin");
         assert_eq!(std::fs::read(&copied).unwrap(), std::fs::read(&src).unwrap());
         let copied_snapshot = FileSnapshot::from_metadata(&std::fs::symlink_metadata(&copied).unwrap());
