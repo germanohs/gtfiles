@@ -1,0 +1,623 @@
+use crate::app::search_service::{FileSearchProgress, FileSearchResult};
+use crate::app::settings_store;
+use crate::core::matcher::FileSearchMatcher;
+use crate::core::models::{ExplorerItem, Place, SortColumn};
+use crate::core::network_models::MountedNetworkShare;
+use crate::core::operation_progress::{CancelToken, OperationProgress, OperationResult};
+use crate::core::search_query::SearchRequest;
+use crate::core::settings::{ExplorerSettings, OperationProfile};
+use crate::platform::StorageVolume;
+use jiff::Timestamp;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyConflictDecision {
+    Cancel,
+    Rename,
+    Replace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationKind {
+    Copy,
+    Move,
+    Delete,
+    RootCopy,
+    RootMove,
+    RootDelete,
+    ArchiveCompress,
+    ArchiveExtract,
+}
+
+/// Represents a single concurrent background file operation (copy, delete, root, or 7-Zip).
+#[derive(Debug, Clone)]
+pub struct OperationTask {
+    pub id: u64,
+    pub kind: OperationKind,
+    pub summary: String,
+    pub profile: OperationProfile,
+    pub cancel: Option<CancelToken>,
+    pub started_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
+    pub progress: Option<OperationProgress>,
+    pub simple_percent: Option<u8>,
+    pub status_text: String,
+    pub is_running: bool,
+    pub error_count: usize,
+    /// Primeiras mensagens de erro (limitadas) para exibição no painel de operações.
+    pub error_samples: Vec<String>,
+    pub destination: Option<PathBuf>,
+}
+
+impl OperationTask {
+    pub fn is_cancelling(&self) -> bool {
+        self.is_running
+            && self
+                .cancel
+                .as_ref()
+                .map(|c| c.is_cancelled())
+                .unwrap_or(false)
+    }
+
+    pub fn is_indeterminate(&self) -> bool {
+        if !self.is_running {
+            return false;
+        }
+        if let Some(ref p) = self.progress {
+            return p.is_indeterminate();
+        }
+        match self.kind {
+            OperationKind::RootCopy | OperationKind::RootMove | OperationKind::RootDelete => true,
+            OperationKind::ArchiveCompress | OperationKind::ArchiveExtract => {
+                self.simple_percent.is_none_or(|pct| pct == 0)
+            }
+            OperationKind::Copy | OperationKind::Move | OperationKind::Delete => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TabState {
+    pub id: u64,
+    pub current_path: PathBuf,
+    pub back_stack: Vec<PathBuf>,
+    pub forward_stack: Vec<PathBuf>,
+    pub search_text: String,
+    pub active_search_request: Option<SearchRequest>,
+    pub sort_column: SortColumn,
+    pub sort_ascending: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TreeNodeData {
+    pub id: u64,
+    pub path: Option<PathBuf>,
+    pub name: String,
+    pub icon_name: String,
+    pub tooltip: String,
+    pub loaded: bool,
+    pub is_placeholder: bool,
+    pub device_path: Option<PathBuf>,
+    pub parent_disk: Option<PathBuf>,
+    pub is_removable: bool,
+    pub is_encrypted: bool,
+    pub is_system_root: bool,
+}
+
+/// Messages sent from background worker threads back to any UI main thread.
+pub enum UiEvent {
+    DirectoryLoaded {
+        version: u64,
+        items: Vec<ExplorerItem>,
+        status: String,
+    },
+    DirectoryLoadFailed {
+        version: u64,
+        message: String,
+    },
+    AdvancedSearchProgress {
+        version: u64,
+        progress: FileSearchProgress,
+        literal: bool,
+    },
+    AdvancedSearchFinished {
+        version: u64,
+        result: FileSearchResult,
+        literal: bool,
+    },
+    OperationProgress {
+        version: u64,
+        progress: OperationProgress,
+    },
+    OperationFinished {
+        version: u64,
+        result: OperationResult,
+    },
+    ArchiveProgress {
+        id: u64,
+        percent: u8,
+        label: String,
+    },
+    ArchiveFinished {
+        id: u64,
+        status: String,
+        dialog_error: Option<String>,
+    },
+    TreeChildrenLoaded {
+        node_id: u64,
+        children: Vec<TreeNodeData>,
+        error: Option<String>,
+    },
+    VolumeMounted {
+        label: String,
+        mount_point: PathBuf,
+    },
+    VolumeMountFailed {
+        label: String,
+        message: String,
+    },
+    VolumeUnmounted {
+        label: String,
+        ejected: bool,
+    },
+    VolumeUnmountFailed {
+        label: String,
+        message: String,
+    },
+    NetworkConnected {
+        label: String,
+        mount_point: PathBuf,
+    },
+    NetworkConnectFailed {
+        label: String,
+        message: String,
+    },
+    NetworkDisconnected {
+        label: String,
+    },
+    NetworkDisconnectFailed {
+        label: String,
+        message: String,
+    },
+    DirectoryTreeExported {
+        status: String,
+        dialog_error: Option<String>,
+    },
+    RootOperationFinished {
+        id: u64,
+        status: String,
+        dialog_error: Option<String>,
+        refresh: bool,
+    },
+}
+
+/// 100% UI-agnostic application state (egui frontend in v4; any future frontend).
+pub struct AppState {
+    pub settings: ExplorerSettings,
+    pub current_path: PathBuf,
+    pub back_stack: Vec<PathBuf>,
+    pub forward_stack: Vec<PathBuf>,
+    pub places: Vec<Place>,
+    pub favorites: Vec<Place>,
+    pub storage_volumes: Vec<StorageVolume>,
+
+    /// Todos os itens carregados (pasta atual ou resultado de pesquisa).
+    pub all_items: Vec<ExplorerItem>,
+    /// Índices visíveis em `all_items`, já filtrados e ordenados (sem clonar itens).
+    pub visible: Vec<usize>,
+    pub dir_count: usize,
+    pub file_count: usize,
+    pub visible_bytes: u64,
+
+    pub search_text: String,
+    pub simple_matcher: FileSearchMatcher,
+    pub active_search_request: Option<SearchRequest>,
+    pub last_search_result: Option<FileSearchResult>,
+    pub search_progress: Option<crate::app::search_service::FileSearchProgress>,
+    pub sort_column: SortColumn,
+    pub sort_ascending: bool,
+
+    pub show_hidden: bool,
+
+    pub is_loading: bool,
+    pub is_searching: bool,
+    pub load_version: u64,
+    pub load_started: Option<std::time::Instant>,
+    pub last_load_elapsed: Option<std::time::Duration>,
+    pub nav_cancel: Option<CancelToken>,
+
+    pub close_after_cancel: bool,
+    pub operations: Vec<OperationTask>,
+    pub next_operation_id: u64,
+
+    pub tabs: Vec<TabState>,
+    pub active_tab_index: usize,
+    pub next_tab_id: u64,
+
+    pub clipboard_paths: Vec<PathBuf>,
+    pub status: String,
+
+    pub next_tree_node_id: u64,
+    pub mounted_network_shares: Vec<MountedNetworkShare>,
+    pub last_storage_signature: u64,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let settings = settings_store::load_settings();
+        let home = crate::platform::paths::home_dir();
+        let places = crate::platform::paths::default_places();
+        let mut favorites = Vec::new();
+        let mut seen_favs = std::collections::HashSet::new();
+        for fav in &settings.favorites {
+            let p = PathBuf::from(fav);
+            if seen_favs.insert(p.clone()) {
+                let name = crate::core::models::folder_display_name(&p);
+                favorites.push(Place {
+                    name,
+                    path: p,
+                    icon_name: "starred-symbolic".to_string(),
+                });
+            }
+        }
+        crate::core::models::sort_places_ci(&mut favorites);
+
+        let initial_tab = TabState {
+            id: 1,
+            current_path: home.clone(),
+            back_stack: Vec::new(),
+            forward_stack: Vec::new(),
+            search_text: String::new(),
+            active_search_request: None,
+            sort_column: SortColumn::Name,
+            sort_ascending: true,
+        };
+
+        Self {
+            settings,
+            current_path: home,
+            back_stack: Vec::new(),
+            forward_stack: Vec::new(),
+            places,
+            favorites,
+            storage_volumes: Vec::new(),
+            all_items: Vec::new(),
+            visible: Vec::new(),
+            dir_count: 0,
+            file_count: 0,
+            visible_bytes: 0,
+            search_text: String::new(),
+            simple_matcher: FileSearchMatcher::compile(None, false),
+            active_search_request: None,
+            last_search_result: None,
+            search_progress: None,
+            sort_column: SortColumn::Name,
+            sort_ascending: true,
+            show_hidden: false,
+            is_loading: false,
+            is_searching: false,
+            load_version: 0,
+            load_started: None,
+            last_load_elapsed: None,
+            nav_cancel: None,
+            close_after_cancel: false,
+            operations: Vec::new(),
+            next_operation_id: 1,
+            tabs: vec![initial_tab],
+            active_tab_index: 0,
+            next_tab_id: 2,
+            clipboard_paths: Vec::new(),
+            status: "Pronto para explorar".to_string(),
+            next_tree_node_id: 1,
+            mounted_network_shares: Vec::new(),
+            last_storage_signature: 0,
+        }
+    }
+
+    /// Item visível na posição `row` (após filtro e ordenação).
+    pub fn visible_item(&self, row: usize) -> Option<&ExplorerItem> {
+        self.visible.get(row).and_then(|&i| self.all_items.get(i))
+    }
+
+    pub fn alloc_tree_node_id(&mut self) -> u64 {
+        let id = self.next_tree_node_id;
+        self.next_tree_node_id += 1;
+        id
+    }
+
+    pub fn alloc_operation_id(&mut self) -> u64 {
+        let id = self.next_operation_id;
+        self.next_operation_id += 1;
+        id
+    }
+
+    pub fn active_operation_count(&self) -> usize {
+        self.operations.iter().filter(|t| t.is_running).count()
+    }
+
+    pub fn has_running_operations(&self) -> bool {
+        self.operations.iter().any(|t| t.is_running)
+    }
+
+    pub fn operation_mut(&mut self, id: u64) -> Option<&mut OperationTask> {
+        self.operations.iter_mut().find(|t| t.id == id)
+    }
+
+    pub fn remove_operation(&mut self, id: u64) {
+        self.operations.retain(|t| t.id != id || t.is_running);
+    }
+
+    pub fn clear_finished_operations(&mut self) {
+        self.operations.retain(|t| t.is_running);
+    }
+
+    pub fn cancel_operation(&self, id: u64) {
+        if let Some(task) = self.operations.iter().find(|t| t.id == id)
+            && let Some(ref c) = task.cancel
+        {
+            c.cancel();
+        }
+    }
+
+    pub fn cancel_all_operations(&self) {
+        for task in &self.operations {
+            if task.is_running
+                && let Some(ref c) = task.cancel
+            {
+                c.cancel();
+            }
+        }
+    }
+
+    pub fn sync_active_tab_from_state(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab_index) {
+            tab.current_path = self.current_path.clone();
+            tab.back_stack = self.back_stack.clone();
+            tab.forward_stack = self.forward_stack.clone();
+            tab.search_text = self.search_text.clone();
+            tab.active_search_request = self.active_search_request.clone();
+            tab.sort_column = self.sort_column;
+            tab.sort_ascending = self.sort_ascending;
+        }
+    }
+
+    pub fn apply_active_tab_to_state(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active_tab_index).cloned() {
+            self.current_path = tab.current_path;
+            self.back_stack = tab.back_stack;
+            self.forward_stack = tab.forward_stack;
+            self.search_text = tab.search_text;
+            self.simple_matcher = FileSearchMatcher::compile(
+                (!self.search_text.trim().is_empty()).then_some(self.search_text.as_str()),
+                false,
+            );
+            self.active_search_request = tab.active_search_request;
+            self.sort_column = tab.sort_column;
+            self.sort_ascending = tab.sort_ascending;
+        }
+    }
+
+    pub fn open_new_tab(&mut self, path: PathBuf) -> usize {
+        self.sync_active_tab_from_state();
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let sort_column = self.sort_column;
+        let sort_ascending = self.sort_ascending;
+        self.tabs.push(TabState {
+            id,
+            current_path: path,
+            back_stack: Vec::new(),
+            forward_stack: Vec::new(),
+            search_text: String::new(),
+            active_search_request: None,
+            sort_column,
+            sort_ascending,
+        });
+        let idx = self.tabs.len() - 1;
+        self.active_tab_index = idx;
+        self.apply_active_tab_to_state();
+        idx
+    }
+
+    pub fn switch_tab(&mut self, index: usize) -> bool {
+        if index >= self.tabs.len() || index == self.active_tab_index {
+            return false;
+        }
+        self.sync_active_tab_from_state();
+        self.active_tab_index = index;
+        self.apply_active_tab_to_state();
+        true
+    }
+
+    pub fn close_tab(&mut self, index: usize) -> bool {
+        if self.tabs.len() <= 1 || index >= self.tabs.len() {
+            return false;
+        }
+        self.sync_active_tab_from_state();
+        self.tabs.remove(index);
+        if self.active_tab_index >= self.tabs.len() {
+            self.active_tab_index = self.tabs.len() - 1;
+        } else if index < self.active_tab_index {
+            self.active_tab_index -= 1;
+        }
+        self.apply_active_tab_to_state();
+        true
+    }
+
+    pub fn cycle_tab(&mut self, delta: isize) -> bool {
+        let len = self.tabs.len();
+        if len <= 1 {
+            return false;
+        }
+        let next = ((self.active_tab_index as isize + delta).rem_euclid(len as isize)) as usize;
+        self.switch_tab(next)
+    }
+
+    pub fn is_favorite(&self) -> bool {
+        self.favorites.iter().any(|f| f.path == self.current_path)
+    }
+
+    pub fn can_start_archive(&self) -> bool {
+        true
+    }
+
+    pub fn parallel_summary(&self) -> String {
+        format!(
+            "Cópia {}/{} · Exclusão {}/{}",
+            self.settings.copy_scanners,
+            self.settings.copy_workers,
+            self.settings.delete_scanners,
+            self.settings.delete_workers
+        )
+    }
+
+    pub fn save_settings(&mut self) {
+        if let Err(err) = settings_store::save_settings(&mut self.settings) {
+            self.status = format!("Não foi possível salvar preferências: {err}");
+        }
+    }
+
+    pub fn recompute_visible(&mut self) {
+        let show_all = self.active_search_request.is_some()
+            || (self.settings.search_subfolders && !self.search_text.trim().is_empty());
+        let n = self.all_items.len();
+        self.visible = if show_all {
+            (0..n).collect()
+        } else if n > 50_000 {
+            use rayon::prelude::*;
+            let matcher = &self.simple_matcher;
+            (0..n)
+                .into_par_iter()
+                .filter(|&i| matcher.matches(&self.all_items[i].name))
+                .collect()
+        } else {
+            (0..n)
+                .filter(|&i| self.simple_matcher.matches(&self.all_items[i].name))
+                .collect()
+        };
+        crate::core::models::sort_indices(
+            &self.all_items,
+            &mut self.visible,
+            self.sort_column,
+            self.sort_ascending,
+        );
+        let mut dirs = 0usize;
+        let mut bytes = 0u64;
+        for &i in &self.visible {
+            let it = &self.all_items[i];
+            if it.is_directory {
+                dirs += 1;
+            } else {
+                bytes += it.size;
+            }
+        }
+        self.dir_count = dirs;
+        self.file_count = self.visible.len() - dirs;
+        self.visible_bytes = bytes;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_task(id: u64, kind: OperationKind, is_running: bool) -> OperationTask {
+        OperationTask {
+            id,
+            kind,
+            summary: format!("task {id}"),
+            profile: OperationProfile {
+                scanners: 4,
+                workers: 4,
+                refresh_interval_seconds: 1,
+            },
+            cancel: Some(CancelToken::new()),
+            started_at: Timestamp::now(),
+            finished_at: (!is_running).then(Timestamp::now),
+            progress: None,
+            simple_percent: None,
+            status_text: String::new(),
+            is_running,
+            error_count: 0,
+            error_samples: Vec::new(),
+            destination: None,
+        }
+    }
+
+    #[test]
+    fn multitask_operation_helpers_manage_concurrent_tasks() {
+        let mut st = AppState::new();
+        assert!(st.can_start_archive());
+        assert!(!st.has_running_operations());
+
+        let id1 = st.alloc_operation_id();
+        let id2 = st.alloc_operation_id();
+        let id3 = st.alloc_operation_id();
+        assert_ne!(id1, id2);
+        assert_ne!(id2, id3);
+
+        st.operations.push(dummy_task(id1, OperationKind::Copy, true));
+        st.operations
+            .push(dummy_task(id2, OperationKind::Copy, true));
+        st.operations
+            .push(dummy_task(id3, OperationKind::ArchiveCompress, false));
+
+        assert_eq!(st.active_operation_count(), 2);
+        assert!(st.has_running_operations());
+
+        st.cancel_operation(id1);
+        assert!(st.operations[0].is_cancelling());
+        assert!(!st.operations[1].is_cancelling());
+
+        st.cancel_all_operations();
+        assert!(st.operations[1].is_cancelling());
+
+        // Removing a running task is a no-op; finished tasks can be removed or cleared.
+        st.remove_operation(id1);
+        assert_eq!(st.operations.len(), 3);
+        st.remove_operation(id3);
+        assert_eq!(st.operations.len(), 2);
+
+        if let Some(t) = st.operation_mut(id1) {
+            t.is_running = false;
+        }
+        st.clear_finished_operations();
+        assert_eq!(st.operations.len(), 1);
+        assert_eq!(st.operations[0].id, id2);
+    }
+
+    #[test]
+    fn tabs_manage_independent_paths_and_history() {
+        let mut st = AppState::new();
+        assert_eq!(st.tabs.len(), 1);
+        assert_eq!(st.active_tab_index, 0);
+
+        st.current_path = PathBuf::from("/tmp/a");
+        st.back_stack.push(PathBuf::from("/tmp"));
+        let idx1 = st.open_new_tab(PathBuf::from("/tmp/b"));
+        assert_eq!(idx1, 1);
+        assert_eq!(st.tabs.len(), 2);
+        assert_eq!(st.current_path, PathBuf::from("/tmp/b"));
+        assert!(st.back_stack.is_empty());
+
+        assert!(st.switch_tab(0));
+        assert_eq!(st.current_path, PathBuf::from("/tmp/a"));
+        assert_eq!(st.back_stack, vec![PathBuf::from("/tmp")]);
+
+        assert!(st.cycle_tab(1));
+        assert_eq!(st.active_tab_index, 1);
+        assert_eq!(st.current_path, PathBuf::from("/tmp/b"));
+
+        assert!(st.close_tab(1));
+        assert_eq!(st.tabs.len(), 1);
+        assert_eq!(st.active_tab_index, 0);
+        assert_eq!(st.current_path, PathBuf::from("/tmp/a"));
+        assert!(!st.close_tab(0));
+    }
+}

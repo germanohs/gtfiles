@@ -1,0 +1,416 @@
+use crate::core::network_models::NetworkBookmark;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::Path;
+use uuid::Uuid;
+
+pub const PARALLEL_OPTIONS: &[usize] = &[1, 2, 4, 8, 12, 16, 24, 32, 48, 64];
+pub const REFRESH_INTERVAL_OPTIONS: &[u64] = &[1, 2];
+pub const FILE_ROW_HEIGHT_OPTIONS: &[i32] = &[20, 22, 24, 26, 28, 32, 36, 40, 45, 52, 60, 72];
+pub const DEFAULT_FILE_ROW_HEIGHT: i32 = 26;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub const ALL: &'static [ThemeMode] = &[ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeMode::System => "Tema do sistema",
+            ThemeMode::Light => "Claro (GT Clássico)",
+            ThemeMode::Dark => "Escuro",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OperationProfile {
+    pub scanners: usize,
+    pub workers: usize,
+    pub refresh_interval_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub struct ExplorerSettings {
+    #[serde(default)]
+    pub favorites: Vec<String>,
+    #[serde(default)]
+    pub network_bookmarks: Vec<NetworkBookmark>,
+    #[serde(default = "default_scanners")]
+    pub scanners: usize,
+    #[serde(default = "default_workers")]
+    pub workers: usize,
+    #[serde(default = "default_scanners")]
+    pub copy_scanners: usize,
+    #[serde(default = "default_workers")]
+    pub copy_workers: usize,
+    #[serde(default = "default_scanners")]
+    pub delete_scanners: usize,
+    #[serde(default = "default_workers")]
+    pub delete_workers: usize,
+    #[serde(default = "default_refresh")]
+    pub refresh_interval_seconds: u64,
+    #[serde(default = "default_true")]
+    pub search_subfolders: bool,
+    /// Mostra o painel de detalhes do item selecionado (à direita da lista).
+    #[serde(default = "default_true")]
+    pub show_details_panel: bool,
+    /// Colunas opcionais da lista de arquivos (a coluna Nome aparece sempre).
+    #[serde(default = "default_true")]
+    pub show_column_modified: bool,
+    #[serde(default = "default_true")]
+    pub show_column_kind: bool,
+    #[serde(default = "default_true")]
+    pub show_column_size: bool,
+    #[serde(default = "default_row_height")]
+    pub file_row_height: i32,
+    #[serde(default)]
+    pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub operation_profile_version: i32,
+    #[serde(default = "default_window_width")]
+    pub window_width: i32,
+    #[serde(default = "default_window_height")]
+    pub window_height: i32,
+    #[serde(default)]
+    pub window_maximized: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_y: Option<i32>,
+    /// Lugares ocultos na barra lateral (caminhos; "/" = Sistema de arquivos).
+    #[serde(default)]
+    pub hidden_places: Vec<String>,
+    /// Seções recolhidas da barra lateral ("lugares", "favoritos", "unidades", "rede").
+    #[serde(default)]
+    pub collapsed_sections: Vec<String>,
+    /// Abas abertas na última sessão (reabertas na próxima).
+    #[serde(default)]
+    pub last_tabs: Vec<String>,
+    #[serde(default)]
+    pub last_active_tab: usize,
+    /// Onde fica o arquivo de configuração: pasta do aplicativo, pasta de trabalho atual ou manual.
+    #[serde(default)]
+    pub config_location: ConfigLocation,
+    /// Grupos do painel esquerdo que iniciam FECHADOS ao abrir o app:
+    /// "arvore", "inicio", "sistema", "favoritos", "unidades", "rede".
+    #[serde(default = "default_start_closed")]
+    pub start_closed: Vec<String>,
+    /// Itens de terminal mostrados no menu de botão direito das pastas (chaves de
+    /// `TERMINAL_MENU`). Os comandos cargo só aparecem em pastas com `Cargo.toml`.
+    #[serde(default = "default_terminal_menu")]
+    pub terminal_menu: Vec<String>,
+    /// Abrir a janela via X11/XWayland (padrão): no Wayland nativo o compositor não deixa o
+    /// aplicativo ler nem definir a posição da própria janela, então X/Y não seriam restaurados.
+    #[serde(default)]
+    pub window_use_x11: bool,
+    /// Migração da preferência de janela (1 = padrão Wayland nativo + regra do KWin).
+    #[serde(default)]
+    pub window_pref_version: u32,
+    /// Pasta escolhida quando `config_location = Manual`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ConfigLocation {
+    /// Mesma pasta do executável (padrão).
+    #[default]
+    AppFolder,
+    /// Pasta de trabalho atual do processo (de onde o aplicativo foi iniciado).
+    WorkingDir,
+    /// Pasta informada manualmente.
+    Manual,
+}
+
+impl ConfigLocation {
+    pub const ALL: &'static [ConfigLocation] =
+        &[ConfigLocation::AppFolder, ConfigLocation::WorkingDir, ConfigLocation::Manual];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ConfigLocation::AppFolder => "Pasta do aplicativo",
+            ConfigLocation::WorkingDir => "Pasta corrente (de onde foi iniciado)",
+            ConfigLocation::Manual => "Pasta informada manualmente",
+        }
+    }
+}
+
+/// Itens de terminal do menu das pastas: (chave, rótulo, comando). Sem comando = só abre o
+/// terminal na pasta; com comando = abre o terminal, executa e deixa a saída à vista.
+pub const TERMINAL_MENU: &[(&str, &str, Option<&str>)] = &[
+    ("terminal", "Abrir no terminal", None),
+    ("build_release", "cargo build --release", Some("cargo build --release")),
+    ("clean", "cargo clean", Some("cargo clean")),
+    ("clean_build_release", "cargo clean + build --release", Some("cargo clean && cargo build --release")),
+    ("build", "cargo build", Some("cargo build")),
+    ("run_release", "cargo run --release", Some("cargo run --release")),
+    ("run", "cargo run", Some("cargo run")),
+    ("check", "cargo check", Some("cargo check")),
+    ("test", "cargo test", Some("cargo test")),
+    ("clippy", "cargo clippy", Some("cargo clippy")),
+    ("update", "cargo update", Some("cargo update")),
+];
+
+/// Por padrão: abrir no terminal, `cargo build --release` e `cargo clean`.
+pub fn default_terminal_menu() -> Vec<String> {
+    vec!["terminal".to_string(), "build_release".to_string(), "clean".to_string()]
+}
+
+/// Por padrão o grupo "Início" (e "Sistema de arquivos") da árvore iniciam fechados.
+pub fn default_start_closed() -> Vec<String> {
+    vec!["inicio".to_string(), "sistema".to_string()]
+}
+
+/// Grupos do painel esquerdo configuráveis (chave, rótulo).
+pub const SIDEBAR_GROUPS: &[(&str, &str)] = &[
+    ("arvore", "Árvore de pastas (seção inteira)"),
+    ("inicio", "Início (na árvore)"),
+    ("sistema", "Sistema de arquivos (na árvore)"),
+    ("favoritos", "Favoritos"),
+    ("unidades", "Este computador"),
+    ("rede", "Rede"),
+];
+
+/// Tamanho mínimo da janela principal: o mesmo pedido ao sistema e aceito ao restaurar.
+pub const MIN_WINDOW_WIDTH: i32 = 480;
+pub const MIN_WINDOW_HEIGHT: i32 = 420;
+
+fn default_window_width() -> i32 {
+    1480
+}
+
+fn default_window_height() -> i32 {
+    880
+}
+
+fn default_scanners() -> usize {
+    32
+}
+
+fn default_workers() -> usize {
+    8
+}
+
+fn default_refresh() -> u64 {
+    1
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_row_height() -> i32 {
+    DEFAULT_FILE_ROW_HEIGHT
+}
+
+impl Default for ExplorerSettings {
+    fn default() -> Self {
+        Self {
+            favorites: Vec::new(),
+            network_bookmarks: Vec::new(),
+            scanners: 32,
+            workers: 8,
+            copy_scanners: 32,
+            copy_workers: 8,
+            delete_scanners: 32,
+            delete_workers: 8,
+            refresh_interval_seconds: 1,
+            search_subfolders: true,
+            show_details_panel: true,
+            show_column_modified: true,
+            show_column_kind: true,
+            show_column_size: true,
+            file_row_height: DEFAULT_FILE_ROW_HEIGHT,
+            theme_mode: ThemeMode::System,
+            operation_profile_version: 0,
+            window_width: default_window_width(),
+            window_height: default_window_height(),
+            window_maximized: false,
+            window_x: None,
+            window_y: None,
+            hidden_places: Vec::new(),
+            collapsed_sections: Vec::new(),
+            last_tabs: Vec::new(),
+            last_active_tab: 0,
+            config_location: ConfigLocation::AppFolder,
+            config_dir: None,
+            start_closed: default_start_closed(),
+            terminal_menu: default_terminal_menu(),
+            window_use_x11: false,
+            window_pref_version: 1,
+        }
+    }
+}
+
+impl ExplorerSettings {
+    pub fn load_from(path: &Path) -> Self {
+        let mut settings = fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<ExplorerSettings>(&raw).ok())
+            .unwrap_or_default();
+        settings.search_subfolders = true;
+        settings.normalize();
+        settings
+    }
+
+    pub fn normalize(&mut self) {
+        if self.operation_profile_version < 1 {
+            self.scanners = 32;
+            self.workers = 8;
+            self.refresh_interval_seconds = 1;
+            self.operation_profile_version = 1;
+        }
+        if !PARALLEL_OPTIONS.contains(&self.scanners) {
+            self.scanners = 32;
+        }
+        if !PARALLEL_OPTIONS.contains(&self.workers) {
+            self.workers = 8;
+        }
+        if self.operation_profile_version < 2 {
+            self.copy_scanners = self.scanners;
+            self.delete_scanners = self.scanners;
+            self.copy_workers = self.workers;
+            self.delete_workers = self.workers;
+            self.operation_profile_version = 2;
+        }
+        if !PARALLEL_OPTIONS.contains(&self.copy_scanners) {
+            self.copy_scanners = 32;
+        }
+        if !PARALLEL_OPTIONS.contains(&self.delete_scanners) {
+            self.delete_scanners = 32;
+        }
+        if !PARALLEL_OPTIONS.contains(&self.copy_workers) {
+            self.copy_workers = 8;
+        }
+        if !PARALLEL_OPTIONS.contains(&self.delete_workers) {
+            self.delete_workers = 8;
+        }
+        self.scanners = self.copy_scanners;
+        self.workers = self.copy_workers;
+        if !REFRESH_INTERVAL_OPTIONS.contains(&self.refresh_interval_seconds) {
+            self.refresh_interval_seconds = 1;
+        }
+        if !FILE_ROW_HEIGHT_OPTIONS.contains(&self.file_row_height) {
+            self.file_row_height = DEFAULT_FILE_ROW_HEIGHT;
+        }
+        if self.window_pref_version < 1 {
+            // Wayland nativo (nítido em escala fracionária) é o padrão; a posição
+            // é lembrada por uma regra de janela do KWin (Preferências → Janela).
+            self.window_use_x11 = false;
+            self.window_pref_version = 1;
+        }
+        self.window_width = self.window_width.clamp(MIN_WINDOW_WIDTH, 7680);
+        self.window_height = self.window_height.clamp(MIN_WINDOW_HEIGHT, 4320);
+        self.normalize_network_bookmarks();
+    }
+
+    pub fn normalize_network_bookmarks(&mut self) {
+        let mut deduped: Vec<NetworkBookmark> = Vec::with_capacity(self.network_bookmarks.len());
+        for raw in std::mem::take(&mut self.network_bookmarks) {
+            let bm = raw.normalized();
+            if bm.host.is_empty() {
+                continue;
+            }
+            if let Some(existing) = deduped.iter_mut().find(|e| e.matches_key(&bm)) {
+                *existing = bm;
+            } else {
+                deduped.push(bm);
+            }
+        }
+        deduped.sort_by(|a, b| crate::core::models::compare_ci(&a.name, &b.name));
+        self.network_bookmarks = deduped;
+    }
+
+    pub fn upsert_network_bookmark(&mut self, bookmark: NetworkBookmark) {
+        let bm = bookmark.normalized();
+        if bm.host.is_empty() {
+            return;
+        }
+        if let Some(existing) = self
+            .network_bookmarks
+            .iter_mut()
+            .find(|e| e.matches_key(&bm))
+        {
+            *existing = bm;
+        } else {
+            self.network_bookmarks.push(bm);
+        }
+        self.normalize_network_bookmarks();
+    }
+
+    pub fn remove_network_bookmark(&mut self, target: &NetworkBookmark) -> bool {
+        let before = self.network_bookmarks.len();
+        self.network_bookmarks
+            .retain(|existing| !existing.matches_key(target));
+        self.network_bookmarks.len() != before
+    }
+
+    pub fn get_operation_profile(&self, deleting: bool) -> OperationProfile {
+        OperationProfile {
+            scanners: if deleting {
+                self.delete_scanners
+            } else {
+                self.copy_scanners
+            },
+            workers: if deleting {
+                self.delete_workers
+            } else {
+                self.copy_workers
+            },
+            refresh_interval_seconds: self.refresh_interval_seconds,
+        }
+    }
+
+    pub fn save_to(&mut self, path: &Path) -> io::Result<()> {
+        self.save_to_with(path, |tmp, dst| {
+            #[cfg(windows)]
+            {
+                // Fallback atomic-like replace when called directly from gt-core on Windows.
+                if dst.exists() {
+                    let _ = fs::remove_file(dst);
+                }
+                fs::rename(tmp, dst)
+            }
+            #[cfg(not(windows))]
+            {
+                fs::rename(tmp, dst)
+            }
+        })
+    }
+
+    pub fn save_to_with<F>(&mut self, path: &Path, replace_fn: F) -> io::Result<()>
+    where
+        F: FnOnce(&Path, &Path) -> io::Result<()>,
+    {
+        self.normalize();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("settings.json");
+        let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", Uuid::new_v4().simple()));
+        {
+            let mut f = File::create(&tmp_path)?;
+            f.write_all(json.as_bytes())?;
+            f.sync_all()?;
+        }
+        if let Err(err) = replace_fn(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+        Ok(())
+    }
+}

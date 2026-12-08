@@ -1,0 +1,14 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=GT Files
+GenericName=Gerenciador de Arquivos
+Comment=Explorador de arquivos multithread de alto desempenho para Linux
+Exec=GTFiles
+Icon=br.gt.Files
+Terminal=false
+Categories=System;FileTools;FileManager;Utility;
+StartupNotify=true
+StartupWMClass=br.gt.Files
+Keywords=files;explorer;arquivos;pastas;pesquisa;7zip;copia;

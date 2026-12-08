@@ -1,0 +1,176 @@
+# Copy benchmark: GT Files vs Dolphin
+
+**English** | [Português](README.pt-BR.md)
+
+Record of a test measured on December 7, 2026: copying the same folder, on the same disk, with Dolphin (the KDE file manager) and with GT Files. The numbers below are the measured ones, not rounded in anyone's favor, and the script that ran the test is in the repository for anyone to repeat.
+
+> **About the name and the version.** The test was run on December 7, 2026 with version 4.0.42, when the program was still called GHS Explorer. GT Files 0.0.1 is the same code under the new name, and the test was not repeated after the rename. The screenshots of the Operations page are from the day of the test.
+
+![Time to copy the Fontes folder](copy-benchmark.svg)
+
+## Result
+
+**Fontes** folder (a real work folder; the name means "sources"): 122,996 files, 1,742 folders, 3,597,262,319 bytes (3.35 GiB), average size of 29 KB per file. Median of 3 runs of each program.
+
+| Scenario | Dolphin 26.08.3 | GT Files | Difference |
+|---|---:|---:|---:|
+| With block cloning (the default on Btrfs) | 217.1 s | 2.5 s | 87.7x |
+| The same, adding the `sync` after the copy | 217.2 s | 2.6 s | 83.5x |
+| Without cloning: the 3.6 GB are really written | 216.3 s | 3.4 s | 64.1x |
+| The same, adding the `sync` after the copy | 216.5 s | 3.6 s | 60.4x |
+
+In files per second: GT Files copied about 49,700 files per second with cloning and 36,400 per second when writing the data (1.07 GB/s). Dolphin stayed at about 570 files per second in both scenarios.
+
+A first series of the cloning scenario, run one hour earlier and without measuring the `sync`, gave 211.1 s for Dolphin and 2.4 s for GT Files (88.4x).
+
+## Environment
+
+| Item | Value |
+|---|---|
+| Processor | Intel Core i9-14900HX, 32 threads |
+| Memory | 31 GiB |
+| Disk | Samsung SSD 9100 PRO 1 TB (NVMe), source and destination on the same disk |
+| File system | Btrfs (`noatime`, `compress=zstd:1`, `ssd`, `discard=async`) |
+| System | CachyOS, kernel 7.3.8-1-cachyos, KDE Plasma 6.8.4 on Wayland |
+| Dolphin | 26.08.3, with KIO 6.32.0 |
+| GT Files | build 4.0.42 of December 7, 2026 (still under the name GHS Explorer), built in release mode with rustc 1.100.1 and `target-cpu=native` |
+| GT Files threads | the program's default: 32 for scanning and 8 for copying |
+
+## How it was measured
+
+The test is the script [`scripts/benchmark-copia.sh`](../../scripts/benchmark-copia.sh). It guarantees the same conditions for both programs:
+
+- **Same source and same destination disk.** The destination starts empty on every run.
+- **Warm read cache for both.** Before starting, the script reads every file of the source once. The test does not measure cold reads from the disk.
+- **Alternating order.** Run 1: Dolphin, then GT Files. Run 2: the other way around. Run 3: like the first.
+- **Only the time of the operation.** The time each program takes to open its window is not counted.
+- **Dolphin:** the copy is the "Copy to other view" action (the same engine as Paste, `KIO::copy`), triggered over D-Bus in a Dolphin opened with a separate default profile. The start is the call of the action and the end is the closing of the progress notification, both read from the D-Bus bus.
+- **GT Files:** the copy follows the same path as Paste. The program itself reports the time between the copy request and the end of the operation.
+- **`sync` measured separately.** Right after each copy the script runs `sync -f` on the destination and records how long it took. GT Files does not call `fsync` on its own.
+- **Verification.** On every run the script counts the files, folders and bytes of the copy and compares them with the source. On run 1 of each program it also compares the contents, byte by byte (`diff -rq`). Every copy matched.
+- **Source untouched.** The source is only read. The script computes a fingerprint of it (names, sizes and dates) before and after each series, and it did not change in any of them.
+
+### The two scenarios
+
+On Btrfs, when source and destination are on the same disk, both programs **clone the blocks** instead of rewriting the data. The 3.6 GB copy took only about 160 MB of new space on the disk, with Dolphin and with GT Files alike. In this scenario the disk hardly works and the test measures the cost each program has per file.
+
+To also measure real writing, the second scenario creates the destination folder with `chattr +C` (no copy-on-write), which prevents cloning. There both programs wrote the data: each copy took about 3.95 GB of new space on the disk.
+
+## Time of each run
+
+Copy time and, in parentheses, the time of the `sync` that followed. In seconds.
+
+**With block cloning**
+
+| Run | Dolphin | GT Files |
+|---|---:|---:|
+| 1 | 217.104 (0.080) | 2.447 (0.154) |
+| 2 | 217.367 (0.082) | 2.504 (0.136) |
+| 3 | 215.402 (0.065) | 2.476 (0.118) |
+| **Median** | **217.104** | **2.476** |
+
+**Without cloning, writing the data**
+
+| Run | Dolphin | GT Files |
+|---|---:|---:|
+| 1 | 216.321 (0.172) | 3.375 (0.210) |
+| 2 | 219.168 (0.251) | 3.428 (0.338) |
+| 3 | 212.677 (0.331) | 3.048 (0.084) |
+| **Median** | **216.321** | **3.375** |
+
+## Small folder
+
+To have a case anyone can repeat with the same files, the test was also run with the public source code of the `aws-lc-sys-0.47.0` crate: 2,091 files, 265 folders, 66.4 MB. Median of 3 runs.
+
+| Scenario | Dolphin | GT Files | Difference |
+|---|---:|---:|---:|
+| With block cloning | 0.205 s | 0.076 s | 2.7x |
+| Without cloning, writing the data | 0.212 s | 0.084 s | 2.5x |
+| Without cloning, adding the `sync` | 0.392 s | 0.180 s | 2.2x |
+
+## The effect of threads
+
+The same copy of the Fontes folder (with cloning), GT Files only, changing the number of threads in **Configurações → Desempenho** (Settings → Performance). Median of 3 runs.
+
+![GT Files time by number of threads](thread-scaling.svg)
+
+| Scan threads / copy threads | Time | Gain over 1 thread |
+|---|---:|---:|
+| 1 / 1 | 5.632 s | |
+| 2 / 2 | 3.861 s | 1.5x |
+| 4 / 4 | 2.679 s | 2.1x |
+| 8 / 8 | 2.489 s | 2.3x |
+| 32 / 8 (default) | 2.387 s | 2.4x |
+| 64 / 32 configured, 64 / 8 effective | 2.422 s | 2.3x |
+
+On Btrfs the program caps copy threads at 8 on its own. That is why the last row does not improve.
+
+## How to read these numbers
+
+- **Most of the difference does not come from threads.** With a single thread GT Files took 5.6 s, against 211 to 217 s for Dolphin. Multithreading adds about 2.4x on top of that on this disk and this folder.
+- **The difference grows with the size of the tree.** On the 2-thousand-file folder it is 2 to 3 times. On the 123-thousand-file folder it exceeds 60 times. Dolphin's cost per file was about 0.1 ms on the small folder and 1.8 ms on the large one. This is what was observed. The cause inside Dolphin and KIO was not investigated.
+- **The result holds when the data is written.** Without cloning, with the 3.6 GB really written, GT Files took 3.4 s and Dolphin 216.3 s.
+- **It is one machine, one disk and one file system.** Mechanical hard disks, USB sticks, ext4, XFS, network shares and cold-cache reads were not measured. On a slow disk, writing dominates the time and the difference tends to be smaller.
+- **Dolphin was measured with a D-Bus monitor attached**, which is how the script sees the start and the end. The cost of that monitor was not measured separately.
+- **Between the end of Dolphin's copy and its `sync` there is a gap of up to 0.5 s**, because the script checks for the end of the operation twice per second. This may make Dolphin's `sync` slightly shorter than it would be.
+- **The names of the files in the Fontes folder are not published.** It is a real work folder. Only the count and the sizes appear here.
+
+## Screenshots
+
+The Operations page of GT Files at the end of the copy, with cloning (run 2, 2.494 s on the program's clock):
+
+![GT Files, copy with cloning](gt-operacoes-clonagem.png)
+
+Without cloning, writing the data (run 2, 3.421 s):
+
+![GT Files, copy without cloning](gt-operacoes-gravacao.png)
+
+With a single thread (5.626 s):
+
+![GT Files, copy with 1 thread](gt-operacoes-1-thread.png)
+
+The destination of the copy made by Dolphin, opened in a new Dolphin window after run 3:
+
+![Dolphin, destination of the copy](dolphin-destino.png)
+
+The clock shown on the Operations page is the copy engine's. The times in the tables are slightly longer (3 to 11 ms) because they count from the copy request.
+
+## Raw data
+
+The tables generated by the script are in [`dados/`](dados/), one line per copy. The column names are in Portuguese. Columns, in order: run (`rodada`), program (`ferramenta`: `dolphin` or `gt`, which is GT Files), copy time in milliseconds (`ms`), `sync` time in milliseconds (`sync_ms`), files (`arquivos`), folders (`pastas`) and bytes found in the copy, type of verification (`conferido`: `conteudo` when there was a byte-by-byte comparison, `contagem` when only the totals were compared) and new space taken on the disk, in bytes (`espaco_novo_bytes`).
+
+| File | Test |
+|---|---|
+| [`fontes-clonagem.tsv`](dados/fontes-clonagem.tsv) | Fontes folder, with cloning |
+| [`fontes-gravacao.tsv`](dados/fontes-gravacao.tsv) | Fontes folder, without cloning |
+| [`fontes-clonagem-primeira-serie.tsv`](dados/fontes-clonagem-primeira-serie.tsv) | first series with cloning, without the `sync` column |
+| [`pequena-clonagem.tsv`](dados/pequena-clonagem.tsv) and [`pequena-gravacao.tsv`](dados/pequena-gravacao.tsv) | small folder, in both scenarios |
+| `threads-1x1.tsv` to `threads-64x32.tsv` | GT Files only, by number of threads, without the `sync` column |
+
+## How to reproduce
+
+Requirements: KDE Plasma (with `dolphin`, `qdbus6`, `dbus-monitor` and `spectacle`), Python 3 and GT Files built. The screen must stay unlocked during the test. The script's messages are in Portuguese.
+
+```bash
+cargo build --release
+```
+
+Cloning scenario, 3 runs:
+
+```bash
+scripts/benchmark-copia.sh /path/to/folder 3
+```
+
+Scenario without cloning (only makes a difference on Btrfs):
+
+```bash
+SEM_REFLINK=1 scripts/benchmark-copia.sh /path/to/folder 3
+```
+
+GT Files only, with 1 scan thread and 1 copy thread:
+
+```bash
+SO_GT=1 GT_THREADS=1/1 scripts/benchmark-copia.sh /path/to/folder 3
+```
+
+The script only reads the source folder. The copies go to `target/bench/copia/` and are deleted after being verified. The result is written to `target/bench/resultado.tsv` and the screenshots to `target/bench/shots/`. The Dolphin used in the test runs with a separate profile and does not touch your settings.

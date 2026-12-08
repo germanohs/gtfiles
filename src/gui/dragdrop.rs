@@ -1,0 +1,192 @@
+//! Arrastar e soltar interno, como no Windows Explorer: arrasta os itens selecionados da lista
+//! para uma pasta (na lista, na árvore/locais laterais ou na barra de caminho). Move quando a
+//! origem e o destino estão no mesmo sistema de arquivos e copia quando não estão; Ctrl força
+//! copiar e Shift força mover. A operação em si é a mesma de colar (`GtApp::transfer`).
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, Rect, Stroke, StrokeKind, Vec2};
+
+use super::app::{GtApp, Transfer};
+use crate::fluent;
+
+/// Distância da etiqueta flutuante até o cursor.
+const LABEL_OFFSET: Vec2 = Vec2::new(fluent::SP_L, fluent::SP_XL);
+
+/// Arrasto de itens em andamento.
+pub struct ItemDrag {
+    paths: Vec<PathBuf>,
+    /// Destino válido sob o cursor neste frame (registrado por `drop_target`).
+    hover: Option<PathBuf>,
+    /// O cursor está sobre uma pasta que não pode receber os itens.
+    blocked: bool,
+    /// Último destino consultado e se ele fica no mesmo sistema de arquivos da origem.
+    same_fs: Option<(PathBuf, bool)>,
+}
+
+impl ItemDrag {
+    /// A pasta pode receber os itens? Não, se for um deles ou estiver dentro de um deles, nem
+    /// se todos já estiverem nela.
+    fn accepts(&self, target: &Path) -> bool {
+        !self.paths.iter().any(|p| target.starts_with(p)) && !self.paths.iter().all(|p| p.parent() == Some(target))
+    }
+
+    fn default_kind(&mut self, target: &Path) -> Transfer {
+        let same = match &self.same_fs {
+            Some((t, same)) if t == target => *same,
+            _ => {
+                let same = self.paths.first().is_none_or(|src| same_filesystem(src, target));
+                self.same_fs = Some((target.to_path_buf(), same));
+                same
+            }
+        };
+        if same { Transfer::Move } else { Transfer::Copy }
+    }
+}
+
+#[cfg(unix)]
+fn same_filesystem(source: &Path, target: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::symlink_metadata(source), std::fs::metadata(target)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev(),
+        _ => true,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_filesystem(source: &Path, target: &Path) -> bool {
+    source.components().next() == target.components().next()
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+impl GtApp {
+    /// Começa a arrastar a linha `row` da lista. Se ela faz parte da seleção, vai a seleção
+    /// inteira; se não faz, a seleção passa a ser só ela.
+    pub fn begin_item_drag(&mut self, row: usize) {
+        let Some(&idx) = self.ctrl.state.visible.get(row) else { return };
+        if !self.selected.contains(&idx) {
+            self.select_row(row, false, false);
+        }
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        self.rename = None;
+        self.band = None;
+        self.drag = Some(ItemDrag { paths, hover: None, blocked: false, same_fs: None });
+    }
+
+    pub fn item_drag_active(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    pub fn cancel_item_drag(&mut self) -> bool {
+        self.drag.take().is_some()
+    }
+
+    /// Declara `rect` como a área de uma pasta que pode receber os itens arrastados. Chame em
+    /// todo frame, para cada pasta desenhada. Devolve `true` (e pinta o destaque) quando o
+    /// cursor está sobre ela e o destino é válido.
+    pub fn drop_target(&mut self, ui: &egui::Ui, rect: Rect, path: &Path) -> bool {
+        let Some(drag) = self.drag.as_mut() else { return false };
+        let Some(pos) = ui.ctx().pointer_latest_pos() else { return false };
+        if !rect.contains(pos) || !ui.clip_rect().contains(pos) {
+            return false;
+        }
+        if !drag.accepts(path) {
+            drag.blocked = true;
+            return false;
+        }
+        drag.hover = Some(path.to_path_buf());
+        ui.painter().rect(
+            rect,
+            fluent::cr(fluent::RADIUS_CONTROL),
+            fluent::pal().subtle,
+            Stroke::new(1.0, fluent::accent().fill),
+            StrokeKind::Inside,
+        );
+        true
+    }
+
+    /// Fim do frame: cursor e etiqueta do arrasto e, ao soltar o botão, a cópia ou movimentação.
+    pub fn finish_item_drag(&mut self, ctx: &egui::Context) {
+        let Some(drag) = self.drag.as_mut() else { return };
+        let (down, mods, pos) = ctx.input(|i| (i.pointer.primary_down(), i.modifiers, i.pointer.latest_pos()));
+        let hover = drag.hover.take();
+        let blocked = std::mem::take(&mut drag.blocked);
+        let kind = hover.as_deref().map(|target| {
+            if mods.command {
+                Transfer::Copy
+            } else if mods.shift {
+                Transfer::Move
+            } else {
+                drag.default_kind(target)
+            }
+        });
+        if !down {
+            let paths = self.drag.take().map(|d| d.paths).unwrap_or_default();
+            if let (Some(target), Some(kind)) = (hover, kind) {
+                self.nav_focus = None;
+                self.transfer(paths, target, kind, false);
+            }
+            return;
+        }
+
+        ctx.set_cursor_icon(match kind {
+            Some(Transfer::Copy) => egui::CursorIcon::Copy,
+            Some(Transfer::Move) => egui::CursorIcon::Move,
+            None if blocked => egui::CursorIcon::NoDrop,
+            None => egui::CursorIcon::Grabbing,
+        });
+        let Some(pos) = pos else { return };
+        let count = drag.paths.len();
+        let subject = if count == 1 { display_name(&drag.paths[0]) } else { format!("{count} itens") };
+        let text = match (kind, hover.as_deref()) {
+            (Some(kind), Some(target)) => {
+                let verb = if kind == Transfer::Copy { "Copiar" } else { "Mover" };
+                let dest = display_name(target);
+                if count == 1 { format!("{verb} para {dest}") } else { format!("{verb} {subject} para {dest}") }
+            }
+            _ => subject,
+        };
+        let p = fluent::pal();
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("gt-item-drag")));
+        let galley = painter.layout_no_wrap(text, fluent::font(fluent::BODY), p.text);
+        let pad = Vec2::new(fluent::SP_S, fluent::SP_XS);
+        let mut rect = Rect::from_min_size(pos + LABEL_OFFSET, galley.size() + 2.0 * pad);
+        // Mantém a etiqueta dentro da janela.
+        let screen = ctx.content_rect();
+        rect = rect.translate(Vec2::new((screen.right() - rect.right()).min(0.0), (screen.bottom() - rect.bottom()).min(0.0)));
+        painter.rect(rect, fluent::cr(fluent::RADIUS_CONTROL), p.bg_flyout, Stroke::new(1.0, p.stroke_flyout), StrokeKind::Inside);
+        painter.galley(rect.min + pad, galley, p.text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drag(paths: &[&str]) -> ItemDrag {
+        ItemDrag { paths: paths.iter().map(PathBuf::from).collect(), hover: None, blocked: false, same_fs: None }
+    }
+
+    #[test]
+    fn recusa_o_proprio_item_e_descendentes() {
+        let d = drag(&["/a/pasta", "/a/arquivo.txt"]);
+        assert!(!d.accepts(Path::new("/a/pasta")));
+        assert!(!d.accepts(Path::new("/a/pasta/sub/outra")));
+        assert!(d.accepts(Path::new("/a/pasta2")));
+        assert!(d.accepts(Path::new("/b")));
+    }
+
+    #[test]
+    fn recusa_a_pasta_onde_os_itens_ja_estao() {
+        let d = drag(&["/a/x", "/a/y"]);
+        assert!(!d.accepts(Path::new("/a")));
+        // Itens de pastas diferentes (resultado de pesquisa): a pasta de um deles ainda serve.
+        let d = drag(&["/a/x", "/b/y"]);
+        assert!(d.accepts(Path::new("/a")));
+    }
+}

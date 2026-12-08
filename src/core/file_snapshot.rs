@@ -1,0 +1,70 @@
+use std::fs;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyConflictMode {
+    Rename,
+    Replace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileSnapshot {
+    pub dev: u64,
+    pub ino: u64,
+    pub len: u64,
+    pub mtime_sec: i64,
+    pub mtime_nsec: i64,
+    pub atime_sec: i64,
+    pub atime_nsec: i64,
+    pub mode: u32,
+    pub read_only: bool,
+}
+
+impl FileSnapshot {
+    pub fn from_metadata(meta: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mode = meta.mode();
+            Self {
+                dev: meta.dev(),
+                ino: meta.ino(),
+                len: meta.len(),
+                mtime_sec: meta.mtime(),
+                mtime_nsec: meta.mtime_nsec(),
+                atime_sec: meta.atime(),
+                atime_nsec: meta.atime_nsec(),
+                mode,
+                read_only: (mode & 0o200) == 0,
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+            let attrs = meta.file_attributes();
+            let mt = meta.last_write_time().saturating_sub(EPOCH_DIFF_100NS);
+            let at = meta.last_access_time().saturating_sub(EPOCH_DIFF_100NS);
+            Self {
+                dev: 0,
+                ino: 0,
+                len: meta.file_size(),
+                mtime_sec: (mt / 10_000_000) as i64,
+                mtime_nsec: ((mt % 10_000_000) * 100) as i64,
+                atime_sec: (at / 10_000_000) as i64,
+                atime_nsec: ((at % 10_000_000) * 100) as i64,
+                mode: attrs,
+                read_only: (attrs & 0x1) != 0,
+            }
+        }
+    }
+
+    pub fn matches_content(&self, other: &Self) -> bool {
+        self.len == other.len
+            && self.mtime_sec == other.mtime_sec
+            && self.mtime_nsec == other.mtime_nsec
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+}

@@ -1,0 +1,140 @@
+# GT Files
+
+**English** | [Português](README.pt-BR.md)
+
+**A multithreaded file manager for Linux, written in Rust.**
+
+GT Files does not treat a large folder as a queue of one file at a time. Listing folders, searching, copying, deleting and computing folder sizes are all split across the CPU cores. The interface is built with egui, with the Windows 11 look and feel (WinUI 3 / Fluent), for Wayland and X11.
+
+> **123 thousand files (3.6 GB) copied in 2.5 seconds.** In the same test, on the same disk, Dolphin took 217 seconds. The numbers, the method and the limits of the test are in the [comparison](#comparison-with-dolphin).
+
+![Explorer in the dark theme](docs/images/01_explorador_escuro.png)
+
+> The interface is currently in Brazilian Portuguese, so the screenshots show it in that language. GT Files was previously called GHS Explorer.
+
+## What runs in parallel
+
+| Task | How GT Files does it |
+|---|---|
+| **Copy** | A full inventory of the source with several threads, then several files copied at the same time. Destination folders are created in parallel, level by level. The largest files go first in the queue. Progress counters are lock-free. |
+| **Delete** | Parallel inventory and deletion in batches of 64 files, from the deepest folders up. |
+| **List a folder** | Above 2,048 items, metadata is read with all cores. Above 20,000 items, sorting is parallel too. |
+| **Search in subfolders** | Parallel walk: several threads share one stack of folders. |
+| **Search inside files** | Parallel reads with SIMD search and early skipping of binary files. |
+| **Compute a folder's size** | Up to 32 threads, in the Properties window. |
+| **Several operations at once** | Copies, deletions and compressions run together, each with its own speed, remaining time and thread count on the Operations page. |
+
+The number of copy and delete threads can be set from 1 to 64 in **Configurações → Desempenho** (Settings → Performance), with ready-made profiles for NVMe and for HDD/USB. On Btrfs the program caps the workers on its own, because more threads make the operation slower there.
+
+![Performance section of the Settings page: copy and delete threads and ready-made profiles](docs/images/08_desempenho_threads.png)
+
+## Comparison with Dolphin
+
+The test copies a real work folder, with 122,996 files and 3.6 GB, within the same NVMe disk on Btrfs, with Dolphin (the KDE file manager) and with GT Files. The values are the median of 3 runs of each program, and every copy was verified.
+
+![Time to copy the folder: GT Files 2.5 s, Dolphin 217.1 s](docs/benchmark/copy-benchmark.svg)
+
+| Scenario | Dolphin 26.08.3 | GT Files | Gain |
+|---|---:|---:|---:|
+| 123 thousand files, with block cloning (the default on Btrfs) | 217.1 s | **2.5 s** | **87.7x** |
+| 123 thousand files, without cloning, really writing the 3.6 GB | 216.3 s | **3.4 s** | **64.1x** |
+| Small folder, 2,091 files | 0.205 s | **0.076 s** | **2.7x** |
+
+In files per second, GT Files copied about 49,700 files per second with cloning and 36,400 per second when writing the data (1.07 GB/s). Dolphin stayed at about 570 files per second in both scenarios.
+
+The Operations page of GT Files at the end of one of the cloning runs, with the time and the threads used:
+
+![Operations page at the end of the copy: 122,996 files in 2.494 s with 32/8 threads](docs/benchmark/gt-operacoes-clonagem.png)
+
+### What the threads add
+
+The same copy, GT Files only, changing the number of threads in the settings:
+
+![GT Files time by number of threads: from 5.63 s with 1 thread to 2.39 s with the default](docs/benchmark/thread-scaling.svg)
+
+| Scan threads / copy threads | Time | Gain over 1 thread |
+|---|---:|---:|
+| 1 / 1 | 5.6 s | |
+| 2 / 2 | 3.9 s | 1.5x |
+| 4 / 4 | 2.7 s | 2.1x |
+| 8 / 8 | 2.5 s | 2.3x |
+| 32 / 8 (default) | **2.4 s** | **2.4x** |
+
+### How to read these numbers
+
+- **Threads account for a 2.4x gain** on this folder and this disk: from 5.6 s with one thread to 2.4 s with the default. The rest of the gap to Dolphin comes from a lower cost per file, which shows up even with a single thread.
+- **The gap grows with the size of the tree.** With 2 thousand files GT Files is 2 to 3 times faster. With 123 thousand, more than 60 times.
+- **Block cloning.** On Btrfs, when source and destination are on the same disk, both programs clone the blocks instead of rewriting the data. That is why the test was repeated with cloning turned off, and the result held: 3.4 s against 216.3 s.
+- **The test was run on December 7, 2026 with version 4.0.42**, when the program was still called GHS Explorer. GT Files 0.0.1 is the same code under the new name, and the test was not repeated after the rename.
+- **It is one machine, one disk and one file system**: an NVMe SSD with Btrfs and a warm read cache. On a slow disk, writing dominates the time and the gap tends to be smaller.
+
+The [full test record](docs/benchmark/README.md) has the method, the time of every run, the screenshots, the raw data and the script to repeat it.
+
+## What else makes the copy fast
+
+Besides threads, the copy uses what the Linux kernel offers: block cloning (`FICLONE`, on Btrfs, XFS and bcachefs), `copy_file_range` in 4 MiB chunks, sparse-file preservation and atomic publishing with `renameat2(RENAME_NOREPLACE)`, so a file only appears at the destination when it is complete.
+
+## Features
+
+- **Tabbed explorer**, editable address bar (`Ctrl+L`), folder tree, favorites, details pane with text preview and type-ahead search.
+- **Virtualized list** that stays smooth with millions of items.
+- **Copy, move and paste** compatible with Dolphin, Nautilus and Thunar, drag and drop, conflict resolution (replace, keep both, cancel) and **undo** with `Ctrl+Z`.
+- **Advanced search** by name (wildcards, boolean, regex), content (literal, boolean, linear-time regex), dates and encoding, including inside DOCX, XLSX, PPTX and PDF files.
+- **Drives and disks**: mount, unmount, eject and unlock LUKS volumes, with Polkit authentication.
+- **Network**: discovery of computers on the local network and connection to SMB, SFTP, NFS, FTP and WebDAV.
+- **Folder sharing** on the network through Samba, straight from the Properties window.
+- **7-Zip**: extract and compress, with an optional password.
+- **Administrator operations** when the folder requires them.
+- **Theme**: light, dark or the system's, and navigation that adapts to the window width.
+
+The [manual](docs/MANUAL.md) explains every feature and has the shortcut table.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Explorer in the light theme](docs/images/02_explorador_claro.png) | ![Advanced search](docs/images/04_pesquisa_escuro.png) |
+| ![Settings](docs/images/03_configuracoes_claro.png) | ![Properties of a drive](docs/images/07_propriedades_unidade.png) |
+| ![Narrow window](docs/images/05_janela_estreita_claro.png) | ![About page](docs/images/06_sobre_escuro.png) |
+
+## Build and run
+
+Requirements: a recent stable Rust (2024 edition), `clang`, `lld` and OpenGL (Mesa). The interface does not depend on GTK or Qt.
+
+```bash
+git clone https://github.com/germanohs/gtfiles.git
+```
+
+```bash
+cd gtfiles
+```
+
+```bash
+cargo build --release
+```
+
+```bash
+./target/release/GTFiles
+```
+
+- The `.cargo/config.toml` file builds with `target-cpu=native`: the binary is optimized for the processor of the machine that built it and may not run on older processors.
+- Every `cargo build --release` increments the version number in `VERSION` and writes the date to `BUILD_DATE`. To build without generating a version, use `GT_NO_BUMP=1 cargo build --release`.
+- On first run the program registers its icon and a shortcut in the application menu.
+- The optional programs (udisks2, samba, 7zip, poppler and others) are listed in the [manual](docs/MANUAL.md#1-install-and-run).
+
+To run the tests:
+
+```bash
+cargo test
+```
+
+## Documentation
+
+- [User manual](docs/MANUAL.md) ([Português](docs/MANUAL.pt-BR.md))
+- [Copy benchmark: method, numbers and how to reproduce](docs/benchmark/README.md) ([Português](docs/benchmark/README.pt-BR.md))
+
+For those working on the code: the interface uses the `src/fluent/` kit (colors, metrics and components in the WinUI 3 style). The program's own components live in `src/fluent/extra.rs`. Code comments and interface strings are in Portuguese.
+
+## License
+
+[MIT](LICENSE). The Phosphor icon fonts, in `assets/fonts/`, have their own licenses (MIT and Apache 2.0), included in the same folder.

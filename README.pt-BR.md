@@ -1,0 +1,138 @@
+# GT Files
+
+[English](README.md) | **Português**
+
+**Gerenciador de arquivos multithread para Linux, escrito em Rust.**
+
+O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. Listar pastas, pesquisar, copiar, excluir e calcular tamanhos são tarefas divididas entre todos os núcleos do processador. A interface é feita em egui, com a aparência do Windows 11 (WinUI 3 / Fluent), para Wayland e X11.
+
+> **123 mil arquivos (3,6 GB) copiados em 2,5 segundos.** No mesmo teste, no mesmo disco, o Dolphin levou 217 segundos. Os números, o método e os limites do teste estão no [comparativo](#comparativo-com-o-dolphin).
+
+![Explorador no tema escuro](docs/images/01_explorador_escuro.png)
+
+## O que roda em paralelo
+
+| Tarefa | Como o GT Files faz |
+|---|---|
+| **Copiar** | Inventário completo da origem com várias threads e, em seguida, vários arquivos copiados ao mesmo tempo. As pastas do destino são criadas em paralelo, nível por nível. Os arquivos maiores entram primeiro na fila. Os contadores de progresso não usam travas. |
+| **Excluir** | Inventário em paralelo e exclusão em lotes de 64 arquivos, das pastas mais fundas para as mais rasas. |
+| **Listar uma pasta** | Acima de 2.048 itens, os metadados são lidos com todos os núcleos. Acima de 20 mil itens, a ordenação também é paralela. |
+| **Buscar nas subpastas** | Varredura paralela: várias threads disputam uma pilha compartilhada de pastas. |
+| **Pesquisar dentro dos arquivos** | Leitura em paralelo com busca SIMD e descarte antecipado de arquivos binários. |
+| **Calcular o tamanho de uma pasta** | Até 32 threads, na janela Propriedades. |
+| **Várias operações ao mesmo tempo** | Cópias, exclusões e compactações rodam juntas, cada uma com velocidade, tempo restante e threads na página Operações. |
+
+O número de threads de cópia e de exclusão é ajustável de 1 a 64 em **Configurações → Desempenho**, com perfis prontos para NVMe e para HD/USB. Em Btrfs o programa limita sozinho os workers, porque ali mais threads deixam a operação mais lenta.
+
+![Seção Desempenho das Configurações: threads de cópia e de exclusão e perfis prontos](docs/images/08_desempenho_threads.png)
+
+## Comparativo com o Dolphin
+
+O teste copia uma pasta de trabalho real, com 122.996 arquivos e 3,6 GB, dentro do mesmo disco NVMe com Btrfs, com o Dolphin (o gerenciador de arquivos do KDE) e com o GT Files. Os valores são a mediana de 3 rodadas de cada programa, com todas as cópias conferidas.
+
+![Tempo para copiar a pasta Fontes: GT Files 2,5 s, Dolphin 217,1 s](docs/benchmark/copia-fontes.svg)
+
+| Cenário | Dolphin 26.08.3 | GT Files | Ganho |
+|---|---:|---:|---:|
+| 123 mil arquivos, com clonagem de blocos (o padrão em Btrfs) | 217,1 s | **2,5 s** | **87,7 vezes** |
+| 123 mil arquivos, sem clonagem, gravando os 3,6 GB de verdade | 216,3 s | **3,4 s** | **64,1 vezes** |
+| Pasta pequena, com 2.091 arquivos | 0,205 s | **0,076 s** | **2,7 vezes** |
+
+Em arquivos por segundo, o GT Files copiou cerca de 49.700 arquivos por segundo com clonagem e 36.400 por segundo gravando os dados (1,07 GB/s). O Dolphin ficou em cerca de 570 arquivos por segundo nos dois cenários.
+
+A página Operações do GT Files ao fim de uma das cópias com clonagem, com o tempo e as threads usadas:
+
+![Página Operações ao fim da cópia: 122.996 arquivos em 2,494 s com 32/8 threads](docs/benchmark/gt-operacoes-clonagem.png)
+
+### O ganho das threads
+
+A mesma cópia, só no GT Files, mudando o número de threads nas configurações:
+
+![Tempo do GT Files por número de threads: de 5,63 s com 1 thread a 2,39 s no padrão](docs/benchmark/threads.svg)
+
+| Threads de varredura / de cópia | Tempo | Ganho sobre 1 thread |
+|---|---:|---:|
+| 1 / 1 | 5,6 s | |
+| 2 / 2 | 3,9 s | 1,5 vez |
+| 4 / 4 | 2,7 s | 2,1 vezes |
+| 8 / 8 | 2,5 s | 2,3 vezes |
+| 32 / 8 (padrão) | **2,4 s** | **2,4 vezes** |
+
+### Para ler estes números do jeito certo
+
+- **As threads respondem por um ganho de 2,4 vezes** nesta pasta e neste disco: de 5,6 s com uma thread para 2,4 s no padrão. O restante da diferença para o Dolphin vem do custo menor por arquivo, que aparece mesmo com uma única thread.
+- **A diferença cresce com o tamanho da árvore.** Com 2 mil arquivos o GT Files é de 2 a 3 vezes mais rápido. Com 123 mil, mais de 60 vezes.
+- **Clonagem de blocos.** Em Btrfs, quando origem e destino estão no mesmo disco, os dois programas clonam os blocos em vez de regravar os dados. Por isso o teste foi repetido com a clonagem desligada, e o resultado se manteve: 3,4 s contra 216,3 s.
+- **O teste foi feito em 07/12/2026 com a versão 4.0.42**, quando o programa ainda se chamava GHS Explorer. O GT Files 0.0.1 é o mesmo código com o nome novo, e o teste não foi repetido depois da troca.
+- **É uma máquina, um disco e um sistema de arquivos**: SSD NVMe com Btrfs e cache de leitura quente. Em disco lento a gravação domina o tempo e a diferença tende a ser menor.
+
+O [registro completo do teste](docs/benchmark/README.pt-BR.md) traz o método, o tempo de cada rodada, as capturas de tela, os dados brutos e o script para repetir.
+
+## O que mais deixa a cópia rápida
+
+Além das threads, a cópia usa o que o kernel do Linux oferece: clonagem de blocos (`FICLONE`, em Btrfs, XFS e bcachefs), `copy_file_range` em blocos de 4 MiB, preservação de arquivos esparsos e publicação atômica com `renameat2(RENAME_NOREPLACE)`, de modo que um arquivo só aparece no destino quando está completo.
+
+## Recursos
+
+- **Explorador com abas**, barra de endereço editável (`Ctrl+L`), árvore de pastas, favoritos, painel de detalhes com prévia de texto e busca por digitação.
+- **Lista virtualizada**, que continua fluida com milhões de itens.
+- **Copiar, mover e colar** compatíveis com Dolphin, Nautilus e Thunar, arrastar e soltar, resolução de conflitos (substituir, manter os dois, cancelar) e **desfazer** com `Ctrl+Z`.
+- **Pesquisa avançada** por nome (curingas, booleano, regex), conteúdo (literal, booleano, regex de tempo linear), datas e codificação, com busca dentro de DOCX, XLSX, PPTX e PDF.
+- **Unidades e discos**: montar, desmontar, ejetar e desbloquear volumes LUKS, com autenticação pelo Polkit.
+- **Rede**: descoberta de computadores na rede local e conexão a SMB, SFTP, NFS, FTP e WebDAV.
+- **Compartilhar pastas** na rede pelo Samba, direto da janela Propriedades.
+- **7-Zip**: extrair e compactar, com senha opcional.
+- **Operações como administrador** quando a pasta exige.
+- **Tema** claro, escuro ou o do sistema, e navegação que se adapta à largura da janela.
+
+O [manual](docs/MANUAL.pt-BR.md) explica cada recurso e traz a tabela de atalhos.
+
+## Capturas de tela
+
+| | |
+|---|---|
+| ![Explorador no tema claro](docs/images/02_explorador_claro.png) | ![Pesquisa avançada](docs/images/04_pesquisa_escuro.png) |
+| ![Configurações](docs/images/03_configuracoes_claro.png) | ![Propriedades de uma unidade](docs/images/07_propriedades_unidade.png) |
+| ![Janela estreita](docs/images/05_janela_estreita_claro.png) | ![Página Sobre](docs/images/06_sobre_escuro.png) |
+
+## Compilar e executar
+
+Requisitos: Rust estável recente (edição 2024), `clang`, `lld` e OpenGL (Mesa). A interface não depende de GTK nem de Qt.
+
+```bash
+git clone https://github.com/germanohs/gtfiles.git
+```
+
+```bash
+cd gtfiles
+```
+
+```bash
+cargo build --release
+```
+
+```bash
+./target/release/GTFiles
+```
+
+- O arquivo `.cargo/config.toml` compila com `target-cpu=native`: o binário é otimizado para o processador da máquina que compilou e pode não rodar em processadores mais antigos.
+- Cada `cargo build --release` incrementa o número da versão em `VERSION` e grava a data em `BUILD_DATE`. Para compilar sem gerar versão, use `GT_NO_BUMP=1 cargo build --release`.
+- Na primeira execução o programa registra o ícone e o atalho no menu de aplicativos.
+- Os programas opcionais (udisks2, samba, 7zip, poppler e outros) estão listados no [manual](docs/MANUAL.pt-BR.md#1-instalar-e-abrir).
+
+Para rodar os testes:
+
+```bash
+cargo test
+```
+
+## Documentação
+
+- [Manual do programa](docs/MANUAL.pt-BR.md)
+- [Teste de cópia: método, números e como reproduzir](docs/benchmark/README.pt-BR.md)
+
+Para quem for mexer no código: a interface usa o kit `src/fluent/` (cores, medidas e componentes no padrão WinUI 3). Componentes próprios do programa ficam em `src/fluent/extra.rs`.
+
+## Licença
+
+[MIT](LICENSE). As fontes de ícones Phosphor, em `assets/fonts/`, têm licenças próprias (MIT e Apache 2.0), incluídas na mesma pasta.

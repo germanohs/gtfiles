@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" width="760" height="312" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Inter, sans-serif">
+  <title id="t">Time to copy the Fontes folder: GT Files and Dolphin</title>
+  <desc id="d">Median of 3 runs, in seconds. With block cloning: GT Files 2.5 s and Dolphin 217.1 s. Without cloning, writing the data: GT Files 3.4 s and Dolphin 216.3 s.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #e3e3e3; }
+    .t1 { fill: #191919; font-size: 16px; font-weight: 600; }
+    .t2 { fill: #666666; font-size: 12px; }
+    .gh { fill: #191919; font-size: 12px; font-weight: 600; }
+    .lb { fill: #191919; font-size: 13px; }
+    .ax { fill: #666666; font-size: 11px; }
+    .gr { stroke: #ececec; stroke-width: 1; }
+    .s1 { fill: #257de0; }
+    .s2 { fill: #f47230; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #191919; stroke: #333333; }
+      .t1, .gh, .lb { fill: #efefef; }
+      .t2, .ax { fill: #9c9c9c; }
+      .gr { stroke: #2e2e2e; }
+      .s1 { fill: #338ced; }
+      .s2 { fill: #e76624; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="759" height="311" rx="8"/>
+
+  <text class="t1" x="24" y="34">Copying the Fontes folder: 122,996 files, 3.6 GB</text>
+  <text class="t2" x="24" y="54">Time in seconds, median of 3 runs, on the same NVMe disk with Btrfs. Lower is better.</text>
+
+  <rect class="s1" x="24" y="69" width="10" height="10" rx="2"/>
+  <text class="t2" x="40" y="78">GT Files</text>
+  <rect class="s2" x="112" y="69" width="10" height="10" rx="2"/>
+  <text class="t2" x="128" y="78">Dolphin 26.08.3</text>
+
+  <!-- scale: 0 to 220 s over 500 px (2.2727 px per second), starting at x=150 -->
+  <g class="gr">
+    <line x1="150" y1="96" x2="150" y2="252"/>
+    <line x1="263.6" y1="96" x2="263.6" y2="252"/>
+    <line x1="377.3" y1="96" x2="377.3" y2="252"/>
+    <line x1="490.9" y1="96" x2="490.9" y2="252"/>
+    <line x1="604.5" y1="96" x2="604.5" y2="252"/>
+  </g>
+  <g class="ax" text-anchor="middle">
+    <text x="150" y="268">0</text>
+    <text x="263.6" y="268">50</text>
+    <text x="377.3" y="268">100</text>
+    <text x="490.9" y="268">150</text>
+    <text x="604.5" y="268">200 s</text>
+  </g>
+
+  <text class="gh" x="24" y="112">With block cloning (the default on Btrfs)</text>
+  <text class="lb" x="140" y="135" text-anchor="end">GT Files</text>
+  <path class="s1" d="M150,122 h1.6 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-1.6 z"/>
+  <text class="lb" x="164" y="135">2.5 s</text>
+  <text class="lb" x="140" y="157" text-anchor="end">Dolphin</text>
+  <path class="s2" d="M150,144 h489.4 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-489.4 z"/>
+  <text class="lb" x="651" y="157">217.1 s</text>
+
+  <text class="gh" x="24" y="192">Without cloning: the 3.6 GB are really written</text>
+  <text class="lb" x="140" y="215" text-anchor="end">GT Files</text>
+  <path class="s1" d="M150,202 h3.7 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-3.7 z"/>
+  <text class="lb" x="166" y="215">3.4 s</text>
+  <text class="lb" x="140" y="237" text-anchor="end">Dolphin</text>
+  <path class="s2" d="M150,224 h487.6 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-487.6 z"/>
+  <text class="lb" x="650" y="237">216.3 s</text>
+
+  <text class="t2" x="24" y="292">GT Files took 87.7 times less time with cloning and 64.1 times less without cloning.</text>
+</svg>

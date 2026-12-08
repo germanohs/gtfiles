@@ -1,0 +1,4 @@
+target/
+*.bin
+.claude-flow/
+docs/PUBLICAR_NO_GITHUB.md

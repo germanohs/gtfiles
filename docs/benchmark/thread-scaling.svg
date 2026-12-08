@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Inter, sans-serif">
+  <title id="t">GT Files: time of the same copy by number of threads</title>
+  <desc id="d">Fontes folder, with block cloning, median of 3 runs. Scan and copy threads: 1 and 1, 5.63 s; 2 and 2, 3.86 s; 4 and 4, 2.68 s; 8 and 8, 2.49 s; 32 and 8, the default, 2.39 s; 64 and 8, 2.42 s.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #e3e3e3; }
+    .t1 { fill: #191919; font-size: 16px; font-weight: 600; }
+    .t2 { fill: #666666; font-size: 12px; }
+    .lb { fill: #191919; font-size: 13px; }
+    .ax { fill: #666666; font-size: 11px; }
+    .gr { stroke: #ececec; stroke-width: 1; }
+    .s1 { fill: #257de0; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #191919; stroke: #333333; }
+      .t1, .lb { fill: #efefef; }
+      .t2, .ax { fill: #9c9c9c; }
+      .gr { stroke: #2e2e2e; }
+      .s1 { fill: #338ced; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="759" height="299" rx="8"/>
+
+  <text class="t1" x="24" y="34">GT Files: the same copy with more threads</text>
+  <text class="t2" x="24" y="54">Fontes folder, with block cloning. Scan threads / copy threads. Median of 3 runs, in seconds.</text>
+
+  <!-- scale: 0 to 6 s over 500 px (83.33 px per second), starting at x=150 -->
+  <g class="gr">
+    <line x1="150" y1="72" x2="150" y2="236"/>
+    <line x1="233.3" y1="72" x2="233.3" y2="236"/>
+    <line x1="316.7" y1="72" x2="316.7" y2="236"/>
+    <line x1="400" y1="72" x2="400" y2="236"/>
+    <line x1="483.3" y1="72" x2="483.3" y2="236"/>
+    <line x1="566.7" y1="72" x2="566.7" y2="236"/>
+    <line x1="650" y1="72" x2="650" y2="236"/>
+  </g>
+  <g class="ax" text-anchor="middle">
+    <text x="150" y="252">0</text>
+    <text x="233.3" y="252">1</text>
+    <text x="316.7" y="252">2</text>
+    <text x="400" y="252">3</text>
+    <text x="483.3" y="252">4</text>
+    <text x="566.7" y="252">5</text>
+    <text x="650" y="252">6 s</text>
+  </g>
+
+  <g class="lb" text-anchor="end">
+    <text x="140" y="93">1 / 1</text>
+    <text x="140" y="119">2 / 2</text>
+    <text x="140" y="145">4 / 4</text>
+    <text x="140" y="171">8 / 8</text>
+    <text x="140" y="197">32 / 8 (default)</text>
+    <text x="140" y="223">64 / 8</text>
+  </g>
+  <g class="s1">
+    <path d="M150,80 h465.3 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-465.3 z"/>
+    <path d="M150,106 h317.8 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-317.8 z"/>
+    <path d="M150,132 h219.3 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-219.3 z"/>
+    <path d="M150,158 h203.4 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-203.4 z"/>
+    <path d="M150,184 h194.9 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-194.9 z"/>
+    <path d="M150,210 h197.8 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-197.8 z"/>
+  </g>
+  <g class="lb">
+    <text x="627" y="93">5.63 s</text>
+    <text x="480" y="119">3.86 s</text>
+    <text x="381" y="145">2.68 s</text>
+    <text x="365" y="171">2.49 s</text>
+    <text x="357" y="197">2.39 s</text>
+    <text x="360" y="223">2.42 s</text>
+  </g>
+
+  <text class="t2" x="24" y="280">On Btrfs the program caps copy threads at 8: 64 / 32 configured runs as 64 / 8.</text>
+</svg>
