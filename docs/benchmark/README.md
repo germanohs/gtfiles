@@ -1,14 +1,65 @@
-# Copy benchmark: GT Files vs Dolphin
+# Benchmark: GT Files against other programs
 
 **English** | [Português](README.pt-BR.md)
 
-Record of a test measured on December 7, 2026: copying the same folder, on the same disk, with Dolphin (the KDE file manager) and with GT Files. The numbers below are the measured ones, not rounded in anyone's favor, and the script that ran the test is in the repository for anyone to repeat.
+The latest series, with version 0.0.3, is right below. After it comes the record of the first test, measured on December 7, 2026: copying the same folder, on the same disk, with Dolphin (the KDE file manager) and with GT Files. The numbers below are the measured ones, not rounded in anyone's favor, and the script that ran the test is in the repository for anyone to repeat.
 
 > **About the name and the version.** The test was run on December 7, 2026 with version 4.0.42, when the program was still called GHS Explorer. GT Files 0.0.1 is the same code under the new name, and the test was not repeated after the rename. The screenshots of the Operations page are from the day of the test.
 
+## GT Files 0.0.3 against other programs (December 8, 2026)
+
+The Fontes folder (122,996 files, 1,742 folders, 3.6 GB) copied and then deleted with GT Files 0.0.3, the two KDE and GNOME file managers and the usual terminal commands. Same NVMe disk with Btrfs, block cloning on, warm read cache, median of 3 runs with the order of the programs rotating each run. Everything ran in a private session with a virtual KWin screen, so no window appeared on the desktop.
+
+### Copy
+
+![Time to copy the Fontes folder with every program](other-tools.svg)
+
+| Program | Run 1 | Run 2 | Run 3 | **Median** | GT Files is |
+|---|---:|---:|---:|---:|---:|
+| **GT Files 0.0.3** | 1.134 | 1.134 | 1.184 | **1.134 s** | |
+| `cp -a --reflink=auto` (GNU coreutils 9.12) | 1.415 | 1.363 | 1.496 | **1.415 s** | 1.2x faster |
+| Nautilus 51.2 (GNOME Files) | 3.629 | 3.562 | 3.329 | **3.562 s** | 3.1x faster |
+| `rsync -a` 3.5.2 | 10.485 | 11.376 | 11.623 | **11.376 s** | 10x faster |
+| Dolphin 26.08.3 | 205.860 | 214.491 | 198.465 | **205.860 s** | 182x faster |
+
+Every copy was verified: byte by byte in run 1 and by count of files, folders and bytes in the others. The source was only read and its fingerprint did not change. `rsync` does not clone blocks, so it wrote about 1.5 GB of data; the others took about 160 MB of new space.
+
+### Delete
+
+Each run deletes a fresh copy of the folder (permanent delete, not the trash).
+
+![Time to delete the Fontes folder with every program](delete-benchmark.svg)
+
+| Program | Run 1 | Run 2 | Run 3 | **Median** | GT Files is |
+|---|---:|---:|---:|---:|---:|
+| **GT Files 0.0.3** | 0.904 | 0.820 | 0.870 | **0.870 s** | |
+| `rm -rf` (GNU coreutils 9.12) | 0.948 | 0.967 | 1.003 | **0.967 s** | 1.1x faster |
+| Dolphin 26.08.3 | 1.343 | 1.092 | 1.147 | **1.147 s** | 1.3x faster |
+| Nautilus 51.2 | 3.438 | 3.808 | 3.438 | **3.438 s** | 4.0x faster |
+
+### How each one was timed
+
+- **`cp`, `rsync`, `rm`:** from the start to the end of the command.
+- **GT Files:** the program's own clock, from the request (the same path as Paste and as the confirmed Delete) to the end of the operation.
+- **Nautilus:** the copy and the delete are requested through its D-Bus interface (`FileOperations2.CopyURIs` and `DeleteURIs`). Nautilus always asks before a permanent delete; the script presses Delete through accessibility, and the clock starts at that click.
+- **Dolphin:** the "Copy to other view" and "Delete" actions, triggered over D-Bus in a Dolphin with a separate default profile, with the delete confirmation turned off.
+- **End of Nautilus and Dolphin:** the script sees it from outside: the copy ends when the destination has all 122,996 files (checked every 0.25 s, so these times can be a few tenths of a second too long) and the delete ends when the folder is gone (checked every 0.05 s).
+
+### What changed in 0.0.3
+
+On December 8 GT Files 0.0.2 took 2.8 s for the same copy, against 1.6 s for `cp`. Version 0.0.3 writes each new file without a name and names it only when it is complete, opens each destination folder once per thread, does not re-check folders the scan already knows, and uses 4 copy threads on Btrfs, where more threads only compete for the same locks. Deleting now works folder by folder: each folder is opened once, without following links, and every file is checked (same inode, size and date as in the scan) and removed by name inside it, with 2 threads on Btrfs.
+
+The Operations page at the end of a copy and of a delete (the program was in Portuguese; the clock is the engine's):
+
+![GT Files 0.0.3, copy](gt-operacoes-copia-0.0.3.png)
+
+![GT Files 0.0.3, delete](gt-operacoes-exclusao-0.0.3.png)
+
+## The December 7 test with Dolphin (version 4.0.42)
+
 ![Time to copy the Fontes folder](copy-benchmark.svg)
 
-## Result
+### Result
 
 **Fontes** folder (a real work folder; the name means "sources"): 122,996 files, 1,742 folders, 3,597,262,319 bytes (3.35 GiB), average size of 29 KB per file. Median of 3 runs of each program.
 
@@ -78,11 +129,9 @@ Copy time and, in parentheses, the time of the `sync` that followed. In seconds.
 | 3 | 212.677 (0.331) | 3.048 (0.084) |
 | **Median** | **216.321** | **3.375** |
 
-## Other programs (December 8, 2026)
+## First series with other programs (GT Files 0.0.2, December 8, 2026)
 
-The same Fontes folder, on the same disk and with block cloning, was also copied with GNOME's file manager and with the two usual terminal commands. GT Files is version 0.0.2. Median of 3 runs, with the order of the programs rotating each run; every copy was verified (byte by byte in run 1, by count and size in the others), and the source was left untouched.
-
-![Time to copy the Fontes folder with other programs](other-tools.svg)
+Before the 0.0.3 changes, the same Fontes folder, on the same disk and with block cloning, was also copied with GNOME's file manager and with the two usual terminal commands. GT Files is version 0.0.2. Median of 3 runs, with the order of the programs rotating each run; every copy was verified (byte by byte in run 1, by count and size in the others), and the source was left untouched.
 
 | Program | Run 1 | Run 2 | Run 3 | **Median** | New space on disk |
 |---|---:|---:|---:|---:|---:|
@@ -171,7 +220,9 @@ The tables generated by the script are in [`dados/`](dados/), one line per copy.
 | [`fontes-clonagem-primeira-serie.tsv`](dados/fontes-clonagem-primeira-serie.tsv) | first series with cloning, without the `sync` column |
 | [`pequena-clonagem.tsv`](dados/pequena-clonagem.tsv) and [`pequena-gravacao.tsv`](dados/pequena-gravacao.tsv) | small folder, in both scenarios |
 | `threads-1x1.tsv` to `threads-64x32.tsv` | GT Files only, by number of threads, without the `sync` column |
-| [`fontes-outros-programas.tsv`](dados/fontes-outros-programas.tsv) | other programs (`cp`, `rsync`, `nautilus`, `gt`), without the `sync` column |
+| [`fontes-outros-programas.tsv`](dados/fontes-outros-programas.tsv) | other programs with GT Files 0.0.2 (`cp`, `rsync`, `nautilus`, `gt`), without the `sync` column |
+| [`fontes-todos-copia.tsv`](dados/fontes-todos-copia.tsv) | GT Files 0.0.3 series, copy (`cp`, `rsync`, `nautilus`, `dolphin`, `gt`), without the `sync` column |
+| [`fontes-todos-exclusao.tsv`](dados/fontes-todos-exclusao.tsv) | GT Files 0.0.3 series, delete (`rm`, `nautilus`, `dolphin`, `gt`); `conferido` is `apagado` when the folder was gone |
 
 ## How to reproduce
 
@@ -201,8 +252,14 @@ SO_GT=1 GT_THREADS=1/1 scripts/benchmark-copia.sh /path/to/folder 3
 
 The script only reads the source folder. The copies go to `target/bench/copia/` and are deleted after being verified. The result is written to `target/bench/resultado.tsv` and the screenshots to `target/bench/shots/`. The Dolphin used in the test runs with a separate profile and does not touch your settings.
 
-The other-programs series uses [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). It needs `kwin_wayland`, `nautilus` and `rsync`, and runs everything in a private D-Bus session with a virtual KWin screen, so no window appears:
+The other-programs series uses [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). It needs `kwin_wayland`, `nautilus`, `dolphin`, `qdbus6`, `rsync` and Python with AT-SPI (`at-spi2-core`), and runs everything in a private D-Bus session with a virtual KWin screen, so no window appears:
 
 ```bash
 dbus-run-session -- scripts/benchmark-outros.sh /path/to/folder . 3
+```
+
+Delete series (each run deletes a fresh copy made in `target/bench/copia/`):
+
+```bash
+MODO=exclusao dbus-run-session -- scripts/benchmark-outros.sh /path/to/folder . 3
 ```

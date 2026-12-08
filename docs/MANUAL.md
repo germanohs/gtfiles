@@ -4,7 +4,7 @@
 
 GT Files is a file manager for Linux (Wayland and X11) written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
-This manual describes version 0.0.2.
+This manual describes version 0.0.3.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -192,7 +192,7 @@ There are three presets:
 
 On Btrfs disks the program caps the workers on its own (8 for copying and 4 for deleting), because on that file system more threads make the operation slower.
 
-The file [benchmark/README.md](benchmark/README.md) has a measured copy test, compared with Dolphin, Nautilus, `cp` and `rsync`.
+The file [benchmark/README.md](benchmark/README.md) has measured copy and delete tests, compared with Dolphin, Nautilus, `cp`, `rsync` and `rm`.
 
 ## 10. Drives, network and sharing
 

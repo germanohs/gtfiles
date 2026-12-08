@@ -6,7 +6,7 @@
 
 GT Files does not treat a large folder as a queue of one file at a time. Listing folders, searching, copying, deleting and computing folder sizes are all split across the CPU cores. The interface is built with egui, with the Windows 11 look and feel (WinUI 3 / Fluent), for Wayland and X11.
 
-> **123 thousand files (3.6 GB) copied in 2.5 seconds.** In the same test, on the same disk, Dolphin took 217 seconds. The numbers, the method and the limits of the test are in the [comparison](#comparison-with-dolphin).
+> **123 thousand files (3.6 GB) copied in 1.13 seconds and deleted in 0.87 s.** In the same test, on the same disk, `cp` took 1.42 s, `rm` 0.97 s, Nautilus 3.6 s and Dolphin 206 s to copy. The numbers, the method and the limits of the test are in [other programs](#other-programs).
 
 ![Explorer in the dark theme](docs/images/01_explorador_escuro.png)
 
@@ -16,15 +16,15 @@ GT Files does not treat a large folder as a queue of one file at a time. Listing
 
 | Task | How GT Files does it |
 |---|---|
-| **Copy** | A full inventory of the source with several threads, then several files copied at the same time. Destination folders are created in parallel, level by level. The largest files go first in the queue. Progress counters are lock-free. |
-| **Delete** | Parallel inventory and deletion in batches of 64 files, from the deepest folders up. |
+| **Copy** | A full inventory of the source with several threads, then several files copied at the same time. Destination folders are created in parallel, level by level. The largest files go first in the queue. Each thread keeps its destination folder open, and a new file only gets its name when it is complete. Progress counters are lock-free. |
+| **Delete** | Parallel inventory, then deletion folder by folder: each folder is opened once, without following links, and every file is checked and removed by name inside it. Empty folders go last, from the deepest up. |
 | **List a folder** | Above 2,048 items, metadata is read with all cores. Above 20,000 items, sorting is parallel too. |
 | **Search in subfolders** | Parallel walk: several threads share one stack of folders. |
 | **Search inside files** | Parallel reads with SIMD search and early skipping of binary files. |
 | **Compute a folder's size** | Up to 32 threads, in the Properties window. |
 | **Several operations at once** | Copies, deletions and compressions run together, each with its own speed, remaining time and thread count on the Operations page. |
 
-The number of copy and delete threads can be set from 1 to 64 in **Settings → Performance**, with presets for NVMe and for HDD/USB. On Btrfs the program caps the workers on its own, because more threads make the operation slower there.
+The number of copy and delete threads can be set from 1 to 64 in **Settings → Performance**, with presets for NVMe and for HDD/USB. On Btrfs the program caps the workers on its own (4 for copying, 2 for deleting), because more threads make the operation slower there.
 
 ![Performance section of the Settings page: copy and delete threads and ready-made profiles](docs/images/08_desempenho_threads.png)
 
@@ -72,21 +72,25 @@ The [full test record](docs/benchmark/README.md) has the method, the time of eve
 
 ### Other programs
 
-The same folder, copied on December 8, 2026 with GT Files 0.0.2 and other programs (with cloning, median of 3 runs):
+The same folder, copied and then deleted on December 8, 2026 with GT Files 0.0.3 and other programs (same disk, with cloning, median of 3 runs, every copy verified):
 
-| Program | Time |
-|---|---:|
-| `cp -a` (terminal command) | 1.6 s |
-| **GT Files 0.0.2** | **2.8 s** |
-| Nautilus 51.2 (GNOME Files) | 3.8 s |
-| `rsync -a` (does not clone, writes the data) | 9.1 s |
-| Dolphin 26.08.3 (December 7 series) | 217.1 s |
+![Time to copy the folder: GT Files 1.13 s, cp 1.42 s, Nautilus 3.56 s, rsync 11.38 s, Dolphin 205.86 s](docs/benchmark/other-tools.svg)
 
-GT Files was the fastest file manager with a window that was measured. The `cp` command was faster than it: it has no window, no inventory before copying and no progress report. The [benchmark record](docs/benchmark/README.md#other-programs-december-8-2026) explains how each program was timed.
+![Time to delete the folder: GT Files 0.87 s, rm 0.97 s, Dolphin 1.15 s, Nautilus 3.44 s](docs/benchmark/delete-benchmark.svg)
+
+| Program | Copy | Delete |
+|---|---:|---:|
+| **GT Files 0.0.3** | **1.13 s** | **0.87 s** |
+| `cp -a` / `rm -rf` (terminal commands) | 1.42 s | 0.97 s |
+| Nautilus 51.2 (GNOME Files) | 3.56 s | 3.44 s |
+| `rsync -a` (does not clone, writes the data) | 11.38 s | |
+| Dolphin 26.08.3 | 205.86 s | 1.15 s |
+
+GT Files was the fastest of all the programs measured, in the copy and in the delete, with its window open and the progress on screen. With version 0.0.2 the `cp` command was still faster (1.6 s against 2.8 s); the [benchmark record](docs/benchmark/README.md#gt-files-003-against-other-programs-december-8-2026) explains what changed and how each program was timed.
 
 ## What else makes the copy fast
 
-Besides threads, the copy uses what the Linux kernel offers: block cloning (`FICLONE`, on Btrfs, XFS and bcachefs), `copy_file_range` in 4 MiB chunks, sparse-file preservation and atomic publishing with `renameat2(RENAME_NOREPLACE)`, so a file only appears at the destination when it is complete.
+Besides threads, the copy uses what the Linux kernel offers: block cloning (`FICLONE`, on Btrfs, XFS and bcachefs), `copy_file_range` in 4 MiB chunks, sparse-file preservation and publishing without overwriting: a new file is written without a name (`O_TMPFILE`) and linked into the folder only when it is complete (`linkat`); replacing a file uses a temporary name and `renameat2`. A file only appears at the destination when it is complete.
 
 ## Features
 

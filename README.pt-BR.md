@@ -6,7 +6,7 @@
 
 O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. Listar pastas, pesquisar, copiar, excluir e calcular tamanhos são tarefas divididas entre todos os núcleos do processador. A interface é feita em egui, com a aparência do Windows 11 (WinUI 3 / Fluent), para Wayland e X11.
 
-> **123 mil arquivos (3,6 GB) copiados em 2,5 segundos.** No mesmo teste, no mesmo disco, o Dolphin levou 217 segundos. Os números, o método e os limites do teste estão no [comparativo](#comparativo-com-o-dolphin).
+> **123 mil arquivos (3,6 GB) copiados em 1,13 segundo e excluídos em 0,87 s.** No mesmo teste, no mesmo disco, o `cp` levou 1,42 s, o `rm` 0,97 s, o Nautilus 3,6 s e o Dolphin 206 s para copiar. Os números, o método e os limites do teste estão em [outros programas](#outros-programas).
 
 ![Explorador no tema escuro](docs/images/01_explorador_escuro.png)
 
@@ -16,15 +16,15 @@ O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. List
 
 | Tarefa | Como o GT Files faz |
 |---|---|
-| **Copiar** | Inventário completo da origem com várias threads e, em seguida, vários arquivos copiados ao mesmo tempo. As pastas do destino são criadas em paralelo, nível por nível. Os arquivos maiores entram primeiro na fila. Os contadores de progresso não usam travas. |
-| **Excluir** | Inventário em paralelo e exclusão em lotes de 64 arquivos, das pastas mais fundas para as mais rasas. |
+| **Copiar** | Inventário completo da origem com várias threads e, em seguida, vários arquivos copiados ao mesmo tempo. As pastas do destino são criadas em paralelo, nível por nível. Os arquivos maiores entram primeiro na fila. Cada thread mantém a pasta de destino aberta, e um arquivo novo só ganha o nome quando está completo. Os contadores de progresso não usam travas. |
+| **Excluir** | Inventário em paralelo e depois exclusão pasta por pasta: cada pasta é aberta uma vez, sem seguir links, e cada arquivo é conferido e apagado pelo nome dentro dela. As pastas vazias saem por último, das mais fundas para as mais rasas. |
 | **Listar uma pasta** | Acima de 2.048 itens, os metadados são lidos com todos os núcleos. Acima de 20 mil itens, a ordenação também é paralela. |
 | **Buscar nas subpastas** | Varredura paralela: várias threads disputam uma pilha compartilhada de pastas. |
 | **Pesquisar dentro dos arquivos** | Leitura em paralelo com busca SIMD e descarte antecipado de arquivos binários. |
 | **Calcular o tamanho de uma pasta** | Até 32 threads, na janela Propriedades. |
 | **Várias operações ao mesmo tempo** | Cópias, exclusões e compactações rodam juntas, cada uma com velocidade, tempo restante e threads na página Operações. |
 
-O número de threads de cópia e de exclusão é ajustável de 1 a 64 em **Configurações → Desempenho**, com perfis prontos para NVMe e para HD/USB. Em Btrfs o programa limita sozinho os workers, porque ali mais threads deixam a operação mais lenta.
+O número de threads de cópia e de exclusão é ajustável de 1 a 64 em **Configurações → Desempenho**, com perfis prontos para NVMe e para HD/USB. Em Btrfs o programa limita sozinho os workers (4 na cópia, 2 na exclusão), porque ali mais threads deixam a operação mais lenta.
 
 ![Seção Desempenho das Configurações: threads de cópia e de exclusão e perfis prontos](docs/images/08_desempenho_threads.png)
 
@@ -72,21 +72,25 @@ O [registro completo do teste](docs/benchmark/README.pt-BR.md) traz o método, o
 
 ### Outros programas
 
-A mesma pasta, copiada em 08/12/2026 com o GT Files 0.0.2 e outros programas (com clonagem, mediana de 3 rodadas):
+A mesma pasta, copiada e depois excluída em 08/12/2026 com o GT Files 0.0.3 e outros programas (mesmo disco, com clonagem, mediana de 3 rodadas, toda cópia conferida):
 
-| Programa | Tempo |
-|---|---:|
-| `cp -a` (comando de terminal) | 1,6 s |
-| **GT Files 0.0.2** | **2,8 s** |
-| Nautilus 51.2 (Arquivos do GNOME) | 3,8 s |
-| `rsync -a` (não clona, grava os dados) | 9,1 s |
-| Dolphin 26.08.3 (série de 07/12) | 217,1 s |
+![Tempo para copiar a pasta: GT Files 1,13 s, cp 1,42 s, Nautilus 3,56 s, rsync 11,38 s, Dolphin 205,86 s](docs/benchmark/outros-programas.svg)
 
-O GT Files foi o gerenciador de arquivos com janela mais rápido entre os medidos. O comando `cp` foi mais rápido que ele: não tem janela, não faz inventário antes de copiar nem mostra progresso. O [registro do teste](docs/benchmark/README.pt-BR.md#outros-programas-08122026) explica como cada programa foi cronometrado.
+![Tempo para excluir a pasta: GT Files 0,87 s, rm 0,97 s, Dolphin 1,15 s, Nautilus 3,44 s](docs/benchmark/exclusao.svg)
+
+| Programa | Cópia | Exclusão |
+|---|---:|---:|
+| **GT Files 0.0.3** | **1,13 s** | **0,87 s** |
+| `cp -a` / `rm -rf` (comandos de terminal) | 1,42 s | 0,97 s |
+| Nautilus 51.2 (Arquivos do GNOME) | 3,56 s | 3,44 s |
+| `rsync -a` (não clona, grava os dados) | 11,38 s | |
+| Dolphin 26.08.3 | 205,86 s | 1,15 s |
+
+O GT Files foi o mais rápido de todos os programas medidos, na cópia e na exclusão, com a janela aberta e o progresso na tela. Na versão 0.0.2 o comando `cp` ainda era mais rápido (1,6 s contra 2,8 s); o [registro do teste](docs/benchmark/README.pt-BR.md#gt-files-003-contra-outros-programas-08122026) explica o que mudou e como cada programa foi cronometrado.
 
 ## O que mais deixa a cópia rápida
 
-Além das threads, a cópia usa o que o kernel do Linux oferece: clonagem de blocos (`FICLONE`, em Btrfs, XFS e bcachefs), `copy_file_range` em blocos de 4 MiB, preservação de arquivos esparsos e publicação atômica com `renameat2(RENAME_NOREPLACE)`, de modo que um arquivo só aparece no destino quando está completo.
+Além das threads, a cópia usa o que o kernel do Linux oferece: clonagem de blocos (`FICLONE`, em Btrfs, XFS e bcachefs), `copy_file_range` em blocos de 4 MiB, preservação de arquivos esparsos e publicação sem sobrescrever: um arquivo novo é gravado sem nome (`O_TMPFILE`) e só entra na pasta quando está completo (`linkat`); para substituir um arquivo, usa um nome temporário e `renameat2`. Um arquivo só aparece no destino quando está completo.
 
 ## Recursos
 

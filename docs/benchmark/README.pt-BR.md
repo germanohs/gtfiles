@@ -1,14 +1,65 @@
-# Teste de cópia: GT Files × Dolphin
+# Teste de desempenho: GT Files × outros programas
 
 [English](README.md) | **Português**
 
-Registro de um teste medido em 07/12/2026: copiar a mesma pasta, no mesmo disco, com o Dolphin (o gerenciador de arquivos do KDE) e com o GT Files. Os números abaixo são os medidos, sem arredondar a favor de ninguém, e o script que fez o teste está no repositório para qualquer pessoa repetir.
+A série mais recente, com a versão 0.0.3, vem logo abaixo. Depois dela fica o registro do primeiro teste, medido em 07/12/2026: copiar a mesma pasta, no mesmo disco, com o Dolphin (o gerenciador de arquivos do KDE) e com o GT Files. Os números abaixo são os medidos, sem arredondar a favor de ninguém, e o script que fez o teste está no repositório para qualquer pessoa repetir.
 
 > **Sobre o nome e a versão.** O teste foi feito em 07/12/2026 com a versão 4.0.42, quando o programa ainda se chamava GHS Explorer. O GT Files 0.0.1 é o mesmo código com o nome novo, e o teste não foi repetido depois da troca. As capturas da página Operações são do dia do teste.
 
+## GT Files 0.0.3 contra outros programas (08/12/2026)
+
+A pasta Fontes (122.996 arquivos, 1.742 pastas, 3,6 GB) copiada e depois excluída com o GT Files 0.0.3, os gerenciadores de arquivos do KDE e do GNOME e os comandos de terminal mais usados. Mesmo disco NVMe com Btrfs, clonagem de blocos ligada, cache de leitura quente, mediana de 3 rodadas com a ordem dos programas trocando a cada rodada. Tudo rodou numa sessão privada com uma tela virtual do KWin, então nenhuma janela apareceu na área de trabalho.
+
+### Cópia
+
+![Tempo para copiar a pasta Fontes com todos os programas](outros-programas.svg)
+
+| Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** | O GT Files é |
+|---|---:|---:|---:|---:|---:|
+| **GT Files 0.0.3** | 1,134 | 1,134 | 1,184 | **1,134 s** | |
+| `cp -a --reflink=auto` (GNU coreutils 9.12) | 1,415 | 1,363 | 1,496 | **1,415 s** | 1,2x mais rápido |
+| Nautilus 51.2 (Arquivos do GNOME) | 3,629 | 3,562 | 3,329 | **3,562 s** | 3,1x mais rápido |
+| `rsync -a` 3.5.2 | 10,485 | 11,376 | 11,623 | **11,376 s** | 10x mais rápido |
+| Dolphin 26.08.3 | 205,860 | 214,491 | 198,465 | **205,860 s** | 182x mais rápido |
+
+Toda cópia foi conferida: byte a byte na rodada 1 e pela contagem de arquivos, pastas e bytes nas outras. A origem só foi lida e a impressão digital dela não mudou. O `rsync` não clona blocos, então gravou cerca de 1,5 GB de dados; os outros ocuparam cerca de 160 MB de espaço novo.
+
+### Exclusão
+
+Cada rodada exclui uma cópia nova da pasta (exclusão definitiva, sem lixeira).
+
+![Tempo para excluir a pasta Fontes com todos os programas](exclusao.svg)
+
+| Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** | O GT Files é |
+|---|---:|---:|---:|---:|---:|
+| **GT Files 0.0.3** | 0,904 | 0,820 | 0,870 | **0,870 s** | |
+| `rm -rf` (GNU coreutils 9.12) | 0,948 | 0,967 | 1,003 | **0,967 s** | 1,1x mais rápido |
+| Dolphin 26.08.3 | 1,343 | 1,092 | 1,147 | **1,147 s** | 1,3x mais rápido |
+| Nautilus 51.2 | 3,438 | 3,808 | 3,438 | **3,438 s** | 4,0x mais rápido |
+
+### Como cada um foi cronometrado
+
+- **`cp`, `rsync`, `rm`:** do início ao fim do comando.
+- **GT Files:** o relógio do próprio programa, do pedido (o mesmo caminho do Colar e do Excluir confirmado) até o fim da operação.
+- **Nautilus:** a cópia e a exclusão são pedidas pela interface D-Bus dele (`FileOperations2.CopyURIs` e `DeleteURIs`). O Nautilus sempre pergunta antes de excluir de vez; o script aperta Excluir pela acessibilidade, e o relógio começa nesse clique.
+- **Dolphin:** as ações "Copiar para outra exibição" e "Excluir", disparadas por D-Bus num Dolphin com perfil padrão separado, com a confirmação de exclusão desligada.
+- **Fim do Nautilus e do Dolphin:** o script vê de fora: a cópia termina quando o destino tem os 122.996 arquivos (conferido a cada 0,25 s, então esses tempos podem estar alguns décimos de segundo acima) e a exclusão termina quando a pasta some (conferido a cada 0,05 s).
+
+### O que mudou na 0.0.3
+
+Em 08/12 o GT Files 0.0.2 levou 2,8 s na mesma cópia, contra 1,6 s do `cp`. A versão 0.0.3 grava cada arquivo novo sem nome e só dá o nome quando ele está completo, abre cada pasta de destino uma vez por thread, não confere de novo as pastas que a varredura já conhece e usa 4 threads de cópia no Btrfs, onde mais threads só disputam as mesmas travas. A exclusão agora trabalha pasta por pasta: cada pasta é aberta uma vez, sem seguir links, e cada arquivo é conferido (mesmo inode, tamanho e data da varredura) e apagado pelo nome dentro dela, com 2 threads no Btrfs.
+
+A página Operações ao fim de uma cópia e de uma exclusão (o relógio é o do motor):
+
+![GT Files 0.0.3, cópia](gt-operacoes-copia-0.0.3.png)
+
+![GT Files 0.0.3, exclusão](gt-operacoes-exclusao-0.0.3.png)
+
+## O teste de 07/12 com o Dolphin (versão 4.0.42)
+
 ![Tempo para copiar a pasta Fontes](copia-fontes.svg)
 
-## Resultado
+### Resultado
 
 Pasta **Fontes**: 122.996 arquivos, 1.742 pastas, 3.597.262.319 bytes (3,35 GiB), tamanho médio de 29 KB por arquivo. Mediana de 3 rodadas de cada programa.
 
@@ -78,11 +129,9 @@ Tempo da cópia e, entre parênteses, o tempo do `sync` em seguida. Em segundos.
 | 3 | 212,677 (0,331) | 3,048 (0,084) |
 | **Mediana** | **216,321** | **3,375** |
 
-## Outros programas (08/12/2026)
+## Primeira série com outros programas (GT Files 0.0.2, 08/12/2026)
 
-A mesma pasta Fontes, no mesmo disco e com clonagem de blocos, também foi copiada com o gerenciador de arquivos do GNOME e com os dois comandos de terminal mais usados. O GT Files é a versão 0.0.2. Mediana de 3 rodadas, com a ordem dos programas trocando a cada rodada; todas as cópias foram conferidas (byte a byte na rodada 1, por contagem e tamanho nas outras), e a origem ficou intacta.
-
-![Tempo para copiar a pasta Fontes com outros programas](outros-programas.svg)
+Antes das mudanças da 0.0.3, a mesma pasta Fontes, no mesmo disco e com clonagem de blocos, também foi copiada com o gerenciador de arquivos do GNOME e com os dois comandos de terminal mais usados. O GT Files é a versão 0.0.2. Mediana de 3 rodadas, com a ordem dos programas trocando a cada rodada; todas as cópias foram conferidas (byte a byte na rodada 1, por contagem e tamanho nas outras), e a origem ficou intacta.
 
 | Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** | Espaço novo no disco |
 |---|---:|---:|---:|---:|---:|
@@ -171,7 +220,9 @@ As tabelas geradas pelo script estão em [`dados/`](dados/), uma linha por cópi
 | [`fontes-clonagem-primeira-serie.tsv`](dados/fontes-clonagem-primeira-serie.tsv) | primeira série com clonagem, sem a coluna do `sync` |
 | [`pequena-clonagem.tsv`](dados/pequena-clonagem.tsv) e [`pequena-gravacao.tsv`](dados/pequena-gravacao.tsv) | pasta pequena, nos dois cenários |
 | `threads-1x1.tsv` a `threads-64x32.tsv` | só o GT Files, por número de threads, sem a coluna do `sync` |
-| [`fontes-outros-programas.tsv`](dados/fontes-outros-programas.tsv) | outros programas (`cp`, `rsync`, `nautilus`, `gt`), sem a coluna do `sync` |
+| [`fontes-outros-programas.tsv`](dados/fontes-outros-programas.tsv) | outros programas com o GT Files 0.0.2 (`cp`, `rsync`, `nautilus`, `gt`), sem a coluna do `sync` |
+| [`fontes-todos-copia.tsv`](dados/fontes-todos-copia.tsv) | série do GT Files 0.0.3, cópia (`cp`, `rsync`, `nautilus`, `dolphin`, `gt`), sem a coluna do `sync` |
+| [`fontes-todos-exclusao.tsv`](dados/fontes-todos-exclusao.tsv) | série do GT Files 0.0.3, exclusão (`rm`, `nautilus`, `dolphin`, `gt`); `conferido` vale `apagado` quando a pasta sumiu |
 
 ## Como reproduzir
 
@@ -201,8 +252,14 @@ SO_GT=1 GT_THREADS=1/1 scripts/benchmark-copia.sh /caminho/da/pasta 3
 
 O script só lê a pasta de origem. As cópias vão para `target/bench/copia/` e são apagadas depois de conferidas. O resultado fica em `target/bench/resultado.tsv` e as capturas em `target/bench/shots/`. O Dolphin do teste roda com um perfil separado e não mexe nas suas configurações.
 
-A série com outros programas usa o [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). Ele precisa de `kwin_wayland`, `nautilus` e `rsync`, e roda tudo numa sessão D-Bus privada com uma tela virtual do KWin, então nenhuma janela aparece:
+A série com outros programas usa o [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). Ele precisa de `kwin_wayland`, `nautilus`, `dolphin`, `qdbus6`, `rsync` e Python com AT-SPI (`at-spi2-core`), e roda tudo numa sessão D-Bus privada com uma tela virtual do KWin, então nenhuma janela aparece:
 
 ```bash
 dbus-run-session -- scripts/benchmark-outros.sh /caminho/da/pasta . 3
+```
+
+Série de exclusão (cada rodada exclui uma cópia nova feita em `target/bench/copia/`):
+
+```bash
+MODO=exclusao dbus-run-session -- scripts/benchmark-outros.sh /caminho/da/pasta . 3
 ```

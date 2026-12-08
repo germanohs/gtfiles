@@ -4,7 +4,7 @@
 
 GT Files é um gerenciador de arquivos para Linux (Wayland e X11) escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
 
-Este manual descreve a versão 0.0.2.
+Este manual descreve a versão 0.0.3.
 
 ## Sumário
 
@@ -190,7 +190,7 @@ Há três perfis prontos:
 
 Em discos Btrfs o programa limita sozinho os workers (8 na cópia e 4 na exclusão), porque nesse sistema de arquivos mais threads deixam a operação mais lenta.
 
-O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz um teste de cópia medido, comparado com o Dolphin, o Nautilus, o `cp` e o `rsync`.
+O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz testes medidos de cópia e de exclusão, comparados com o Dolphin, o Nautilus, o `cp`, o `rsync` e o `rm`.
 
 ## 10. Unidades, rede e compartilhamento
 
