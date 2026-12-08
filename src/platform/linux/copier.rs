@@ -29,12 +29,18 @@ pub type NativeCopier = LinuxNativeCopier;
 /// - Atomic non-overwriting publish via `renameat2(..., RENAME_NOREPLACE)`
 pub struct LinuxNativeCopier {
     buffer: Vec<u8>,
+    /// `false` once `O_TMPFILE` + `linkat` proved unavailable here (filesystem, kernel or no `/proc`).
+    #[cfg(target_os = "linux")]
+    tmpfile: bool,
 }
 
 impl LinuxNativeCopier {
     pub fn new() -> Self {
         Self {
             buffer: vec![0u8; FALLBACK_BUF_SIZE],
+            // `linkat` of an unnamed file goes through `/proc/self/fd` (the direct form needs a capability).
+            #[cfg(target_os = "linux")]
+            tmpfile: Path::new("/proc/self/fd").is_dir(),
         }
     }
 
@@ -63,32 +69,85 @@ impl LinuxNativeCopier {
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .mode(0o600)
             .open(dst_path)?;
+        self.fill(src_file, src_meta, &mut dst_file, cancel, on_written)?;
+        Ok(true)
+    }
 
+    /// Same copy, but into an unnamed file (`O_TMPFILE`) inside `dir`; `publish_tmpfile` names it
+    /// afterwards. Nothing shows up in the folder before that and nothing is left behind if the
+    /// copy fails or the process dies. `Ok(None)`: no `O_TMPFILE` here, nothing was done.
+    #[cfg(target_os = "linux")]
+    pub fn copy_to_tmpfile<F>(
+        &mut self,
+        src_file: &mut File,
+        src_meta: &FileSnapshot,
+        dir: &File,
+        cancel: &CancelToken,
+        on_written: &mut F,
+    ) -> io::Result<Option<File>>
+    where
+        F: FnMut(u64) -> Result<(), io::Error>,
+    {
+        use std::os::fd::FromRawFd;
+        if !self.tmpfile {
+            return Ok(None);
+        }
+        let fd = unsafe {
+            libc::openat(
+                dir.as_raw_fd(),
+                c".".as_ptr(),
+                libc::O_TMPFILE | libc::O_WRONLY | libc::O_CLOEXEC,
+                0o600,
+            )
+        };
+        if fd < 0 {
+            let err = io::Error::last_os_error();
+            // Filesystems and kernels without O_TMPFILE answer with one of these.
+            if matches!(
+                err.raw_os_error(),
+                Some(libc::EOPNOTSUPP | libc::EISDIR | libc::EINVAL | libc::ENOSYS)
+            ) {
+                self.tmpfile = false;
+                return Ok(None);
+            }
+            return Err(err);
+        }
+        let mut dst_file = unsafe { File::from_raw_fd(fd) };
+        self.fill(src_file, src_meta, &mut dst_file, cancel, on_written)?;
+        Ok(Some(dst_file))
+    }
+
+    /// Content, `user.*` xattrs, timestamps and permission bits of `src_file` into the new, empty `dst_file`.
+    fn fill<F>(
+        &mut self,
+        src_file: &mut File,
+        src_meta: &FileSnapshot,
+        dst_file: &mut File,
+        cancel: &CancelToken,
+        on_written: &mut F,
+    ) -> io::Result<()>
+    where
+        F: FnMut(u64) -> Result<(), io::Error>,
+    {
         let src_fd = src_file.as_raw_fd();
         let dst_fd = dst_file.as_raw_fd();
 
-        // Advise sequential reading on source.
-        unsafe {
-            libc::posix_fadvise(src_fd, 0, 0, libc::POSIX_FADV_SEQUENTIAL);
-        }
-
         let length = src_meta.len;
         if length > 0 {
-            let mut copied_via_reflink = false;
-
-            // Fast path 1: instant CoW reflink on Btrfs / XFS / bcachefs when on the same device.
+            // Fast path 1: instant CoW reflink on Btrfs / XFS / bcachefs. Across devices or on other
+            // filesystems the kernel refuses it (EXDEV / EOPNOTSUPP) and the stream copy takes over.
             #[cfg(target_os = "linux")]
-            if let Ok(dst_meta) = dst_file.metadata()
-                && dst_meta.dev() == src_meta.dev
-            {
-                let rc = unsafe { libc::ioctl(dst_fd, FICLONE, src_fd) };
-                if rc == 0 {
-                    copied_via_reflink = true;
-                    on_written(length)?;
-                }
-            }
+            let copied_via_reflink = unsafe { libc::ioctl(dst_fd, FICLONE, src_fd) } == 0;
+            #[cfg(not(target_os = "linux"))]
+            let copied_via_reflink = false;
 
-            if !copied_via_reflink {
+            if copied_via_reflink {
+                on_written(length)?;
+            } else {
+                // Advise sequential reading on source.
+                unsafe {
+                    libc::posix_fadvise(src_fd, 0, 0, libc::POSIX_FADV_SEQUENTIAL);
+                }
                 // Check if the file is sparse (allocated blocks < logical length).
                 let is_sparse = src_file
                     .metadata()
@@ -96,9 +155,9 @@ impl LinuxNativeCopier {
                     .unwrap_or(false);
 
                 if is_sparse {
-                    self.copy_sparse(src_file, &mut dst_file, length, cancel, on_written)?;
+                    self.copy_sparse(src_file, dst_file, length, cancel, on_written)?;
                 } else {
-                    self.copy_stream(src_file, &mut dst_file, length, cancel, on_written)?;
+                    self.copy_stream(src_file, dst_file, length, cancel, on_written)?;
                 }
             }
         }
@@ -136,7 +195,7 @@ impl LinuxNativeCopier {
             return Err(io::Error::last_os_error());
         }
 
-        Ok(true)
+        Ok(())
     }
 
     fn copy_stream<F>(
@@ -341,6 +400,67 @@ pub fn open_source_guarded(path: &Path) -> io::Result<File> {
         // Ignore ENOSYS / EOPNOTSUPP on filesystems without flock support.
     }
     Ok(file)
+}
+
+/// Opens a destination folder with the kernel refusing a symlink in ANY component of the path
+/// (`openat2` + `RESOLVE_NO_SYMLINKS`, Linux 5.6+): one call instead of one `lstat` per component,
+/// and what is created through the handle cannot be redirected by a link swapped in later.
+/// `Ok(None)`: kernel without `openat2`.
+#[cfg(target_os = "linux")]
+pub fn open_dir_no_symlinks(path: &Path) -> io::Result<Option<File>> {
+    use std::os::fd::FromRawFd;
+    let c_path = path_to_cstring(path)?;
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    how.flags = (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64;
+    how.resolve = libc::RESOLVE_NO_SYMLINKS;
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            libc::AT_FDCWD,
+            c_path.as_ptr(),
+            &how as *const libc::open_how,
+            std::mem::size_of::<libc::open_how>(),
+        )
+    };
+    if fd < 0 {
+        let err = io::Error::last_os_error();
+        return if err.raw_os_error() == Some(libc::ENOSYS) { Ok(None) } else { Err(err) };
+    }
+    Ok(Some(unsafe { File::from_raw_fd(fd as libc::c_int) }))
+}
+
+/// Gives the finished unnamed file its `name` inside `dir`. Atomic, and never replaces an
+/// existing entry (`EEXIST`).
+#[cfg(target_os = "linux")]
+pub fn publish_tmpfile(file: &File, dir: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    let c_name = CString::new(name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))?;
+    // Direct form first: recent kernels accept it for a file this process opened itself; older ones
+    // want a capability and answer ENOENT, and then the `/proc` form below does the same job.
+    let rc = unsafe {
+        libc::linkat(file.as_raw_fd(), c"".as_ptr(), dir.as_raw_fd(), c_name.as_ptr(), libc::AT_EMPTY_PATH)
+    };
+    if rc == 0 {
+        return Ok(());
+    }
+    let err = io::Error::last_os_error();
+    if err.raw_os_error() != Some(libc::ENOENT) {
+        return Err(err);
+    }
+    let c_fd = CString::new(format!("/proc/self/fd/{}", file.as_raw_fd())).unwrap();
+    let rc = unsafe {
+        libc::linkat(
+            libc::AT_FDCWD,
+            c_fd.as_ptr(),
+            dir.as_raw_fd(),
+            c_name.as_ptr(),
+            libc::AT_SYMLINK_FOLLOW,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Atomically renames `src` to `dst` WITHOUT overwriting an existing file at `dst`.

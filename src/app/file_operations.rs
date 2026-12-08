@@ -550,6 +550,7 @@ impl FileOperationService {
                         &meta,
                         conflict_mode,
                         &roots,
+                        false,
                     )?;
                     metrics.found_file(record.snapshot.len, &source.to_string_lossy());
                     planned_files.lock().unwrap().push(record);
@@ -690,6 +691,8 @@ impl FileOperationService {
                                             &meta,
                                             conflict_mode,
                                             &roots_arc,
+                                            // A pasta de destino foi conferida inteira ao entrar na fila.
+                                            true,
                                         )?;
                                         metrics.found_file(
                                             record.snapshot.len,
@@ -755,14 +758,22 @@ impl FileOperationService {
         let (mut large, small): (Vec<PlannedFile>, Vec<PlannedFile>) =
             std::mem::take(&mut plan.files).into_iter().partition(|f| f.snapshot.len >= LARGE);
         large.sort_by(|a, b| b.snapshot.len.cmp(&a.snapshot.len));
-        let btrfs_dest = small
-            .first()
-            .and_then(|f| f.target.as_deref())
-            .and_then(|t| t.parent())
-            .filter(|p| p.exists())
-            .is_some_and(is_btrfs);
+        let first_dest = small.first().and_then(|f| {
+            let dir = f.target.as_deref()?.parent()?;
+            Some((fs::metadata(dir).ok()?, dir, f.snapshot.dev))
+        });
+        let btrfs_dest = first_dest.as_ref().is_some_and(|(_, dir, _)| is_btrfs(dir));
         // btrfs: localidade por pasta e no máximo 8 workers (medido: 32 workers = 60% mais lento).
-        let workers = if btrfs_dest { workers.min(8) } else { workers };
+        // Origem no mesmo volume: a cópia é só referência (reflink), tudo metadado, e aí 4 rende
+        // mais (medido em 123 mil arquivos: 1,14 s com 4, 1,28 s com 8, 1,37 s com 2).
+        let same_volume = first_dest
+            .as_ref()
+            .is_some_and(|(meta, dir, src_dev)| file_snapshot_from_metadata(dir, meta).dev == *src_dev);
+        let workers = match (btrfs_dest, same_volume) {
+            (true, true) => workers.min(4),
+            (true, false) => workers.min(8),
+            _ => workers,
+        };
         if btrfs_dest {
             large.extend(small);
         } else {
@@ -890,6 +901,10 @@ where
     let parent = target.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, t!("Pasta de destino inválida.", "Invalid destination folder."))
     })?;
+    #[cfg(target_os = "linux")]
+    if file.existing_target.is_none() && copy_planned_file_unnamed(file, target, parent, copier, cancel, on_written)? {
+        return Ok(());
+    }
     let temp = parent.join(format!(".gt-{}.tmp", Uuid::new_v4().simple()));
     let mut temp_created = false;
     let mut published = false;
@@ -958,6 +973,69 @@ where
     result
 }
 
+/// Caminho rápido da cópia quando não há arquivo a substituir (Linux). As garantias são as do
+/// caminho comum, cobradas pelo kernel: a pasta de destino é aberta com recusa de link em qualquer
+/// componente (no lugar de um `lstat` por componente, duas vezes por arquivo) e o arquivo nasce
+/// sem nome, só aparecendo pronto e sem nunca substituir outro (no lugar de temporário + renomear).
+/// `Ok(false)`: sem suporte aqui (kernel ou sistema de arquivos); nada foi feito.
+#[cfg(target_os = "linux")]
+fn copy_planned_file_unnamed<F>(
+    file: &PlannedFile,
+    target: &Path,
+    parent: &Path,
+    copier: &mut LinuxNativeCopier,
+    cancel: &CancelToken,
+    on_written: &mut F,
+) -> io::Result<bool>
+where
+    F: FnMut(u64) -> Result<(), io::Error>,
+{
+    use crate::platform::copier::{open_dir_no_symlinks, publish_tmpfile};
+    let Some(name) = target.file_name() else {
+        return Ok(false);
+    };
+    if cancel.is_cancelled() {
+        return Err(cancelled_error());
+    }
+    validate_source_path(&file.source, &file.snapshot)?;
+    let dir = match open_dir_no_symlinks(&normalize_lexical(parent)) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return Ok(false),
+        // Link no caminho (ELOOP) ou arquivo onde devia haver pasta (ENOTDIR): a conferência por
+        // componente dá a mensagem certa.
+        Err(err) => return Err(validate_destination_path(target, false).err().unwrap_or(err)),
+    };
+    let mut src_file = open_source_guarded(&file.source)?;
+    validate_open_source(&file.source, &src_file, &file.snapshot)?;
+    let Some(unnamed) = copier.copy_to_tmpfile(&mut src_file, &file.snapshot, &dir, cancel, on_written)? else {
+        return Ok(false);
+    };
+    validate_open_source(&file.source, &src_file, &file.snapshot)?;
+    drop(src_file);
+    if cancel.is_cancelled() {
+        return Err(cancelled_error());
+    }
+    publish_tmpfile(&unnamed, &dir, name).map_err(|err| {
+        if err.kind() != io::ErrorKind::AlreadyExists {
+            return err;
+        }
+        // Já existe algo com o nome: as conferências de sempre dizem o quê (a própria origem, pasta,
+        // link, arquivo novo). Nada foi tocado, então conferir só agora não muda o resultado.
+        if same_path(&file.source, target) {
+            return io::Error::new(
+                io::ErrorKind::InvalidInput,
+                t!("A origem e o destino do arquivo são o mesmo caminho.", "The source and the destination of the file are the same path."),
+            );
+        }
+        let mut detail = validate_destination_path(target, false);
+        if detail.is_ok() && file.conflict_mode == CopyConflictMode::Replace {
+            detail = validate_destination_file(file);
+        }
+        detail.err().unwrap_or(err)
+    })?;
+    Ok(true)
+}
+
 fn delete_planned_file(file: &PlannedFile) -> io::Result<()> {
     let meta = fs::symlink_metadata(&file.source)?;
     reject_symlink(&meta)?;
@@ -982,6 +1060,7 @@ fn build_planned_file(
     meta: &fs::Metadata,
     conflict_mode: CopyConflictMode,
     roots: &[PathBuf],
+    parent_checked: bool,
 ) -> io::Result<PlannedFile> {
     let snapshot = file_snapshot_from_metadata(&source, meta);
     let mut existing_target = None;
@@ -1000,7 +1079,11 @@ fn build_planned_file(
                 t!("O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.", "The destination matches a selected source or is inside it. The source was preserved; use Copy with another name."),
             ));
         }
-        validate_destination_path(t, false)?;
+        if parent_checked {
+            validate_destination_leaf(t)?;
+        } else {
+            validate_destination_path(t, false)?;
+        }
         if conflict_mode == CopyConflictMode::Replace {
             existing_target = capture_destination_file(t)?;
         }
@@ -1111,6 +1194,24 @@ pub fn validate_destination_path(path: &Path, expect_directory: bool) -> io::Res
                 },
             ));
         }
+    }
+    Ok(())
+}
+
+/// Só o último componente, para um arquivo cuja pasta-mãe já passou por `validate_destination_path`:
+/// na varredura isso troca um `lstat` por componente do caminho por um único, a cada arquivo.
+fn validate_destination_leaf(path: &Path) -> io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    reject_symlink(&meta)?;
+    if meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            t!("Um arquivo de destino coincide com uma pasta existente; a pasta foi preservada.", "A destination file matches an existing folder; the folder was preserved."),
+        ));
     }
     Ok(())
 }

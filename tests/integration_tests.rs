@@ -875,6 +875,55 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
     assert!(src.join("pasta-0/subpasta/arquivo-0.txt").exists());
 }
 
+/// Cópia sem arquivo a substituir: nada aparece na pasta antes de ficar pronto, um arquivo que
+/// surgiu no meio é preservado e um link no caminho de destino não é atravessado.
+#[test]
+fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("origem.bin");
+    fs::write(&src, vec![7u8; 300_000]).unwrap();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o640)).unwrap();
+    let dst = tmp.path().join("destino");
+    fs::create_dir_all(&dst).unwrap();
+    let plan = |target: PathBuf| PlannedFile {
+        source: src.clone(),
+        target: Some(target),
+        snapshot: FileSnapshot::from_metadata(&fs::symlink_metadata(&src).unwrap()),
+        conflict_mode: CopyConflictMode::Rename,
+        existing_target: None,
+    };
+    let mut copier = LinuxNativeCopier::new();
+
+    let target = dst.join("copia.bin");
+    let mut seen_during_copy = usize::MAX;
+    copy_planned_file(&plan(target.clone()), &mut copier, &CancelToken::new(), &mut |_| {
+        seen_during_copy = fs::read_dir(&dst).unwrap().count();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(seen_during_copy, 0, "nada visível na pasta durante a cópia");
+    assert_eq!(fs::read(&target).unwrap(), fs::read(&src).unwrap());
+    let (m_src, m_dst) = (fs::metadata(&src).unwrap(), fs::metadata(&target).unwrap());
+    assert_eq!(m_dst.permissions().mode() & 0o777, 0o640);
+    assert_eq!(m_dst.modified().unwrap(), m_src.modified().unwrap());
+
+    let late = dst.join("tardio.bin");
+    let err = copy_planned_file(&plan(late.clone()), &mut copier, &CancelToken::new(), &mut |_| {
+        fs::write(&late, "intruso").unwrap();
+        Ok(())
+    });
+    assert!(err.is_err());
+    assert_eq!(fs::read_to_string(&late).unwrap(), "intruso");
+    assert_eq!(fs::read_dir(&dst).unwrap().count(), 2, "sem sobra de temporário");
+
+    let outside = tmp.path().join("fora");
+    fs::create_dir_all(&outside).unwrap();
+    let link = tmp.path().join("atalho");
+    symlink(&outside, &link).unwrap();
+    assert!(copy_planned_file(&plan(link.join("x.bin")), &mut copier, &CancelToken::new(), &mut |_| Ok(())).is_err());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
 #[test]
 fn test_folder_statistics_service_workers_and_circular_symlink() {
     let tmp = TempDir::new().unwrap();

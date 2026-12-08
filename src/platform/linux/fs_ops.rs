@@ -29,7 +29,10 @@ pub fn same_path(left: &Path, right: &Path) -> bool {
     if l == r {
         return true;
     }
-    if let (Ok(lm), Ok(rm)) = (fs::symlink_metadata(&l), fs::symlink_metadata(&r)) {
+    // O destino primeiro: numa cópia ele quase nunca existe, e aí a origem nem é consultada.
+    if let Ok(rm) = fs::symlink_metadata(&r)
+        && let Ok(lm) = fs::symlink_metadata(&l)
+    {
         return lm.dev() == rm.dev() && lm.ino() == rm.ino();
     }
     false
