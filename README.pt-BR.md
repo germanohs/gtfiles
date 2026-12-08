@@ -70,6 +70,20 @@ A mesma cópia, só no GT Files, mudando o número de threads nas configuraçõe
 
 O [registro completo do teste](docs/benchmark/README.pt-BR.md) traz o método, o tempo de cada rodada, as capturas de tela, os dados brutos e o script para repetir.
 
+### Outros programas
+
+A mesma pasta, copiada em 08/12/2026 com o GT Files 0.0.2 e outros programas (com clonagem, mediana de 3 rodadas):
+
+| Programa | Tempo |
+|---|---:|
+| `cp -a` (comando de terminal) | 1,6 s |
+| **GT Files 0.0.2** | **2,8 s** |
+| Nautilus 51.2 (Arquivos do GNOME) | 3,8 s |
+| `rsync -a` (não clona, grava os dados) | 9,1 s |
+| Dolphin 26.08.3 (série de 07/12) | 217,1 s |
+
+O GT Files foi o gerenciador de arquivos com janela mais rápido entre os medidos. O comando `cp` foi mais rápido que ele: não tem janela, não faz inventário antes de copiar nem mostra progresso. O [registro do teste](docs/benchmark/README.pt-BR.md#outros-programas-08122026) explica como cada programa foi cronometrado.
+
 ## O que mais deixa a cópia rápida
 
 Além das threads, a cópia usa o que o kernel do Linux oferece: clonagem de blocos (`FICLONE`, em Btrfs, XFS e bcachefs), `copy_file_range` em blocos de 4 MiB, preservação de arquivos esparsos e publicação atômica com `renameat2(RENAME_NOREPLACE)`, de modo que um arquivo só aparece no destino quando está completo.

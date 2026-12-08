@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 296" width="760" height="296" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Inter, sans-serif">
+  <title id="t">Tempo para copiar a pasta Fontes: GT Files, Nautilus, cp e rsync</title>
+  <desc id="d">Tempo em segundos, mediana de 3 rodadas, mesmo disco NVMe com Btrfs. Menor é melhor. cp -a: 1,6 s, GT Files 0,0,2: 2,8 s, Nautilus 51,2: 3,8 s, rsync -a: 9,1 s. O rsync não clona blocos e grava os dados. O Dolphin levou 217,1 s na série de 07/12 (fora desta escala).</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #e3e3e3; }
+    .t1 { fill: #191919; font-size: 16px; font-weight: 600; }
+    .t2 { fill: #666666; font-size: 12px; }
+    .lb { fill: #191919; font-size: 13px; }
+    .ax { fill: #666666; font-size: 11px; }
+    .gr { stroke: #ececec; stroke-width: 1; }
+    .s1 { fill: #257de0; } .s2 { fill: #4a9e5c; } .s3 { fill: #8a8a8a; } .s4 { fill: #b58a2e; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #191919; stroke: #333333; }
+      .t1, .lb { fill: #efefef; }
+      .t2, .ax { fill: #9c9c9c; }
+      .gr { stroke: #2e2e2e; }
+      .s1 { fill: #338ced; } .s2 { fill: #5bb36d; } .s3 { fill: #a0a0a0; } .s4 { fill: #cfa043; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="759" height="295" rx="8"/>
+  <text class="t1" x="24" y="34">Cópia da pasta Fontes: 122.996 arquivos, 3,6 GB</text>
+  <text class="t2" x="24" y="54">Tempo em segundos, mediana de 3 rodadas, mesmo disco NVMe com Btrfs. Menor é melhor.</text>
+  <g class="gr"><line x1="170.0" y1="88" x2="170.0" y2="236"/><line x1="270.0" y1="88" x2="270.0" y2="236"/><line x1="370.0" y1="88" x2="370.0" y2="236"/><line x1="470.0" y1="88" x2="470.0" y2="236"/><line x1="570.0" y1="88" x2="570.0" y2="236"/><line x1="670.0" y1="88" x2="670.0" y2="236"/></g>
+  <g class="ax" text-anchor="middle"><text x="170.0" y="252">0</text><text x="270.0" y="252">2</text><text x="370.0" y="252">4</text><text x="470.0" y="252">6</text><text x="570.0" y="252">8</text><text x="670.0" y="252">10 s</text></g>
+  <text class="lb" x="160" y="109" text-anchor="end">cp -a</text><rect class="s3" x="170" y="96" width="80.5" height="18" rx="4"/><text class="lb" x="258.5" y="109">1,6 s</text><text class="lb" x="160" y="143" text-anchor="end">GT Files 0.0.2</text><rect class="s1" x="170" y="130" width="140.2" height="18" rx="4"/><text class="lb" x="318.1" y="143">2,8 s</text><text class="lb" x="160" y="177" text-anchor="end">Nautilus 51.2</text><rect class="s2" x="170" y="164" width="191.2" height="18" rx="4"/><text class="lb" x="369.2" y="177">3,8 s</text><text class="lb" x="160" y="211" text-anchor="end">rsync -a</text><rect class="s4" x="170" y="198" width="456.7" height="18" rx="4"/><text class="lb" x="634.7" y="211">9,1 s</text>
+  <text class="t2" x="24" y="280">O rsync não clona blocos e grava os dados. O Dolphin levou 217,1 s na série de 07/12 (fora desta escala).</text>
+</svg>

@@ -78,6 +78,31 @@ Tempo da cópia e, entre parênteses, o tempo do `sync` em seguida. Em segundos.
 | 3 | 212,677 (0,331) | 3,048 (0,084) |
 | **Mediana** | **216,321** | **3,375** |
 
+## Outros programas (08/12/2026)
+
+A mesma pasta Fontes, no mesmo disco e com clonagem de blocos, também foi copiada com o gerenciador de arquivos do GNOME e com os dois comandos de terminal mais usados. O GT Files é a versão 0.0.2. Mediana de 3 rodadas, com a ordem dos programas trocando a cada rodada; todas as cópias foram conferidas (byte a byte na rodada 1, por contagem e tamanho nas outras), e a origem ficou intacta.
+
+![Tempo para copiar a pasta Fontes com outros programas](outros-programas.svg)
+
+| Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** | Espaço novo no disco |
+|---|---:|---:|---:|---:|---:|
+| `cp -a --reflink=auto` (GNU coreutils 9.12) | 1,665 | 1,610 | 1,586 | **1,610 s** | cerca de 170 MB |
+| GT Files 0.0.2 | 2,889 | 2,803 | 2,799 | **2,803 s** | cerca de 170 MB |
+| Nautilus 51.2 (Arquivos do GNOME) | 3,861 | 3,825 | 3,783 | **3,825 s** | cerca de 175 MB |
+| `rsync -a` 3.5.2 | 10,837 | 9,134 | 8,602 | **9,134 s** | cerca de 1,5 GB |
+
+O que estes números dizem:
+
+- **O `cp` foi mais rápido que o GT Files**: 1,6 s contra 2,8 s. O `cp` é um comando de terminal, sem janela, sem inventário antes de começar e sem relatório de progresso. O GT Files primeiro lista a árvore inteira e depois copia em paralelo, por isso consegue mostrar a porcentagem, a velocidade e o tempo restante.
+- **Entre os gerenciadores de arquivos com janela, o GT Files foi o mais rápido medido**: 1,4 vez mais rápido que o Nautilus (2,8 s contra 3,8 s) e cerca de 78 vezes mais rápido que o Dolphin (217,1 s na série de 07/12, não repetida em 08/12).
+- **O `rsync` não clona blocos**, então gravou cerca de 1,5 GB de dados e não é diretamente comparável com os outros.
+- **O GT Files levou 2,8 s aqui e 2,5 s em 07/12.** Esta série rodou dentro de uma sessão virtual do KWin, para não abrir janelas na tela, o que pode custar um pouco. Os outros programas rodaram na mesma sessão.
+- **Como cada um foi cronometrado.** `cp` e `rsync`: do início ao fim do comando. Nautilus: a cópia é pedida pela interface D-Bus dele (`FileOperations2.CopyURIs`, o mesmo motor do Colar), e o fim é quando o destino tem os 122.996 arquivos; o script confere isso a cada 0,25 s e cada conferência percorre a árvore, então o tempo do Nautilus pode estar alguns décimos de segundo acima do real. GT Files: o relógio do próprio programa, como no teste principal.
+
+A página Operações do GT Files ao fim da rodada 3 (2,790 s no relógio do motor):
+
+![GT Files, cópia na série com outros programas](gt-operacoes-outros-programas.png)
+
 ## Pasta pequena
 
 Para ter um caso que qualquer pessoa consegue repetir com os mesmos arquivos, o teste também foi feito com o código-fonte público do crate `aws-lc-sys-0.47.0`: 2.091 arquivos, 265 pastas, 66,4 MB. Mediana de 3 rodadas.
@@ -146,6 +171,7 @@ As tabelas geradas pelo script estão em [`dados/`](dados/), uma linha por cópi
 | [`fontes-clonagem-primeira-serie.tsv`](dados/fontes-clonagem-primeira-serie.tsv) | primeira série com clonagem, sem a coluna do `sync` |
 | [`pequena-clonagem.tsv`](dados/pequena-clonagem.tsv) e [`pequena-gravacao.tsv`](dados/pequena-gravacao.tsv) | pasta pequena, nos dois cenários |
 | `threads-1x1.tsv` a `threads-64x32.tsv` | só o GT Files, por número de threads, sem a coluna do `sync` |
+| [`fontes-outros-programas.tsv`](dados/fontes-outros-programas.tsv) | outros programas (`cp`, `rsync`, `nautilus`, `gt`), sem a coluna do `sync` |
 
 ## Como reproduzir
 
@@ -174,3 +200,9 @@ SO_GT=1 GT_THREADS=1/1 scripts/benchmark-copia.sh /caminho/da/pasta 3
 ```
 
 O script só lê a pasta de origem. As cópias vão para `target/bench/copia/` e são apagadas depois de conferidas. O resultado fica em `target/bench/resultado.tsv` e as capturas em `target/bench/shots/`. O Dolphin do teste roda com um perfil separado e não mexe nas suas configurações.
+
+A série com outros programas usa o [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). Ele precisa de `kwin_wayland`, `nautilus` e `rsync`, e roda tudo numa sessão D-Bus privada com uma tela virtual do KWin, então nenhuma janela aparece:
+
+```bash
+dbus-run-session -- scripts/benchmark-outros.sh /caminho/da/pasta . 3
+```

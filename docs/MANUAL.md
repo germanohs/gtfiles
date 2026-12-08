@@ -192,7 +192,7 @@ There are three presets:
 
 On Btrfs disks the program caps the workers on its own (8 for copying and 4 for deleting), because on that file system more threads make the operation slower.
 
-The file [benchmark/README.md](benchmark/README.md) has a measured copy test, compared with Dolphin.
+The file [benchmark/README.md](benchmark/README.md) has a measured copy test, compared with Dolphin, Nautilus, `cp` and `rsync`.
 
 ## 10. Drives, network and sharing
 

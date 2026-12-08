@@ -70,6 +70,20 @@ The same copy, GT Files only, changing the number of threads in the settings:
 
 The [full test record](docs/benchmark/README.md) has the method, the time of every run, the screenshots, the raw data and the script to repeat it.
 
+### Other programs
+
+The same folder, copied on December 8, 2026 with GT Files 0.0.2 and other programs (with cloning, median of 3 runs):
+
+| Program | Time |
+|---|---:|
+| `cp -a` (terminal command) | 1.6 s |
+| **GT Files 0.0.2** | **2.8 s** |
+| Nautilus 51.2 (GNOME Files) | 3.8 s |
+| `rsync -a` (does not clone, writes the data) | 9.1 s |
+| Dolphin 26.08.3 (December 7 series) | 217.1 s |
+
+GT Files was the fastest file manager with a window that was measured. The `cp` command was faster than it: it has no window, no inventory before copying and no progress report. The [benchmark record](docs/benchmark/README.md#other-programs-december-8-2026) explains how each program was timed.
+
 ## What else makes the copy fast
 
 Besides threads, the copy uses what the Linux kernel offers: block cloning (`FICLONE`, on Btrfs, XFS and bcachefs), `copy_file_range` in 4 MiB chunks, sparse-file preservation and atomic publishing with `renameat2(RENAME_NOREPLACE)`, so a file only appears at the destination when it is complete.

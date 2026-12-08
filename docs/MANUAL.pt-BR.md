@@ -190,7 +190,7 @@ Há três perfis prontos:
 
 Em discos Btrfs o programa limita sozinho os workers (8 na cópia e 4 na exclusão), porque nesse sistema de arquivos mais threads deixam a operação mais lenta.
 
-O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz um teste de cópia medido, comparado com o Dolphin.
+O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz um teste de cópia medido, comparado com o Dolphin, o Nautilus, o `cp` e o `rsync`.
 
 ## 10. Unidades, rede e compartilhamento
 
