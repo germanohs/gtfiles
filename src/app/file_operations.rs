@@ -1084,15 +1084,8 @@ where
     // Sem `lstat` antes: abrir sem seguir link e conferir o descritor (tipo, tamanho, data) cobre o mesmo.
     let mut src_file = open_source_guarded(&file.source)?;
     validate_open_source(&file.source, &src_file, &file.snapshot)?;
-    let Some(unnamed) = copier.copy_to_tmpfile(&mut src_file, &file.snapshot, &dir, cancel, on_written)? else {
-        return Ok(false);
-    };
-    validate_open_source(&file.source, &src_file, &file.snapshot)?;
-    drop(src_file);
-    if cancel.is_cancelled() {
-        return Err(cancelled_error());
-    }
-    publish_tmpfile(&unnamed, &dir, name).map_err(|err| {
+    // O nome já em uso aparece ao criar (Windows) ou ao publicar (Linux), sempre sem tocar em nada.
+    let name_taken = |err: io::Error| {
         if err.kind() != io::ErrorKind::AlreadyExists {
             return err;
         }
@@ -1109,7 +1102,19 @@ where
             detail = validate_destination_file(file);
         }
         detail.err().unwrap_or(err)
-    })?;
+    };
+    let Some(unnamed) = copier
+        .copy_to_tmpfile(&mut src_file, &file.snapshot, &dir, name, cancel, on_written)
+        .map_err(name_taken)?
+    else {
+        return Ok(false);
+    };
+    validate_open_source(&file.source, &src_file, &file.snapshot)?;
+    drop(src_file);
+    if cancel.is_cancelled() {
+        return Err(cancelled_error());
+    }
+    publish_tmpfile(&unnamed, &dir, name).map_err(name_taken)?;
     copier.keep_dest_dir(parent, dir);
     Ok(true)
 }

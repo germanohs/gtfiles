@@ -110,7 +110,7 @@ impl LinuxNativeCopier {
     }
 
     /// Same copy, but into an unnamed file (`O_TMPFILE`) inside `dir`; `publish_tmpfile` names it
-    /// afterwards. Nothing shows up in the folder before that and nothing is left behind if the
+    /// afterwards (`_name` is for systems where the file has to be born with its name). Nothing shows up in the folder before that and nothing is left behind if the
     /// copy fails or the process dies. `Ok(None)`: no `O_TMPFILE` here, nothing was done.
     #[cfg(target_os = "linux")]
     pub fn copy_to_tmpfile<F>(
@@ -118,6 +118,7 @@ impl LinuxNativeCopier {
         src_file: &mut File,
         src_meta: &FileSnapshot,
         dir: &File,
+        _name: &std::ffi::OsStr,
         cancel: &CancelToken,
         on_written: &mut F,
     ) -> io::Result<Option<File>>

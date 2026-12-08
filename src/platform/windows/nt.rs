@@ -21,6 +21,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandleEx, SetFileInformationByHandle, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
     FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    FILE_DISPOSITION_FLAG_ON_CLOSE,
     FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
     SYNCHRONIZE,
 };
@@ -143,6 +144,20 @@ pub(crate) fn delete_by_handle(file: &File, ignore_read_only: bool) -> io::Resul
     let info = FILE_DISPOSITION_INFO { DeleteFile: true };
     let size = size_of::<FILE_DISPOSITION_INFO>() as u32;
     if unsafe { SetFileInformationByHandle(handle, FileDispositionInfo, &info as *const _ as *const c_void, size) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Arma (`on`) ou desarma o "apagar ao fechar" do identificador. Armado, o arquivo some sozinho
+/// quando o identificador fecha, mesmo que o programa seja encerrado à força. Só muda um estado
+/// em memória: não custa uma gravação no disco. FAT e exFAT não conhecem o pedido (erro).
+pub(crate) fn set_delete_on_close(file: &File, on: bool) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_ON_CLOSE | if on { FILE_DISPOSITION_FLAG_DELETE } else { 0 },
+    };
+    let size = size_of::<FILE_DISPOSITION_INFO_EX>() as u32;
+    if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfoEx, &info as *const _ as *const c_void, size) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())

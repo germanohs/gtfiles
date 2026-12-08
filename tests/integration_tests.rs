@@ -925,11 +925,9 @@ fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
     let target = dst.join("copia.bin");
     let mut seen_during_copy = usize::MAX;
     copy_planned_file(&plan(target.clone()), &mut copier, &CancelToken::new(), &mut |_| {
-        // No Linux o arquivo nasce sem nome; no Windows, com um nome temporário `.gt-….tmp`.
-        seen_during_copy = fs::read_dir(&dst)
-            .unwrap()
-            .filter(|e| cfg!(unix) || !e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".gt-"))
-            .count();
+        // No Linux o arquivo nasce sem nome. No Windows o nome aparece, mas ninguém abre o arquivo
+        // antes de ele ficar pronto.
+        seen_during_copy = fs::read_dir(&dst).unwrap().filter(|e| File::open(e.as_ref().unwrap().path()).is_ok()).count();
         Ok(())
     })
     .unwrap();
@@ -941,8 +939,15 @@ fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
     assert_eq!(m_dst.modified().unwrap(), m_src.modified().unwrap());
 
     let late = dst.join("tardio.bin");
-    let err = copy_planned_file(&plan(late.clone()), &mut copier, &CancelToken::new(), &mut |_| {
+    // Um arquivo que surge no meio da cópia é preservado (Linux). No Windows o nome fica reservado
+    // desde o início, então o intruso nem consegue surgir: ele é que aparece antes, aqui.
+    if cfg!(windows) {
         fs::write(&late, "intruso").unwrap();
+    }
+    let err = copy_planned_file(&plan(late.clone()), &mut copier, &CancelToken::new(), &mut |_| {
+        if cfg!(unix) {
+            fs::write(&late, "intruso").unwrap();
+        }
         Ok(())
     });
     assert!(err.is_err());
