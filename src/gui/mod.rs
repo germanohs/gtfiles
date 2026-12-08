@@ -12,6 +12,8 @@ mod typeahead;
 mod undo;
 mod windows;
 
+pub(crate) use desktop::running_on_x11;
+
 use crate::build_info;
 use eframe::egui;
 use std::io::Cursor;
@@ -50,29 +52,6 @@ pub(crate) fn app_icon() -> Arc<egui::IconData> {
     Arc::new(decode_png(desktop::ICON_128).unwrap_or_default())
 }
 
-/// No Wayland nativo o compositor (KWin, Mutter…) NÃO permite ao aplicativo ler nem definir a
-/// posição da própria janela — só o tamanho. Para lembrar X/Y, a janela abre via X11 (XWayland)
-/// sempre que houver um display X. `GT_WAYLAND=1` (ou a opção em Preferências) força Wayland nativo.
-fn x11_event_loop_hook(prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
-    let force_wayland = std::env::var("GT_WAYLAND").is_ok_and(|v| v == "1");
-    let has_x_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-    if force_wayland || !prefer_x11 || !has_x_display {
-        return None;
-    }
-    Some(Box::new(|builder| {
-        use winit::platform::x11::EventLoopBuilderExtX11;
-        builder.with_x11();
-    }))
-}
-
-/// `true` quando a janela está rodando em X11/XWayland (posição pode ser salva/restaurada).
-pub(crate) fn running_on_x11(prefer_x11: bool) -> bool {
-    let force_wayland = std::env::var("GT_WAYLAND").is_ok_and(|v| v == "1");
-    let has_x_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-    !has_wayland || (prefer_x11 && has_x_display && !force_wayland)
-}
-
 /// Ponto de entrada da interface.
 pub fn run() -> eframe::Result {
     desktop::install_desktop_integration();
@@ -102,7 +81,7 @@ pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport,
         multisampling: 0,
-        event_loop_builder: x11_event_loop_hook(settings.window_use_x11),
+        event_loop_builder: desktop::event_loop_hook(settings.window_use_x11),
         ..Default::default()
     };
     eframe::run_native(

@@ -41,12 +41,36 @@ use rawzip::{CompressionMethod, ZipArchiveWriter};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+
+/// No Windows o link precisa saber se aponta para pasta ou para arquivo.
+#[cfg(windows)]
+fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    if target.as_ref().is_dir() {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+}
+
+#[cfg(unix)]
+fn set_read_only(path: &Path, read_only: bool) {
+    let mode = if read_only { 0o444 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(windows)]
+fn set_read_only(path: &Path, read_only: bool) {
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(read_only);
+    fs::set_permissions(path, permissions).unwrap();
+}
 
 fn sha256_file(path: &Path) -> Vec<u8> {
     let data = fs::read(path).expect("read file for sha256");
@@ -772,7 +796,7 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
     fs::create_dir_all(&ro_dst).unwrap();
     let ro_file = ro_dst.join("shared.txt");
     fs::write(&ro_file, "protegido").unwrap();
-    fs::set_permissions(&ro_file, fs::Permissions::from_mode(0o444)).unwrap();
+    set_read_only(&ro_file, true);
     let ro_res = FileOperationService::copy::<fn(_)>(
         &[merge_src.join("shared.txt")],
         &ro_dst,
@@ -785,7 +809,7 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
     );
     assert_eq!(ro_res.errors.len(), 1);
     assert_eq!(fs::read_to_string(&ro_file).unwrap(), "protegido");
-    fs::set_permissions(&ro_file, fs::Permissions::from_mode(0o644)).unwrap();
+    set_read_only(&ro_file, false);
 
     // TOCTOU: destination file modified mid-copy is rejected before publication & temp cleaned!
     let toctou_dst = tmp.path().join("toctou");
@@ -844,7 +868,7 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
     fs::write(del_dir.join("normal.txt"), "ok").unwrap();
     let ro_del = del_dir.join("readonly.txt");
     fs::write(&ro_del, "protegido").unwrap();
-    fs::set_permissions(&ro_del, fs::Permissions::from_mode(0o444)).unwrap();
+    set_read_only(&ro_del, true);
 
     let del_res = FileOperationService::delete::<fn(_)>(
         std::slice::from_ref(&del_dir),
@@ -859,7 +883,7 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
     assert!(del_dir.exists()); // Non-empty dir not force-deleted!
     assert!(del_res.errors.len() >= 2);
     assert!(del_res.final_progress.percent() < 100.0);
-    fs::set_permissions(&ro_del, fs::Permissions::from_mode(0o644)).unwrap();
+    set_read_only(&ro_del, false);
 
     // Clean full bottom-up delete of copied_root
     let full_del = FileOperationService::delete::<fn(_)>(
@@ -882,6 +906,7 @@ fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("origem.bin");
     fs::write(&src, vec![7u8; 300_000]).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&src, fs::Permissions::from_mode(0o640)).unwrap();
     let dst = tmp.path().join("destino");
     fs::create_dir_all(&dst).unwrap();
@@ -904,6 +929,7 @@ fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
     assert_eq!(seen_during_copy, 0, "nada visível na pasta durante a cópia");
     assert_eq!(fs::read(&target).unwrap(), fs::read(&src).unwrap());
     let (m_src, m_dst) = (fs::metadata(&src).unwrap(), fs::metadata(&target).unwrap());
+    #[cfg(unix)]
     assert_eq!(m_dst.permissions().mode() & 0o777, 0o640);
     assert_eq!(m_dst.modified().unwrap(), m_src.modified().unwrap());
 

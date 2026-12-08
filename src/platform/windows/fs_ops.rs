@@ -5,14 +5,15 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, MoveFileExW, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_HIDDEN,
-    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, MOVEFILE_REPLACE_EXISTING,
-    MOVEFILE_WRITE_THROUGH,
+    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
 
 pub(crate) fn to_wide_null(s: &OsStr) -> Vec<u16> {
@@ -49,9 +50,20 @@ pub(crate) fn file_id_for_handle(file: &File) -> Option<(u64, u64)> {
     Some((dev, ino))
 }
 
+/// Abre só para consultar (sem pedir leitura), aceita pasta e não segue link nem junção.
 fn file_id_for_path(path: &Path) -> Option<(u64, u64)> {
-    let f = File::open(path).ok()?;
+    let f = fs::OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
     file_id_for_handle(&f)
+}
+
+/// Volume em que o item está: mover dentro do mesmo volume é só renomear.
+pub fn volume_id(path: &Path, _meta: &fs::Metadata) -> Option<u64> {
+    file_id_for_path(path).map(|(volume, _)| volume)
 }
 
 fn windows_filetime_to_unix(ft: u64) -> (i64, i64) {

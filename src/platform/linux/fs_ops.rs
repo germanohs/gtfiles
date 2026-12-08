@@ -23,6 +23,11 @@ pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSna
     }
 }
 
+/// Volume em que o item está: mover dentro do mesmo volume é só renomear.
+pub fn volume_id(_path: &Path, meta: &fs::Metadata) -> Option<u64> {
+    Some(meta.dev())
+}
+
 pub fn same_path(left: &Path, right: &Path) -> bool {
     let l = normalize_lexical(left);
     let r = normalize_lexical(right);

@@ -21,7 +21,7 @@ use crate::platform::copier::{
 };
 use crate::platform::fs_ops::{
     atomic_replace, file_mode, file_snapshot_from_metadata, is_link_or_reparse,
-    set_owner_rw_permissions,
+    set_owner_rw_permissions, volume_id,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -198,7 +198,6 @@ impl FileOperationService {
     where
         F: Fn(OperationProgress) + Send + Sync + 'static,
     {
-        use std::os::unix::fs::MetadataExt;
         let started = std::time::Instant::now();
         let dest = normalize_lexical(destination);
         let cb = on_progress.map(|f| Arc::new(f) as ProgressCallback);
@@ -208,7 +207,7 @@ impl FileOperationService {
         let mut reserved = HashSet::<PathBuf>::new();
 
         let dest_dev = match fs::metadata(&dest) {
-            Ok(m) if m.is_dir() => Some(m.dev()),
+            Ok(m) if m.is_dir() => Some(volume_id(&dest, &m)),
             Ok(_) => {
                 errors.push(tf!("{}: o destino não é uma pasta.", "{}: the destination is not a folder.", dest.display()));
                 None
@@ -245,12 +244,12 @@ impl FileOperationService {
                         target = unique_path(&target, meta.is_dir(), &mut reserved);
                     }
                     reserved.insert(target.clone());
-                    if Some(meta.dev()) != dest_dev {
+                    if Some(volume_id(&src, &meta)) != dest_dev {
                         return Ok(false);
                     }
                     match rename_noreplace(&src, &target) {
                         Ok(()) => Ok(true),
-                        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => Ok(false),
+                        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => Ok(false),
                         Err(e) => Err(e),
                     }
                 })();
