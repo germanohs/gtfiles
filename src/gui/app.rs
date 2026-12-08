@@ -2337,7 +2337,12 @@ impl eframe::App for GtApp {
         self.automation(&ctx);
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    desktop::on_exit_hook!(shutdown);
+}
+
+impl GtApp {
+    /// Ao fechar: cancela o que estiver em andamento e guarda a sessão.
+    fn shutdown(&mut self) {
         self.ctrl.state.cancel_all_operations();
         if let Some(c) = self.ctrl.state.nav_cancel.take() {
             c.cancel();

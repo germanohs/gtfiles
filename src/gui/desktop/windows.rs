@@ -169,6 +169,17 @@ pub fn start_external_drag(_paths: &[PathBuf]) -> Result<(), String> {
 }
 
 /// No Windows não há escolha entre X11 e Wayland.
+/// O `on_exit` do eframe muda de assinatura com o motor de desenho: com DirectX (o daqui) ele
+/// não recebe nada. Gera o método chamando o método sem argumentos indicado.
+macro_rules! on_exit_hook {
+    ($method:ident) => {
+        fn on_exit(&mut self) {
+            self.$method();
+        }
+    };
+}
+pub(crate) use on_exit_hook;
+
 pub fn event_loop_hook(_prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
     None
 }

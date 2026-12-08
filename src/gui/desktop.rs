@@ -18,6 +18,8 @@ pub use os::{
     install_desktop_integration, is_kde, kwin_rule_state, running_on_x11, start_external_drag,
 };
 
+pub(crate) use os::on_exit_hook;
+
 pub const APP_ID: &str = "br.gt.Files";
 
 /// Conteúdo de arquivos na área de transferência do sistema.

@@ -310,6 +310,17 @@ pub fn start_external_drag(paths: &[PathBuf]) -> Result<(), String> {
 /// No Wayland nativo o compositor (KWin, Mutter…) NÃO permite ao aplicativo ler nem definir a
 /// posição da própria janela — só o tamanho. Para lembrar X/Y, a janela abre via X11 (XWayland)
 /// sempre que houver um display X. `GT_WAYLAND=1` (ou a opção em Preferências) força Wayland nativo.
+/// O `on_exit` do eframe muda de assinatura com o motor de desenho: com OpenGL (o daqui) ele
+/// recebe o contexto gráfico. Gera o método chamando o método sem argumentos indicado.
+macro_rules! on_exit_hook {
+    ($method:ident) => {
+        fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+            self.$method();
+        }
+    };
+}
+pub(crate) use on_exit_hook;
+
 pub fn event_loop_hook(prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
     let force_wayland = std::env::var("GT_WAYLAND").is_ok_and(|v| v == "1");
     let has_x_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());

@@ -1,4 +1,5 @@
-//! Interface gráfica do GT Files 4 (egui/eframe, OpenGL via glow, Wayland e X11).
+//! Interface gráfica do GT Files 4 (egui/eframe). O motor de desenho é escolhido na compilação,
+//! no `Cargo.toml`: OpenGL (glow) no Linux, com Wayland e X11, e DirectX 12 (wgpu) no Windows.
 mod app;
 mod desktop;
 mod dragdrop;
