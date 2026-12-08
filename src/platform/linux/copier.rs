@@ -413,7 +413,9 @@ impl Default for LinuxNativeCopier {
 /// Opens a source regular file without following symlinks and acquires a shared `flock`.
 /// `O_NONBLOCK`: a FIFO swapped in after the scan opens at once (and is then refused by type)
 /// instead of hanging the worker; it changes nothing for regular files.
-pub fn open_source_guarded(path: &Path) -> io::Result<File> {
+/// `_expected` (the scan's snapshot) is not compared here: the caller checks type, size and date
+/// on the descriptor, and inode numbers are not stable on every network mount.
+pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)

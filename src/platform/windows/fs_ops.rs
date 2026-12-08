@@ -1,4 +1,4 @@
-use crate::platform::windows::copier::rename_noreplace;
+use crate::platform::windows::copier::{on_local_disk, rename_noreplace};
 use crate::platform::windows::nt;
 use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
 use crate::core::paths::normalize_lexical;
@@ -73,11 +73,39 @@ pub fn volume_id(path: &Path, _meta: &fs::Metadata) -> Option<u64> {
 
 pub(crate) fn windows_filetime_to_unix(ft: u64) -> (i64, i64) {
     // Windows FILETIME epoch is 1601-01-01 in 100ns ticks; Unix epoch is 1970-01-01.
-    const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
-    let ticks = ft.saturating_sub(EPOCH_DIFF_100NS);
-    let secs = (ticks / 10_000_000) as i64;
-    let nsecs = ((ticks % 10_000_000) * 100) as i64;
-    (secs, nsecs)
+    // Com sinal: uma data anterior a 1970 fica negativa em vez de virar 1970.
+    const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
+    let ticks = (ft as i64).saturating_sub(EPOCH_DIFF_100NS);
+    (ticks.div_euclid(10_000_000), ticks.rem_euclid(10_000_000) * 100)
+}
+
+fn inexact_name_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        t!(
+            "Nome terminado em ponto ou espaço: o Windows o confunde com o nome sem esse final. O item foi preservado.",
+            "Name ending in a dot or a space: Windows confuses it with the name without that ending. The item was preserved."
+        ),
+    )
+}
+
+fn ends_in_dot_or_space(name: &[u16]) -> bool {
+    matches!(name.last(), Some(0x2E | 0x20))
+}
+
+/// Recusa um caminho com algum nome terminado em ponto ou espaço. As chamadas comuns do Windows
+/// tiram esse final e agem sobre o item vizinho (`a.` vira `a`), enquanto as chamadas por
+/// identificador usam o nome exato: misturar as duas apagaria ou copiaria o item errado.
+// shortcut: recusa esses nomes; para tratá-los, todo caminho teria de ir ao Windows na forma `\\?\`.
+pub fn check_exact_path(path: &Path) -> io::Result<()> {
+    for part in path.components() {
+        if let std::path::Component::Normal(name) = part
+            && ends_in_dot_or_space(&name.encode_wide().collect::<Vec<u16>>())
+        {
+            return Err(inexact_name_error());
+        }
+    }
+    Ok(())
 }
 
 /// Sem identificador de arquivo (`dev` = `ino` = 0): no Windows ele só existe com o arquivo
@@ -231,7 +259,8 @@ pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
 /// mais, que só vale a pena para os poucos itens da seleção; a varredura usa `scan_dir`).
 pub fn file_snapshot_with_id(path: &Path, meta: &fs::Metadata) -> FileSnapshot {
     let mut snapshot = file_snapshot_from_metadata(path, meta);
-    if let Some((_, id)) = file_id_for_path(path)
+    if on_local_disk(path)
+        && let Some((_, id)) = file_id_for_path(path)
         && nt::known_file_id(id)
     {
         snapshot.ino = id;
@@ -251,13 +280,16 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
     /// Onde o nome começa dentro de cada registro da listagem.
     const NAME_OFFSET: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
     // Aberta como o `read_dir` do `std` abre (pastas na nuvem continuam sendo preenchidas pelo
-    // provedor ao listar). A troca da pasta por uma junção depois da conferência é barrada adiante:
-    // a exclusão e a cópia abrem cada pasta recusando link em qualquer componente.
+    // provedor ao listar). Uma pasta trocada por junção depois da conferência é barrada adiante:
+    // a pasta de destino e, em disco local, a exclusão são abertas recusando link em qualquer
+    // componente, e cada arquivo de origem é conferido pelo identificador que esta listagem traz.
+    // Em caminho de rede a exclusão é pelo caminho, conferida por tamanho e data.
     let handle = fs::OpenOptions::new()
         .access_mode(FILE_LIST_DIRECTORY | SYNCHRONIZE)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(dir)?;
+    let with_ids = on_local_disk(dir);
     // `u64` para o bloco nascer alinhado como os registros pedem.
     let mut block = vec![0u64; BLOCK_BYTES / 8];
     let mut class = FileIdBothDirectoryRestartInfo;
@@ -279,7 +311,7 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
         loop {
             // Um driver de sistema de arquivos com defeito não pode levar a leitura para fora do bloco.
             let bad_listing = || io::Error::new(io::ErrorKind::InvalidData, "FILE_ID_BOTH_DIR_INFO");
-            if offset % 8 != 0 || offset + size_of::<FILE_ID_BOTH_DIR_INFO>() > BLOCK_BYTES {
+            if !offset.is_multiple_of(8) || offset + size_of::<FILE_ID_BOTH_DIR_INFO>() > BLOCK_BYTES {
                 return Err(bad_listing());
             }
             // SAFETY: o registro inteiro está dentro do bloco e alinhado em 8 bytes (conferido
@@ -310,8 +342,8 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
                     let id = info.FileId as u64;
                     let snapshot = FileSnapshot {
                         dev: 0,
-                        // 0 = sem identificador: a conferência na hora de apagar fica com tamanho e data.
-                        ino: if nt::known_file_id(id) { id } else { 0 },
+                        // 0 = sem identificador: as conferências ficam com tamanho e data.
+                        ino: if with_ids && nt::known_file_id(id) { id } else { 0 },
                         len: info.EndOfFile as u64,
                         mtime_sec,
                         mtime_nsec,
@@ -320,7 +352,8 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
                         mode: attrs,
                         read_only: attrs & FILE_ATTRIBUTE_READONLY != 0,
                     };
-                    ScanEntry { name: OsString::from_wide(name), info: Ok((kind, snapshot)) }
+                    let info = if ends_in_dot_or_space(name) { Err(inexact_name_error()) } else { Ok((kind, snapshot)) };
+                    ScanEntry { name: OsString::from_wide(name), info }
                 });
                 (info.NextEntryOffset as usize, entry)
             };
@@ -342,7 +375,7 @@ fn scan_dir_plain(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> boo
     for entry in fs::read_dir(dir)? {
         let entry = entry.map(|e| ScanEntry {
             name: e.file_name(),
-            info: e.metadata().map(|meta| {
+            info: check_exact_path(Path::new(&e.file_name())).and_then(|_| e.metadata()).map(|meta| {
                 let kind = if is_link_or_reparse(&meta) {
                     EntryKind::Link
                 } else if meta.is_dir() {
@@ -358,4 +391,46 @@ fn scan_dir_plain(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> boo
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::file_operations::FileOperationService;
+    use crate::core::operation_progress::CancelToken;
+    use std::path::PathBuf;
+
+    /// Vizinhos `a` e `a.`: as chamadas comuns do Windows tratariam `a.` como `a`.
+    #[test]
+    fn names_ending_in_dot_or_space_are_refused() {
+        assert!(check_exact_path(Path::new(r"C:\x\a.b\c")).is_ok());
+        for bad in [r"C:\x\a.", r"C:\x\a \c", r"C:\x\a..\c"] {
+            assert!(check_exact_path(Path::new(bad)).is_err(), "{bad}");
+        }
+
+        let base = std::env::temp_dir().join(format!("gt-exato-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(base.join("a")).unwrap();
+        fs::write(base.join("a").join("fica.txt"), b"x").unwrap();
+        // A forma `\\?\` cria o nome exato.
+        let exact = PathBuf::from(format!(r"\\?\{}\a.", base.canonicalize().unwrap().display().to_string().trim_start_matches(r"\\?\")));
+        fs::create_dir(&exact).unwrap();
+
+        let mut refused = 0;
+        scan_dir(&base, &mut |entry| {
+            let entry = entry.unwrap();
+            assert_eq!(entry.info.is_err(), entry.name == "a.");
+            refused += entry.info.is_err() as usize;
+            true
+        })
+        .unwrap();
+        assert_eq!(refused, 1);
+
+        // Apagar `a.` pelo motor não toca em `a`.
+        let res = FileOperationService::delete(&[base.join("a.")], 1, 1, CancelToken::new(), 1, None::<fn(_)>);
+        assert!(!res.errors.is_empty());
+        assert!(base.join("a").join("fica.txt").exists());
+
+        fs::remove_dir(&exact).unwrap();
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

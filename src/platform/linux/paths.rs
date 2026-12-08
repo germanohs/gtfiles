@@ -1,6 +1,6 @@
 use crate::core::models::Place;
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn home_dir() -> PathBuf {
     env::var_os("HOME")
@@ -38,4 +38,10 @@ pub fn default_places() -> Vec<Place> {
         path: home_dir(),
         icon_name: "user-home-symbolic".to_string(),
     }]
+}
+
+/// Como um nome de destino é guardado na lista de nomes já tomados por uma operação: no Linux,
+/// o próprio caminho (maiúsculas e minúsculas são nomes diferentes).
+pub fn name_key(path: &Path) -> PathBuf {
+    path.to_path_buf()
 }

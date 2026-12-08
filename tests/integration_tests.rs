@@ -1006,6 +1006,42 @@ fn test_delete_keeps_swapped_file_and_does_not_follow_swapped_folder() {
     assert!(res.errors.len() >= 2, "{:?}", res.errors);
 }
 
+/// Entre a varredura e a substituição: um destino trocado por outro arquivo de mesmo tamanho e
+/// mesma data é preservado.
+#[test]
+fn test_replace_keeps_swapped_destination_file() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("origem/pacote");
+    let dst = tmp.path().join("destino");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(dst.join("pacote")).unwrap();
+    fs::write(src.join("a.txt"), "novo").unwrap();
+    let target = dst.join("pacote/a.txt");
+    fs::write(&target, "aaaa").unwrap();
+
+    let target2 = target.clone();
+    let swapped = AtomicBool::new(false);
+    let res = FileOperationService::copy(
+        std::slice::from_ref(&src),
+        &dst,
+        1,
+        1,
+        CancelToken::new(),
+        1,
+        CopyConflictMode::Replace,
+        Some(move |p: gt_files::operation_progress::OperationProgress| {
+            if p.phase == OperationPhase::Copying && !swapped.swap(true, Ordering::SeqCst) {
+                let mtime = fs::metadata(&target2).unwrap().modified().unwrap();
+                fs::rename(&target2, target2.with_extension("old")).unwrap();
+                fs::write(&target2, "xxxx").unwrap();
+                File::options().write(true).open(&target2).unwrap().set_modified(mtime).unwrap();
+            }
+        }),
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "xxxx", "o arquivo novo ficou");
+    assert_eq!(res.errors.len(), 1, "{:?}", res.errors);
+}
+
 /// Mover para outra pasta mesclando ("Substituir"): só sai da origem o que foi copiado; um
 /// arquivo criado na origem durante a cópia fica lá.
 #[test]

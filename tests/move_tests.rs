@@ -70,3 +70,25 @@ fn move_into_itself_or_same_folder_is_refused() {
     assert!(!res.errors.is_empty());
     assert!(src.exists());
 }
+
+/// Dois itens com o mesmo nome, vindos de pastas diferentes, mais um conflito de verdade com
+/// "Substituir": o segundo não pode passar por cima do que a própria operação acabou de mover.
+#[test]
+fn move_replace_keeps_both_same_named_items() {
+    let tmp = TempDir::new().unwrap();
+    let (a, b, dest) = (tmp.path().join("a"), tmp.path().join("b"), tmp.path().join("destino"));
+    for dir in [&a, &b, &dest] {
+        fs::create_dir(dir).unwrap();
+    }
+    fs::write(a.join("x.txt"), b"de a").unwrap();
+    fs::write(b.join("x.txt"), b"de b").unwrap();
+    fs::write(a.join("y.txt"), b"novo").unwrap();
+    fs::write(dest.join("y.txt"), b"antigo").unwrap();
+
+    let res = mv(&[a.join("x.txt"), b.join("x.txt"), a.join("y.txt")], &dest, CopyConflictMode::Replace);
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    assert_eq!(fs::read(dest.join("x.txt")).unwrap(), b"de a");
+    assert_eq!(fs::read(dest.join("x (2).txt")).unwrap(), b"de b");
+    assert_eq!(fs::read(dest.join("y.txt")).unwrap(), b"novo");
+    assert!(!a.join("x.txt").exists() && !b.join("x.txt").exists());
+}

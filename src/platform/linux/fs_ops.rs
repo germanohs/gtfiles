@@ -141,6 +141,11 @@ pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
     })
 }
 
+/// No Linux todo nome é exato: nada a recusar (no Windows, nomes terminados em ponto ou espaço).
+pub fn check_exact_path(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Retrato de um item selecionado pelo usuário, com o identificador do arquivo.
 pub fn file_snapshot_with_id(path: &Path, meta: &fs::Metadata) -> FileSnapshot {
     file_snapshot_from_metadata(path, meta)

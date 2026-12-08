@@ -4,6 +4,7 @@ pub use crate::core::paths::{
     detect_paste_conflicts, is_filesystem_root, is_same_or_child, normalize_lexical,
     normalize_roots, unique_path,
 };
+use crate::platform::paths::name_key;
 pub use crate::platform::elevation::{
     build_root_copy_args, build_root_delete_args, elevation_label, run_root_copy, run_root_delete,
     run_root_move,
@@ -22,8 +23,8 @@ use crate::platform::copier::{
     publish_tmpfile, remove_file_at_checked, rename_noreplace, NativeCopier as LinuxNativeCopier,
 };
 use crate::platform::fs_ops::{
-    atomic_replace, file_mode, file_snapshot_from_metadata, file_snapshot_with_id,
-    is_link_or_reparse, scan_dir, set_owner_rw_permissions, volume_id,
+    atomic_replace, check_exact_path, file_mode, file_snapshot_from_metadata,
+    file_snapshot_with_id, is_link_or_reparse, scan_dir, set_owner_rw_permissions, volume_id,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -184,6 +185,9 @@ impl FileOperationService {
         let mut renamed: u64 = 0;
         let mut slow: Vec<PathBuf> = Vec::new();
         let mut reserved = HashSet::<PathBuf>::new();
+        // Destinos que esta operação já criou ao renomear: a cópia dos itens restantes não pode
+        // tratá-los como "já existia" e substituí-los.
+        let mut moved = HashSet::<PathBuf>::new();
 
         let dest_dev = match fs::metadata(&dest) {
             Ok(m) if m.is_dir() => Some(volume_id(&dest, &m)),
@@ -206,6 +210,8 @@ impl FileOperationService {
                     if is_filesystem_root(&src) {
                         return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("Não é permitido mover a raiz de uma unidade.", "Moving the root of a drive is not allowed.")));
                     }
+                    check_exact_path(&src)?;
+                    check_exact_path(&dest)?;
                     let meta = fs::symlink_metadata(&src)?;
                     if meta.is_dir() && is_same_or_child(&dest, &src) {
                         return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("O destino não pode ser a própria origem nem uma subpasta dela.", "The destination cannot be the source itself or one of its subfolders.")));
@@ -215,19 +221,22 @@ impl FileOperationService {
                     }
                     let name = src.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("Nome de origem inválido.", "Invalid source name.")))?;
                     let mut target = dest.join(name);
-                    let exists = fs::symlink_metadata(&target).is_ok() || reserved.contains(&target);
+                    let exists = fs::symlink_metadata(&target).is_ok() || reserved.contains(&name_key(&target));
                     if exists {
                         if conflict_mode == CopyConflictMode::Replace {
                             return Ok(false); // mescla segura pelo motor de cópia
                         }
                         target = unique_path(&target, meta.is_dir(), &mut reserved);
                     }
-                    reserved.insert(target.clone());
+                    reserved.insert(name_key(&target));
                     if Some(volume_id(&src, &meta)) != dest_dev {
                         return Ok(false);
                     }
                     match rename_noreplace(&src, &target) {
-                        Ok(()) => Ok(true),
+                        Ok(()) => {
+                            moved.insert(name_key(&target));
+                            Ok(true)
+                        }
                         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => Ok(false),
                         Err(e) => Err(e),
                     }
@@ -260,7 +269,7 @@ impl FileOperationService {
         if !slow.is_empty() && !cancelled {
             let cb_copy = cb.clone();
             let mut plan = None;
-            let copy_res = Self::run_keeping_plan(&slow, Some(dest.clone()), scanners, workers, cancel.clone(), refresh_interval_seconds, conflict_mode, cb_copy, Some(&mut plan));
+            let copy_res = Self::run_keeping_plan(&slow, Some(dest.clone()), scanners, workers, cancel.clone(), refresh_interval_seconds, conflict_mode, cb_copy, Some(&mut plan), moved);
             cancelled = copy_res.cancelled;
             let copy_ok = copy_res.errors.is_empty() && copy_res.final_progress.errors == 0 && !copy_res.cancelled;
             errors.extend(copy_res.errors);
@@ -305,10 +314,11 @@ impl FileOperationService {
         conflict_mode: CopyConflictMode,
         callback: Option<ProgressCallback>,
     ) -> OperationResult {
-        Self::run_keeping_plan(paths, destination, scanners, workers, cancel, refresh_interval_seconds, conflict_mode, callback, None)
+        Self::run_keeping_plan(paths, destination, scanners, workers, cancel, refresh_interval_seconds, conflict_mode, callback, None, HashSet::new())
     }
 
-    /// `run`; numa cópia, `keep_plan` recebe o inventário usado (para apagar exatamente o que foi copiado).
+    /// `run`; numa cópia, `keep_plan` recebe o inventário usado (para apagar exatamente o que foi copiado)
+    /// e `taken` são os nomes de destino que quem chamou já ocupou nesta mesma operação.
     #[allow(clippy::too_many_arguments)]
     fn run_keeping_plan(
         paths: &[PathBuf],
@@ -320,6 +330,7 @@ impl FileOperationService {
         conflict_mode: CopyConflictMode,
         callback: Option<ProgressCallback>,
         keep_plan: Option<&mut Option<OperationPlan>>,
+        taken: HashSet<PathBuf>,
     ) -> OperationResult {
         let scanners = scanners.clamp(1, MAX_PARALLEL);
         let workers = workers.clamp(1, MAX_PARALLEL);
@@ -352,6 +363,7 @@ impl FileOperationService {
                 destination.as_deref(),
                 scanners,
                 conflict_mode,
+                taken,
                 &metrics,
                 &record_error,
                 &cancel,
@@ -502,11 +514,13 @@ impl FileOperationService {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn scan<E>(
         paths: &[PathBuf],
         destination: Option<&Path>,
         scanners: usize,
         conflict_mode: CopyConflictMode,
+        mut reserved: HashSet<PathBuf>,
         metrics: &Arc<OperationMetrics>,
         record_error: &E,
         cancel: &CancelToken,
@@ -518,7 +532,6 @@ impl FileOperationService {
         let roots_arc = Arc::new(roots.clone());
         let planned_files = Arc::new(Mutex::new(Vec::<PlannedFile>::new()));
         let planned_dirs = Arc::new(Mutex::new(Vec::<PlannedDirectory>::new()));
-        let mut reserved = HashSet::<PathBuf>::new();
 
         let (tx, rx) = unbounded::<Option<ScanJob>>();
         let pending = Arc::new(AtomicUsize::new(0));
@@ -547,10 +560,12 @@ impl FileOperationService {
                         t!("Selecione uma pasta dentro da unidade, não a raiz do sistema de arquivos.", "Select a folder inside the drive, not the root of the file system."),
                     ));
                 }
+                check_exact_path(source)?;
                 let meta = fs::symlink_metadata(source)?;
                 reject_symlink(&meta)?;
                 let is_dir = meta.is_dir();
                 let target = if let Some(dest) = destination {
+                    check_exact_path(dest)?;
                     if is_dir && is_same_or_child(dest, source) {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
@@ -570,7 +585,7 @@ impl FileOperationService {
                     protect_selected_source(&candidate)?;
                     // Only the first selected root may merge an existing target; duplicate basenames
                     // from other roots get unique targets so all selected content is preserved.
-                    if conflict_mode == CopyConflictMode::Replace && reserved.insert(candidate.clone()) {
+                    if conflict_mode == CopyConflictMode::Replace && reserved.insert(name_key(&candidate)) {
                         Some(candidate)
                     } else {
                         Some(unique_path(&candidate, is_dir, &mut reserved))
@@ -976,7 +991,7 @@ where
         }
 
         // Open source with guarded handle so file stays pinned and verified.
-        let mut src_file = open_source_guarded(&file.source)?;
+        let mut src_file = open_source_guarded(&file.source, &file.snapshot)?;
         validate_open_source(&file.source, &src_file, &file.snapshot)?;
 
         // Marcado antes: uma cópia que falha no meio ou é cancelada não deixa o temporário para trás.
@@ -1079,7 +1094,7 @@ where
         },
     };
     // Sem `lstat` antes: abrir sem seguir link e conferir o descritor (tipo, tamanho, data) cobre o mesmo.
-    let mut src_file = open_source_guarded(&file.source)?;
+    let mut src_file = open_source_guarded(&file.source, &file.snapshot)?;
     validate_open_source(&file.source, &src_file, &file.snapshot)?;
     // O nome já em uso aparece ao criar (Windows) ou ao publicar (Linux), sempre sem tocar em nada.
     let name_taken = |err: io::Error| {
@@ -1226,7 +1241,9 @@ fn build_planned_file(
                         return Err(same_path_error());
                     }
                     if conflict_mode == CopyConflictMode::Replace {
-                        existing_target = Some(existing_destination_snapshot(current)?);
+                        // Com o identificador: é ele que reconhece, na hora de substituir, um
+                        // destino trocado por outro de mesmo tamanho e data.
+                        existing_target = Some(existing_destination_snapshot(file_snapshot_with_id(t, &m))?);
                     }
                 }
             }
@@ -1297,7 +1314,7 @@ pub fn capture_destination_file(path: &Path) -> io::Result<Option<FileSnapshot>>
             t!("O destino existente é uma pasta, mas a origem é um arquivo.", "The existing destination is a folder, but the source is a file."),
         ));
     }
-    existing_destination_snapshot(file_snapshot_from_metadata(path, &meta)).map(Some)
+    existing_destination_snapshot(file_snapshot_with_id(path, &meta)).map(Some)
 }
 
 fn existing_destination_snapshot(snap: FileSnapshot) -> io::Result<FileSnapshot> {

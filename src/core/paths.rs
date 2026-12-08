@@ -1,3 +1,4 @@
+use crate::platform::paths::name_key;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
 use std::collections::HashSet;
 use std::fs;
@@ -117,6 +118,8 @@ pub fn normalize_roots(paths: &[PathBuf]) -> Vec<PathBuf> {
     result
 }
 
+/// Um nome livre para `path`: que não existe no disco nem em `reserved`, a lista de nomes já
+/// tomados pela operação (guardados na forma de `name_key`). O nome devolvido entra na lista.
 pub fn unique_path(path: &Path, is_directory: bool, reserved: &mut HashSet<PathBuf>) -> PathBuf {
     let fallback = fallback_root();
     let parent = path.parent().unwrap_or(fallback.as_path());
@@ -143,7 +146,7 @@ pub fn unique_path(path: &Path, is_directory: bool, reserved: &mut HashSet<PathB
 
     let mut candidate = path.to_path_buf();
     let mut index = 2u32;
-    while fs::symlink_metadata(&candidate).is_ok() || !reserved.insert(candidate.clone()) {
+    while fs::symlink_metadata(&candidate).is_ok() || !reserved.insert(name_key(&candidate)) {
         candidate = parent.join(format!("{stem} ({index}){ext}"));
         index += 1;
     }

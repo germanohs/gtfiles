@@ -9,10 +9,10 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FileInternalInformation, FileNetworkOpenInformation, FileRenameInformation, NtCreateFile,
-    NtQueryInformationFile, NtSetInformationFile, FILE_INTERNAL_INFORMATION,
-    FILE_NETWORK_OPEN_INFORMATION, FILE_RENAME_INFORMATION,
-    FILE_SYNCHRONOUS_IO_NONALERT,
+    FileInternalInformation, FileNetworkOpenInformation, FileRenameInformation,
+    FileStatInformation, NtCreateFile, NtQueryInformationFile, NtSetInformationFile,
+    FILE_INFORMATION_CLASS, FILE_INTERNAL_INFORMATION, FILE_NETWORK_OPEN_INFORMATION,
+    FILE_RENAME_INFORMATION, FILE_STAT_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::{
     RtlNtStatusToDosError, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, UNICODE_STRING,
@@ -180,30 +180,38 @@ pub(crate) fn set_basic_info(file: &File, access_time: i64, write_time: i64, att
     Ok(())
 }
 
-/// Tamanho, data de modificação (100 ns desde 1601) e atributos do arquivo aberto.
+/// Tamanho, data de modificação (100 ns desde 1601), atributos, etiqueta do ponto de nova
+/// análise (0 se não for um) e identificador do arquivo aberto.
 pub(crate) struct OpenInfo {
     pub len: u64,
     pub write_time: i64,
     pub attributes: u32,
+    pub reparse_tag: u32,
+    /// O mesmo número que a listagem da pasta traz. `None` onde não há um: aí a conferência fica
+    /// só com tamanho e data, em vez de recusar um arquivo que não mudou.
+    pub file_id: Option<u64>,
 }
 
-/// Uma chamada só, respondida pelo próprio sistema de arquivos sem montar outra estrutura.
-pub(crate) fn open_info(file: &File) -> io::Result<OpenInfo> {
-    let mut info: FILE_NETWORK_OPEN_INFORMATION = unsafe { std::mem::zeroed() };
+impl OpenInfo {
+    /// Link simbólico ou junção?
+    pub fn is_link(&self) -> bool {
+        self.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && self.reparse_tag & NAME_SURROGATE_BIT != 0
+    }
+}
+
+/// Uma consulta ao identificador aberto que devolve uma estrutura de tamanho fixo.
+fn query<T: Copy>(file: &File, class: FILE_INFORMATION_CLASS) -> io::Result<T> {
+    // SAFETY: `T` é sempre uma estrutura simples do sistema, válida com todos os bytes em zero, e
+    // o sistema grava no máximo `size_of::<T>()` bytes nela.
+    let mut info: T = unsafe { std::mem::zeroed() };
     let mut iosb: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
     let status = unsafe {
-        NtQueryInformationFile(
-            file.as_raw_handle(),
-            &mut iosb,
-            &mut info as *mut _ as *mut c_void,
-            size_of::<FILE_NETWORK_OPEN_INFORMATION>() as u32,
-            FileNetworkOpenInformation,
-        )
+        NtQueryInformationFile(file.as_raw_handle(), &mut iosb, &mut info as *mut T as *mut c_void, size_of::<T>() as u32, class)
     };
     if status < 0 {
         return Err(status_error(status));
     }
-    Ok(OpenInfo { len: info.EndOfFile as u64, write_time: info.LastWriteTime, attributes: info.FileAttributes })
+    Ok(info)
 }
 
 /// 0 e -1 são os valores que os sistemas de arquivos usam para "sem identificador" (FAT; ReFS
@@ -212,34 +220,34 @@ pub(crate) fn known_file_id(id: u64) -> bool {
     id != 0 && id != u64::MAX
 }
 
-/// Identificador do arquivo aberto dentro do volume, o mesmo número que a listagem da pasta traz.
-/// `None` onde não há um: aí a conferência fica só com tamanho e data, em vez de recusar um
-/// arquivo que não mudou.
-pub(crate) fn file_id(file: &File) -> Option<u64> {
-    let mut info = FILE_INTERNAL_INFORMATION { IndexNumber: 0 };
-    let mut iosb: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
-    let status = unsafe {
-        NtQueryInformationFile(
-            file.as_raw_handle(),
-            &mut iosb,
-            &mut info as *mut _ as *mut c_void,
-            size_of::<FILE_INTERNAL_INFORMATION>() as u32,
-            FileInternalInformation,
-        )
-    };
-    (status >= 0).then_some(info.IndexNumber as u64).filter(|&id| known_file_id(id))
-}
-
-/// O item aberto é um link simbólico ou uma junção? `attributes` são os do próprio identificador;
-/// a etiqueta só é consultada quando eles dizem que há um ponto de nova análise.
-pub(crate) fn is_link(file: &File, attributes: u32) -> io::Result<bool> {
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
-        return Ok(false);
+/// Tudo em uma chamada só onde o sistema de arquivos sabe responder assim (NTFS e ReFS, Windows 10
+/// 1709 em diante); senão, as consultas clássicas, uma para cada parte.
+pub(crate) fn open_info(file: &File) -> io::Result<OpenInfo> {
+    if let Ok(stat) = query::<FILE_STAT_INFORMATION>(file, FileStatInformation) {
+        return Ok(OpenInfo {
+            len: stat.EndOfFile as u64,
+            write_time: stat.LastWriteTime,
+            attributes: stat.FileAttributes,
+            reparse_tag: stat.ReparseTag,
+            file_id: Some(stat.FileId as u64).filter(|&id| known_file_id(id)),
+        });
     }
-    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
-    let size = size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32;
-    if unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileAttributeTagInfo, &mut info as *mut _ as *mut c_void, size) } == 0 {
-        return Err(io::Error::last_os_error());
+    let info = query::<FILE_NETWORK_OPEN_INFORMATION>(file, FileNetworkOpenInformation)?;
+    let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
+    if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        let size = size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32;
+        if unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileAttributeTagInfo, &mut tag as *mut _ as *mut c_void, size) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
-    Ok(info.ReparseTag & NAME_SURROGATE_BIT != 0)
+    Ok(OpenInfo {
+        len: info.EndOfFile as u64,
+        write_time: info.LastWriteTime,
+        attributes: info.FileAttributes,
+        reparse_tag: tag.ReparseTag,
+        file_id: query::<FILE_INTERNAL_INFORMATION>(file, FileInternalInformation)
+            .ok()
+            .map(|id| id.IndexNumber as u64)
+            .filter(|&id| known_file_id(id)),
+    })
 }

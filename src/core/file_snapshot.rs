@@ -58,18 +58,19 @@ impl FileSnapshot {
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
-            const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+            // Com sinal: uma data anterior a 1970 fica negativa em vez de virar 1970.
+            const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
             let attrs = meta.file_attributes();
-            let mt = meta.last_write_time().saturating_sub(EPOCH_DIFF_100NS);
-            let at = meta.last_access_time().saturating_sub(EPOCH_DIFF_100NS);
+            let mt = (meta.last_write_time() as i64).saturating_sub(EPOCH_DIFF_100NS);
+            let at = (meta.last_access_time() as i64).saturating_sub(EPOCH_DIFF_100NS);
             Self {
                 dev: 0,
                 ino: 0,
                 len: meta.file_size(),
-                mtime_sec: (mt / 10_000_000) as i64,
-                mtime_nsec: ((mt % 10_000_000) * 100) as i64,
-                atime_sec: (at / 10_000_000) as i64,
-                atime_nsec: ((at % 10_000_000) * 100) as i64,
+                mtime_sec: mt.div_euclid(10_000_000),
+                mtime_nsec: mt.rem_euclid(10_000_000) * 100,
+                atime_sec: at.div_euclid(10_000_000),
+                atime_nsec: at.rem_euclid(10_000_000) * 100,
                 mode: attrs,
                 read_only: (attrs & 0x1) != 0,
             }
