@@ -141,31 +141,45 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
         {
             cmd.current_dir(parent);
         }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        return Ok(());
+        return spawn_in_own_scope(&mut cmd);
     }
 
-    if Command::new("xdg-open")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
-    {
+    if spawn_in_own_scope(Command::new("xdg-open").arg(path)).is_ok() {
         return Ok(());
     }
-    Command::new("gio")
-        .arg("open")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    Ok(())
+    spawn_in_own_scope(Command::new("gio").arg("open").arg(path))
+}
+
+/// Starts a program in its own systemd scope, as Dolphin/KDE do, so the system monitor lists it
+/// under its own name and stopping GT Files' group does not take it down (e.g. a VM opened from
+/// here). Falls back to a plain child process when there is no user systemd or the program is
+/// not found (a missing program must still fail here, for the callers' fallback chains).
+fn spawn_in_own_scope(cmd: &mut Command) -> io::Result<()> {
+    let program = Path::new(cmd.get_program());
+    let found = if program.components().count() > 1 {
+        program.is_file()
+    } else {
+        std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
+    };
+    let systemd = std::env::var_os("XDG_RUNTIME_DIR")
+        .is_some_and(|d| Path::new(&d).join("systemd/private").exists());
+    if found && systemd {
+        let mut scoped = Command::new("systemd-run");
+        scoped
+            .args(["--user", "--scope", "--quiet", "--collect", "--"])
+            .arg(cmd.get_program())
+            .args(cmd.get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(dir) = cmd.get_current_dir() {
+            scoped.current_dir(dir);
+        }
+        if scoped.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
 }
 
 /// Opens the native OS "Open With" dialog when supported (on Linux UI frontends show their own list
@@ -264,26 +278,16 @@ fn parse_desktop_entry(id: &str, content: &str) -> Option<InstalledApp> {
 }
 
 pub fn launch_app_with_file(app: &InstalledApp, file_path: &Path) -> io::Result<()> {
-    if Command::new("gtk-launch")
-        .arg(&app.id)
-        .arg(file_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
-    {
+    if spawn_in_own_scope(Command::new("gtk-launch").arg(&app.id).arg(file_path)).is_ok() {
         return Ok(());
     }
-    if Command::new("gio")
-        .arg("launch")
-        .arg(Path::new("/usr/share/applications").join(&app.id))
-        .arg(file_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
+    if spawn_in_own_scope(
+        Command::new("gio")
+            .arg("launch")
+            .arg(Path::new("/usr/share/applications").join(&app.id))
+            .arg(file_path),
+    )
+    .is_ok()
     {
         return Ok(());
     }
@@ -294,13 +298,7 @@ pub fn launch_app_with_file(app: &InstalledApp, file_path: &Path) -> io::Result<
             t!("Executável não definido para este aplicativo.", "No executable defined for this application."),
         ));
     }
-    Command::new(cmd_bin)
-        .arg(file_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    Ok(())
+    spawn_in_own_scope(Command::new(cmd_bin).arg(file_path))
 }
 
 /// On pure X11 sessions (not Wayland), queries the active window's `(x, y)` coordinates via `xdotool`.
@@ -384,7 +382,7 @@ fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
         }
         // Os outros terminais herdam a pasta atual do processo.
         c.current_dir(dir);
-        c.spawn().is_ok()
+        spawn_in_own_scope(&mut c).is_ok()
     };
     let mut candidates: Vec<String> = Vec::new();
     if let Ok(t) = std::env::var("TERMINAL") {
@@ -410,7 +408,7 @@ fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_native_executable;
+    use super::{is_native_executable, spawn_in_own_scope};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
@@ -451,5 +449,11 @@ mod tests {
         assert!(!is_native_executable(&versioned_so));
         assert!(is_native_executable(&script_exec));
         assert!(!is_native_executable(&data_with_x));
+    }
+
+    #[test]
+    fn own_scope_spawn_fails_for_missing_program() {
+        // The terminal and "open with" fallback chains depend on this error.
+        assert!(spawn_in_own_scope(&mut std::process::Command::new("gt-no-such-program-xyz")).is_err());
     }
 }
