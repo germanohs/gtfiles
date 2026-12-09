@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [features]
 default = ["gui"]
-gui = ["dep:eframe", "dep:png", "dep:wl-clipboard-rs", "dep:winit", "dep:wgpu"]
+gui = ["dep:eframe", "dep:png", "dep:wl-clipboard-rs", "dep:winit", "dep:wgpu", "dep:windows"]
 
 [dependencies]
 # Só o que é comum; o desenho da janela é escolhido por sistema, mais abaixo
@@ -74,6 +74,15 @@ eframe = { version = "0.37", optional = true, default-features = false, features
     "wgpu_no_default_features",
 ] }
 wgpu = { version = "30.0", optional = true, default-features = false, features = ["dx12"] }
+# Interfaces COM do sistema (diálogo de escolher pasta e de salvar, atalho do Menu Iniciar). O
+# pacote já entra com o DirectX; aqui só se ligam mais partes dele.
+windows = { version = "0.62", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 windows-sys = { version = "0.61.2", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",

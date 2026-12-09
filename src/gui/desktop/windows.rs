@@ -1,9 +1,21 @@
 //! Integração com o desktop Windows: área de transferência de arquivos compatível com o
-//! Explorador de Arquivos (`CF_HDROP` + "Preferred DropEffect", que diz se é copiar ou recortar).
+//! Explorador de Arquivos (`CF_HDROP` + "Preferred DropEffect", que diz se é copiar ou recortar)
+//! os diálogos do próprio sistema para escolher pasta e salvar arquivo, e o atalho no Menu Iniciar.
 use super::{ClipboardFiles, DialogOutcome, DialogPurpose, KwinRule};
+use ::windows::core::{Interface, Result as ComResult, HSTRING};
+use ::windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+use ::windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED, STGM_READ,
+};
+use ::windows::Win32::UI::Shell::{
+    FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, IShellLinkW, SHCreateItemFromParsingName, ShellLink,
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+};
+use ::windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use std::ffi::{c_void, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -142,22 +154,137 @@ pub fn clipboard_read_files() -> ClipboardFiles {
     ClipboardFiles { paths, cut, readable: true }
 }
 
-// shortcut: sem diálogo nativo de pasta/arquivo; a interface pede o caminho em um campo próprio.
-// Trocar por IFileDialog na etapa de integração com o sistema.
+/// COM ligado nesta thread; desliga ao sair do escopo.
+struct Com;
+
+impl Com {
+    fn init() -> Option<Self> {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok().then_some(Self)
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+/// Monta o diálogo do sistema (o mesmo do Explorador): escolher uma pasta a partir de `start`,
+/// ou salvar um arquivo com `start` como nome sugerido.
+fn build_dialog(title: &str, start: &Path, save: bool) -> ComResult<IFileDialog> {
+    unsafe {
+        let class = if save { &FileSaveDialog } else { &FileOpenDialog };
+        let dialog: IFileDialog = CoCreateInstance(class, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetTitle(&HSTRING::from(title))?;
+        let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
+        if !save {
+            options |= FOS_PICKFOLDERS;
+        }
+        dialog.SetOptions(options)?;
+        let folder = if save { start.parent() } else { Some(start) };
+        // Pasta inicial que não existe mais: o diálogo abre onde o sistema preferir.
+        if let Some(folder) = folder
+            && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(folder), None)
+        {
+            dialog.SetFolder(&item)?;
+        }
+        if save && let Some(name) = start.file_name() {
+            dialog.SetFileName(&HSTRING::from(name))?;
+        }
+        Ok(dialog)
+    }
+}
+
+/// O caminho que o diálogo tem como resposta (a pasta ou o arquivo escolhido).
+fn dialog_result(dialog: &IFileDialog) -> ComResult<PathBuf> {
+    unsafe {
+        let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = PathBuf::from(OsString::from_wide(name.as_wide()));
+        CoTaskMemFree(Some(name.0 as *const c_void));
+        Ok(path)
+    }
+}
+
+/// A janela do GT Files, para o diálogo abrir na frente dela: o clique que pediu o diálogo
+/// acabou de acontecer nela.
+fn app_window() -> Option<HWND> {
+    unsafe {
+        let window = GetForegroundWindow();
+        let mut process = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        (!window.is_invalid() && process == std::process::id()).then_some(window)
+    }
+}
+
+/// Mostra o diálogo e espera a resposta. `Ok(None)`: a pessoa cancelou.
+fn show_dialog(title: &str, start: &Path, save: bool) -> ComResult<Option<PathBuf>> {
+    let dialog = build_dialog(title, start, save)?;
+    match unsafe { dialog.Show(app_window()) } {
+        Err(err) if err.code() == ERROR_CANCELLED.to_hresult() => Ok(None),
+        shown => shown.and_then(|()| dialog_result(&dialog)).map(Some),
+    }
+}
+
+/// Em uma thread à parte, para a janela continuar viva enquanto o diálogo está aberto. Se o
+/// sistema não entregar o diálogo, a interface pede o caminho em um campo próprio.
 pub(super) fn run_dialog(
     tx: mpsc::Sender<DialogOutcome>,
     ctx: eframe::egui::Context,
-    _title: String,
+    title: String,
     start: PathBuf,
     purpose: DialogPurpose,
-    _save: bool,
+    save: bool,
 ) {
-    let _ = tx.send(DialogOutcome::Unavailable(purpose, start));
-    ctx.request_repaint();
+    std::thread::spawn(move || {
+        let shown = Com::init().and_then(|_com| show_dialog(&title, &start, save).ok());
+        let outcome = match shown {
+            Some(Some(path)) => DialogOutcome::Picked(purpose, path),
+            Some(None) => DialogOutcome::Cancelled,
+            None => DialogOutcome::Unavailable(purpose, start),
+        };
+        let _ = tx.send(outcome);
+        ctx.request_repaint();
+    });
 }
 
-// shortcut: ainda não cria atalho no Menu Iniciar; entra na etapa de integração com o sistema.
-pub fn install_desktop_integration() {}
+/// Grava o atalho `link` apontando para `exe` (o ícone é o do próprio executável). Um atalho
+/// que já aponta para lá não é regravado.
+fn write_shortcut(link: &Path, exe: &Path) -> ComResult<()> {
+    unsafe {
+        let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let file: IPersistFile = shortcut.cast()?;
+        let mut target = [0u16; 1024];
+        if file.Load(&HSTRING::from(link), STGM_READ).is_ok() && shortcut.GetPath(&mut target, null_mut(), 0).is_ok() {
+            let len = target.iter().position(|&unit| unit == 0).unwrap_or(target.len());
+            if Path::new(&OsString::from_wide(&target[..len])) == exe {
+                return Ok(());
+            }
+        }
+        shortcut.SetPath(&HSTRING::from(exe))?;
+        if let Some(parent) = link.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        file.Save(&HSTRING::from(link), true)
+    }
+}
+
+/// Atalho "GT Files" no Menu Iniciar de quem abriu o programa (só para o binário release). Roda
+/// em segundo plano para não atrasar a abertura da janela.
+pub fn install_desktop_integration() {
+    std::thread::spawn(|| {
+        let (Ok(exe), Some(appdata)) = (std::env::current_exe(), std::env::var_os("APPDATA")) else {
+            return;
+        };
+        let path = exe.to_string_lossy();
+        if [r"\deps\", r"\examples\", r"\debug\"].iter().any(|dir| path.contains(dir)) {
+            return;
+        }
+        let link = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\GT Files.lnk");
+        if let Some(_com) = Com::init() {
+            let _ = write_shortcut(&link, &exe);
+        }
+    });
+}
 
 // shortcut: arrastar para fora exige ser origem OLE (DoDragDrop); entra na etapa de integração.
 pub fn start_external_drag(_paths: &[PathBuf]) -> Result<(), String> {
@@ -214,5 +341,38 @@ mod tests {
         // 20 de cabeçalho + ("C:\a" + NUL) + ("D:\b" + NUL) + NUL final, 2 bytes por unidade.
         assert_eq!(data.len(), 20 + (5 + 5 + 1) * 2);
         assert_eq!(&data[data.len() - 4..], &[0, 0, 0, 0]);
+    }
+
+    /// Tudo menos mostrar: o diálogo nasce, aceita as opções e a pasta inicial, e o de salvar
+    /// guarda o nome sugerido. E o atalho do Menu Iniciar, gravado em uma pasta de teste.
+    #[test]
+    fn system_dialogs_and_shortcut_are_built() {
+        let _com = Com::init().expect("COM");
+        let temp = std::env::temp_dir();
+        let pick = build_dialog("Escolha a pasta", &temp, false).unwrap();
+        unsafe {
+            assert!(pick.GetOptions().unwrap().contains(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM));
+            let folder = pick.GetFolder().unwrap().GetDisplayName(SIGDN_FILESYSPATH).unwrap();
+            assert_eq!(std::fs::canonicalize(OsString::from_wide(folder.as_wide())).unwrap(), std::fs::canonicalize(&temp).unwrap());
+            CoTaskMemFree(Some(folder.0 as *const c_void));
+
+            let save = build_dialog("Salvar", &temp.join("lista.txt"), true).unwrap();
+            let name = save.GetFileName().unwrap();
+            assert_eq!(name.to_string().unwrap(), "lista.txt");
+            CoTaskMemFree(Some(name.0 as *const c_void));
+        }
+        // O atalho guarda o executável e não é regravado sem necessidade.
+        let link = temp.join(format!("gt-atalho-{}.lnk", std::process::id()));
+        let exe = std::env::current_exe().unwrap();
+        write_shortcut(&link, &exe).unwrap();
+        let written = std::fs::metadata(&link).unwrap().modified().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        write_shortcut(&link, &exe).unwrap();
+        assert_eq!(std::fs::metadata(&link).unwrap().modified().unwrap(), written);
+        write_shortcut(&link, &temp.join("outro.exe")).unwrap();
+        assert_ne!(std::fs::metadata(&link).unwrap().modified().unwrap(), written);
+        std::fs::remove_file(&link).unwrap();
+        // Uma pasta inicial que não existe não impede o diálogo.
+        build_dialog("Escolha a pasta", Path::new(r"C:\gt-nao-existe\x"), false).unwrap();
     }
 }

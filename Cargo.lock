@@ -27,6 +27,7 @@ dependencies = [
  "tikv-jemallocator",
  "uuid",
  "wgpu",
+ "windows",
  "windows-sys 0.61.2",
  "winit",
  "wl-clipboard-rs",
