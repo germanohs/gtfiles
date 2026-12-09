@@ -14,7 +14,7 @@ mod windows;
 use windows as os;
 
 pub use os::{
-    clipboard_copy_paths, clipboard_read_files, create_kwin_rule, event_loop_hook,
+    clipboard_copy_paths, clipboard_read_files, create_kwin_rule, drag_out_of_window, event_loop_hook,
     install_desktop_integration, is_kde, kwin_rule_state, running_on_x11, start_external_drag,
 };
 

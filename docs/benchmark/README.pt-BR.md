@@ -2,9 +2,47 @@
 
 [English](README.md) | **Português**
 
-A série mais recente, com a versão 0.0.3, vem logo abaixo. Depois dela fica o registro do primeiro teste, medido em 07/12/2026: copiar a mesma pasta, no mesmo disco, com o Dolphin (o gerenciador de arquivos do KDE) e com o GT Files. Os números abaixo são os medidos, sem arredondar a favor de ninguém, e o script que fez o teste está no repositório para qualquer pessoa repetir.
+A série mais recente, a primeira no Windows, vem logo abaixo, seguida da mais recente no Linux, com a versão 0.0.3. Depois dela fica o registro do primeiro teste, medido em 07/12/2026: copiar a mesma pasta, no mesmo disco, com o Dolphin (o gerenciador de arquivos do KDE) e com o GT Files. Os números abaixo são os medidos, sem arredondar a favor de ninguém, e o script que fez o teste está no repositório para qualquer pessoa repetir.
 
 > **Sobre o nome e a versão.** O teste foi feito em 07/12/2026 com a versão 4.0.42, quando o programa ainda se chamava GHS Explorer. O GT Files 0.0.1 é o mesmo código com o nome novo, e o teste não foi repetido depois da troca. As capturas da página Operações são do dia do teste.
+
+## GT Files 0.0.4 no Windows (09/12/2026)
+
+A primeira série no Windows, com o código da versão 0.0.4. Duas pastas foram copiadas e depois excluídas (exclusão definitiva) com o motor do GT Files, o `robocopy` com várias quantidades de threads, o `rd /s /q` e o motor do Explorador de Arquivos. Tempos em segundos, mediana de 3 rodadas, com a ordem dos programas trocando a cada rodada. Os dados brutos estão em [`dados/windows-0.0.4.tsv`](dados/windows-0.0.4.tsv).
+
+### 40.000 arquivos pequenos (400 pastas, 313 MiB)
+
+| Programa | Cópia | Exclusão | GT Files é (cópia / exclusão) |
+|---|---:|---:|---:|
+| **GT Files 0.0.4** | **4,92 s** | **2,33 s** | |
+| `robocopy /MT:128` | 9,03 s | 4,79 s | 1,8x / 2,1x mais rápido |
+| `robocopy /MT:32` | 11,14 s | 5,06 s | 2,3x / 2,2x mais rápido |
+| `robocopy` (padrão, 1 thread) | 14,36 s | 4,14 s | 2,9x / 1,8x mais rápido |
+| `robocopy /MT:8` | 20,58 s | 4,18 s | 4,2x / 1,8x mais rápido |
+| Explorador de Arquivos (`IFileOperation`) | 38,90 s | 6,60 s | 7,9x / 2,8x mais rápido |
+
+A coluna de exclusão das linhas do `robocopy` é o `rd /s /q` na cópia que o `robocopy` tinha acabado de fazer.
+
+### 4 arquivos grandes (512 MiB cada, 2 GiB)
+
+| Programa | Cópia | Exclusão |
+|---|---:|---:|
+| **GT Files 0.0.4** | **0,62 s** | **0,19 s** |
+| `robocopy /MT:8` | 0,57 s | 0,19 s |
+| `robocopy /MT:128` | 0,63 s | 0,19 s |
+| `robocopy /MT:32` | 0,80 s | 0,19 s |
+| `robocopy` (padrão, 1 thread) | 0,93 s | 0,15 s |
+| Explorador de Arquivos (`IFileOperation`) | 0,94 s | 0,16 s |
+
+Com arquivos grandes não há vencedor claro: o `robocopy /MT:8` foi 8% mais rápido que o GT Files na cópia e o Explorador foi um pouco mais rápido na exclusão. 2 GiB em 0,6 s é mais rápido do que o disco virtual grava, então esses números medem sobretudo o cache do sistema, igual para todos os programas.
+
+### Como foi medido
+
+- **Máquina:** uma máquina virtual com Windows Server 2025 (QEMU/KVM, 16 processadores virtuais, 8 GB de memória, NTFS num disco virtio com o cache de gravação do hospedeiro) num PC com Linux. O PC estava com outros programas abertos durante o teste, o que explica parte da variação entre rodadas, principalmente no `robocopy`.
+- **GT Files:** o motor de cópia e exclusão do programa, chamado direto pelo teste `tests/bench_engine.rs` (as threads padrão: 32 de varredura e 8 de cópia), com o tempo contado do pedido ao fim da operação. Numa medição anterior, a mesma cópia pedida pela janela levou de 4,5 a 4,7 s e a exclusão de 1,9 a 2,0 s.
+- **Explorador de Arquivos:** a interface `IFileOperation`, a mesma que o próprio Explorador chama em Copiar/Colar e Excluir, sem janela e sem perguntas (o caso mais favorável a ele). Chamada por [`scripts/windows/explorador.ps1`](../../scripts/windows/explorador.ps1).
+- **`robocopy` e `rd`:** [`scripts/windows/mede.ps1`](../../scripts/windows/mede.ps1), que também roda o motor do GT Files. O cache de leitura foi aquecido antes de cada série, para todos partirem do mesmo estado. As pastas de teste são criadas por [`scripts/windows/gera-massa.ps1`](../../scripts/windows/gera-massa.ps1).
+- Toda cópia foi conferida pela quantidade de arquivos e de bytes.
 
 ## GT Files 0.0.3 contra outros programas (08/12/2026)
 

@@ -4,7 +4,7 @@
 
 **A multithreaded file manager for Linux, written in Rust.**
 
-GT Files does not treat a large folder as a queue of one file at a time. Listing folders, searching, copying, deleting and computing folder sizes are all split across the CPU cores. The interface is built with egui, with the Windows 11 look and feel (WinUI 3 / Fluent), for Wayland and X11.
+GT Files does not treat a large folder as a queue of one file at a time. Listing folders, searching, copying, deleting and computing folder sizes are all split across the CPU cores. The interface is built with egui, with the Windows 11 look and feel (WinUI 3 / Fluent), for Wayland and X11, and now also for Windows.
 
 > **123 thousand files (3.6 GB) copied in 1.13 seconds and deleted in 0.87 s.** In the same test, on the same disk, `cp` took 1.42 s, `rm` 0.97 s, Nautilus 3.6 s and Dolphin 206 s to copy. The numbers, the method and the limits of the test are in [other programs](#other-programs).
 
@@ -88,6 +88,18 @@ The same folder, copied and then deleted on December 8, 2026 with GT Files 0.0.3
 
 GT Files was the fastest of all the programs measured, in the copy and in the delete, with its window open and the progress on screen. With version 0.0.2 the `cp` command was still faster (1.6 s against 2.8 s); the [benchmark record](docs/benchmark/README.md#gt-files-003-against-other-programs-december-8-2026) explains what changed and how each program was timed.
 
+### On Windows
+
+The Windows version (0.0.4, not yet released) was measured on December 9, 2026 in a Windows Server 2025 virtual machine, copying and deleting 40,000 small files (313 MiB). Median of 3 runs:
+
+| Program | Copy | Delete |
+|---|---:|---:|
+| **GT Files 0.0.4** | **4.92 s** | **2.33 s** |
+| `robocopy /MT:128` / `rd /s /q` | 9.03 s | 4.79 s |
+| File Explorer (its copy and delete engine, no window) | 38.90 s | 6.60 s |
+
+GT Files copied 7.9 times faster than File Explorer and 1.8 times faster than the fastest `robocopy`. With four 2 GiB files the result is a tie: `robocopy /MT:8` copied in 0.57 s and GT Files in 0.62 s. All the numbers, the method and the limits are in the [benchmark record](docs/benchmark/README.md#gt-files-004-on-windows-december-9-2026).
+
 ## What else makes the copy fast
 
 Besides threads, the copy uses what the Linux kernel offers: block cloning (`FICLONE`, on Btrfs, XFS and bcachefs), `copy_file_range` in 4 MiB chunks, sparse-file preservation and publishing without overwriting: a new file is written without a name (`O_TMPFILE`) and linked into the folder only when it is complete (`linkat`); replacing a file uses a temporary name and `renameat2`. A file only appears at the destination when it is complete.
@@ -146,6 +158,16 @@ To run the tests:
 ```bash
 cargo test
 ```
+
+### Windows
+
+The Windows build is made from Linux, with the `x86_64-pc-windows-gnu` target and MinGW-w64 (`rustup target add x86_64-pc-windows-gnu`):
+
+```bash
+cargo build --release --target x86_64-pc-windows-gnu
+```
+
+The result is `target/x86_64-pc-windows-gnu/release/GTFiles.exe`, a single file that runs on Windows 10 and 11 without installing anything. The window is drawn with DirectX 12, so it also opens on machines without a video driver. On first run it creates a shortcut in the Start Menu.
 
 ## Documentation
 

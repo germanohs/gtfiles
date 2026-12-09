@@ -99,6 +99,24 @@ impl GtApp {
 
     /// Fim do frame: cursor e etiqueta do arrasto e, ao soltar o botão, a cópia ou movimentação.
     pub fn finish_item_drag(&mut self, ctx: &egui::Context) {
+        // O arrasto entregue ao sistema terminou (o botão foi solto): o outro programa pode ter
+        // movido os itens, então a lista é lida de novo.
+        let folder_time = |app: &Self| std::fs::metadata(&app.ctrl.state.current_path).and_then(|m| m.modified()).ok();
+        if self.dragged_out && !ctx.input(|i| i.pointer.primary_down()) {
+            self.dragged_out = false;
+            self.reload_keep_selection();
+            self.drag_out_watch = Some((std::time::Instant::now() + std::time::Duration::from_secs(10), folder_time(self)));
+        }
+        // O Explorador, por exemplo, move os itens em segundo plano depois de recebê-los: a pasta
+        // é lida de novo quando a data dela muda, por alguns segundos.
+        if let Some((until, seen)) = self.drag_out_watch {
+            let now = folder_time(self);
+            if now != seen {
+                self.reload_keep_selection();
+            }
+            self.drag_out_watch = (std::time::Instant::now() < until).then_some((until, now));
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         let Some(drag) = self.drag.as_mut() else { return };
         let (down, mods, pos) = ctx.input(|i| (i.pointer.primary_down(), i.modifiers, i.pointer.latest_pos()));
         let hover = drag.hover.take();
@@ -112,6 +130,13 @@ impl GtApp {
                 drag.default_kind(target)
             }
         });
+        // Saiu da janela com o botão apertado: onde o sistema sabe continuar o arrasto até outro
+        // programa, ele assume e o arrasto interno acaba aqui.
+        if down && pos.is_none_or(|p| !ctx.content_rect().contains(p)) && super::desktop::drag_out_of_window(&drag.paths) {
+            self.drag = None;
+            self.dragged_out = true;
+            return;
+        }
         if !down {
             let paths = self.drag.take().map(|d| d.paths).unwrap_or_default();
             if let (Some(target), Some(kind)) = (hover, kind) {

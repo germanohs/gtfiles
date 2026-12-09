@@ -275,6 +275,12 @@ pub fn install_desktop_integration() {
     });
 }
 
+/// O arrasto de itens saiu da janela com o botão apertado: o sistema assume o arrasto? Aqui não
+/// (ver `start_external_drag`); o arrasto interno segue como estava.
+pub fn drag_out_of_window(_paths: &[PathBuf]) -> bool {
+    false
+}
+
 /// Arrastar para fora: o egui/winit não sabe ser ORIGEM de arrastar-e-soltar no Wayland,
 /// então abrimos uma pequena janela de arraste (ripdrag ou dragon-drop) com os arquivos;
 /// dela o usuário arrasta para o Dolphin, navegador, e-mail etc.

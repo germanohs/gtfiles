@@ -4,7 +4,7 @@
 
 **Gerenciador de arquivos multithread para Linux, escrito em Rust.**
 
-O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. Listar pastas, pesquisar, copiar, excluir e calcular tamanhos são tarefas divididas entre todos os núcleos do processador. A interface é feita em egui, com a aparência do Windows 11 (WinUI 3 / Fluent), para Wayland e X11.
+O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. Listar pastas, pesquisar, copiar, excluir e calcular tamanhos são tarefas divididas entre todos os núcleos do processador. A interface é feita em egui, com a aparência do Windows 11 (WinUI 3 / Fluent), para Wayland e X11, e agora também para Windows.
 
 > **123 mil arquivos (3,6 GB) copiados em 1,13 segundo e excluídos em 0,87 s.** No mesmo teste, no mesmo disco, o `cp` levou 1,42 s, o `rm` 0,97 s, o Nautilus 3,6 s e o Dolphin 206 s para copiar. Os números, o método e os limites do teste estão em [outros programas](#outros-programas).
 
@@ -88,6 +88,18 @@ A mesma pasta, copiada e depois excluída em 08/12/2026 com o GT Files 0.0.3 e o
 
 O GT Files foi o mais rápido de todos os programas medidos, na cópia e na exclusão, com a janela aberta e o progresso na tela. Na versão 0.0.2 o comando `cp` ainda era mais rápido (1,6 s contra 2,8 s); o [registro do teste](docs/benchmark/README.pt-BR.md#gt-files-003-contra-outros-programas-08122026) explica o que mudou e como cada programa foi cronometrado.
 
+### No Windows
+
+A versão para Windows (0.0.4, ainda não publicada) foi medida em 09/12/2026 numa máquina virtual com Windows Server 2025, copiando e excluindo 40.000 arquivos pequenos (313 MiB). Mediana de 3 rodadas:
+
+| Programa | Cópia | Exclusão |
+|---|---:|---:|
+| **GT Files 0.0.4** | **4,92 s** | **2,33 s** |
+| `robocopy /MT:128` / `rd /s /q` | 9,03 s | 4,79 s |
+| Explorador de Arquivos (o motor de cópia e exclusão dele, sem janela) | 38,90 s | 6,60 s |
+
+O GT Files copiou 7,9 vezes mais rápido que o Explorador e 1,8 vez mais rápido que o `robocopy` mais rápido. Com quatro arquivos que somam 2 GiB o resultado é empate: o `robocopy /MT:8` copiou em 0,57 s e o GT Files em 0,62 s. Todos os números, o método e os limites estão no [registro do teste](docs/benchmark/README.pt-BR.md#gt-files-004-no-windows-09122026).
+
 ## O que mais deixa a cópia rápida
 
 Além das threads, a cópia usa o que o kernel do Linux oferece: clonagem de blocos (`FICLONE`, em Btrfs, XFS e bcachefs), `copy_file_range` em blocos de 4 MiB, preservação de arquivos esparsos e publicação sem sobrescrever: um arquivo novo é gravado sem nome (`O_TMPFILE`) e só entra na pasta quando está completo (`linkat`); para substituir um arquivo, usa um nome temporário e `renameat2`. Um arquivo só aparece no destino quando está completo.
@@ -146,6 +158,16 @@ Para rodar os testes:
 ```bash
 cargo test
 ```
+
+### Windows
+
+A versão para Windows é compilada no Linux, com o alvo `x86_64-pc-windows-gnu` e o MinGW-w64 (`rustup target add x86_64-pc-windows-gnu`):
+
+```bash
+cargo build --release --target x86_64-pc-windows-gnu
+```
+
+O resultado é `target/x86_64-pc-windows-gnu/release/GTFiles.exe`, um arquivo só, que roda no Windows 10 e 11 sem instalar nada. A janela é desenhada com DirectX 12, então abre também em máquinas sem driver de vídeo. Na primeira vez ele cria um atalho no Menu Iniciar.
 
 ## Documentação
 

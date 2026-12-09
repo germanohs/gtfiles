@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-GT Files is a file manager for Linux (Wayland and X11) written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
+GT Files is a file manager for Linux (Wayland and X11) and Windows written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
 This manual describes version 0.0.3.
 
@@ -119,7 +119,7 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 
 **Choosing the destination.** In the context menu, **Copy to…** and **Move to…** open a folder picker.
 
-**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. Files dragged from another program into the window are copied to the current folder. To take files to another program, use **Drag to another program…** in the context menu.
+**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. Files dragged from another program into the window are copied to the current folder. To take files to another program, use **Drag to another program…** in the context menu. On Windows, just drag the items out of the GT Files window onto the other program; it receives them as if they came from File Explorer.
 
 **When an item with the same name already exists.** The program asks before starting:
 
@@ -280,4 +280,4 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 - Files dragged from another program always land in the current folder, even when dropped on a subfolder.
 - The **Subfolders** option of the advanced search and the **Also search in subfolders** button of the quick search are the same preference.
 - On Wayland, remembering the window position depends on a KDE rule or on opening through X11.
-- The program is developed and tested on Linux. The code has a layer for Windows, which is not part of this version.
+- The program is developed on Linux. The Windows version (0.0.4) is tested in a Windows Server 2025 virtual machine and has not been released yet. On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.

@@ -39,6 +39,11 @@ pub struct GtApp {
     pub band: Option<super::filelist::Band>,
     /// Itens da lista sendo arrastados para outra pasta.
     pub drag: Option<super::dragdrop::ItemDrag>,
+    /// O arrasto saiu da janela e está com o sistema; ao terminar, a lista é lida de novo.
+    pub dragged_out: bool,
+    /// Depois do arrasto para fora: até quando vigiar a data da pasta atual e a última vista. O
+    /// outro programa pode copiar ou mover os itens depois de o botão ser solto.
+    pub drag_out_watch: Option<(std::time::Instant, Option<std::time::SystemTime>)>,
     pub scroll_to_row: Option<usize>,
     pub seen_load_version: u64,
 
@@ -179,6 +184,8 @@ impl GtApp {
             cursor_row: None,
             band: None,
             drag: None,
+            dragged_out: false,
+            drag_out_watch: None,
             scroll_to_row: None,
             seen_load_version: 0,
             address_edit: None,
@@ -1866,8 +1873,9 @@ impl GtApp {
 
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if !dropped.is_empty() {
-            let target = self.ctrl.state.current_path.clone();
+        let target = self.ctrl.state.current_path.clone();
+        // Soltar na própria pasta em que os itens já estão não faz nada (como no arrasto interno).
+        if !dropped.is_empty() && !dropped.iter().all(|p| p.parent() == Some(target.as_path())) {
             self.import_paths(dropped, target, false);
         }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());

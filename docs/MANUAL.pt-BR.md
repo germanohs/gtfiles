@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-GT Files é um gerenciador de arquivos para Linux (Wayland e X11) escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
+GT Files é um gerenciador de arquivos para Linux (Wayland e X11) e Windows escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
 
 Este manual descreve a versão 0.0.3.
 
@@ -117,7 +117,7 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 
 **Escolhendo o destino.** No menu de contexto, **Copiar para…** e **Mover para…** abrem um seletor de pasta.
 
-**Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. Arquivos arrastados de outro programa para a janela são copiados para a pasta atual. Para levar arquivos a outro programa, use **Arrastar para outro programa…** no menu de contexto.
+**Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. Arquivos arrastados de outro programa para a janela são copiados para a pasta atual. Para levar arquivos a outro programa, use **Arrastar para outro programa…** no menu de contexto. No Windows, basta arrastar os itens para fora da janela do GT Files, até o outro programa; ele os recebe como se viessem do Explorador de Arquivos.
 
 **Quando já existe um item com o mesmo nome.** O programa pergunta antes de começar:
 
@@ -278,4 +278,4 @@ Atenção: `cargo clean` apaga a pasta `target/` e, com ela, o `GTFiles.conf` qu
 - Arquivos arrastados de outro programa caem sempre na pasta atual, mesmo quando soltos sobre uma subpasta.
 - A opção **Subpastas** da pesquisa avançada e o botão **Pesquisar também nas subpastas** da busca rápida são a mesma preferência.
 - No Wayland, lembrar a posição da janela depende de uma regra do KDE ou de abrir via X11.
-- O programa é desenvolvido e testado no Linux. O código tem uma camada para Windows, que não faz parte desta versão.
+- O programa é desenvolvido no Linux. A versão para Windows (0.0.4) é testada numa máquina virtual com Windows Server 2025 e ainda não foi publicada. No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.

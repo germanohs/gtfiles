@@ -1,23 +1,30 @@
 //! Integração com o desktop Windows: área de transferência de arquivos compatível com o
 //! Explorador de Arquivos (`CF_HDROP` + "Preferred DropEffect", que diz se é copiar ou recortar)
-//! os diálogos do próprio sistema para escolher pasta e salvar arquivo, e o atalho no Menu Iniciar.
+//! os diálogos do próprio sistema para escolher pasta e salvar arquivo, o atalho no Menu Iniciar
+//! e o arrasto de arquivos para outros programas.
 use super::{ClipboardFiles, DialogOutcome, DialogPurpose, KwinRule};
 use ::windows::core::{Interface, Result as ComResult, HSTRING};
-use ::windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+use ::windows::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use ::windows::Win32::Graphics::Gdi::ScreenToClient;
 use ::windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED, STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDataObject, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
 };
+use ::windows::Win32::System::Ole::{IDropSource, DROPEFFECT};
+use ::windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use ::windows::Win32::UI::Shell::{
-    FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, IShellLinkW, SHCreateItemFromParsingName, ShellLink,
-    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    BHID_DataObject, DefSubclassProc, FileOpenDialog, FileSaveDialog, IFileDialog, ILCreateFromPathW, ILFree,
+    IShellItem, IShellLinkW, SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
+    SetWindowSubclass, ShellLink, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
-use ::windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use ::windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE,
+};
 use std::ffi::{c_void, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
@@ -286,13 +293,74 @@ pub fn install_desktop_integration() {
     });
 }
 
-// shortcut: arrastar para fora exige ser origem OLE (DoDragDrop); entra na etapa de integração.
+/// No Windows não existe janelinha de arraste: o próprio arrasto da lista continua fora da janela
+/// (`drag_out_of_window`). O item do menu só explica isso.
 pub fn start_external_drag(_paths: &[PathBuf]) -> Result<(), String> {
     Err(t!(
-        "Arrastar para outros programas ainda não está disponível no Windows. Use Copiar e cole no outro programa.",
-        "Dragging to other programs is not available on Windows yet. Use Copy and paste in the other program."
+        "Arraste os itens selecionados para fora da janela do GT Files, até o outro programa.",
+        "Drag the selected items out of the GT Files window, onto the other program."
     )
     .to_string())
+}
+
+/// Mensagem particular da janela: "comece agora o arrasto do sistema".
+const WM_GT_DRAG_OUT: u32 = WM_APP + 0x47;
+/// Os itens do arrasto pedido, até a mensagem chegar.
+static DRAG_OUT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// O arrasto de itens saiu da janela com o botão apertado: o Windows assume (os mesmos dados que
+/// o Explorador oferece, então qualquer programa aceita). Devolve `true` se o pedido foi feito.
+///
+/// O arrasto do sistema roda um laço de mensagens próprio até o botão ser solto. Começá-lo aqui,
+/// no meio do desenho de um quadro, faria o Windows pedir outro quadro com este ainda aberto; por
+/// isso o pedido vai como mensagem para a própria janela e o arrasto começa quando ela chega.
+pub fn drag_out_of_window(paths: &[PathBuf]) -> bool {
+    let Some(window) = app_window() else { return false };
+    // Instalar de novo o mesmo tratador só atualiza: não empilha.
+    if !unsafe { SetWindowSubclass(window, Some(drag_out_proc), 1, 0) }.as_bool() {
+        return false;
+    }
+    *DRAG_OUT.lock().unwrap_or_else(|e| e.into_inner()) = paths.to_vec();
+    unsafe { PostMessageW(Some(window), WM_GT_DRAG_OUT, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
+unsafe extern "system" fn drag_out_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    if msg != WM_GT_DRAG_OUT {
+        return unsafe { DefSubclassProc(window, msg, wparam, lparam) };
+    }
+    let paths = std::mem::take(&mut *DRAG_OUT.lock().unwrap_or_else(|e| e.into_inner()));
+    let _ = system_drag(window, &paths);
+    // O sistema ficou com o botão do mouse até o fim; a janela nunca viu ele ser solto. Avisa,
+    // senão a interface segue achando que o arrasto continua. O egui só aceita o soltar com a
+    // posição do ponteiro conhecida, e ela se perdeu quando o ponteiro saiu: vai um movimento
+    // antes, com a posição real (fora da janela, então o sistema avisa a saída logo depois).
+    let mut point = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut point) };
+    let _ = unsafe { ScreenToClient(window, &mut point) };
+    let at = LPARAM((((point.y as u16) as isize) << 16) | (point.x as u16) as isize);
+    let _ = unsafe { PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(0), at) };
+    let _ = unsafe { PostMessageW(Some(window), WM_LBUTTONUP, WPARAM(0), at) };
+    LRESULT(0)
+}
+
+/// Arrasta `paths` com o arrasto do próprio Windows e só volta quando o botão é solto. Quem
+/// recebe decide entre copiar, mover e criar atalho, como ao arrastar do Explorador.
+fn system_drag(window: HWND, paths: &[PathBuf]) -> ComResult<()> {
+    let ids: Vec<*mut ITEMIDLIST> =
+        paths.iter().map(|path| unsafe { ILCreateFromPathW(&HSTRING::from(path.as_os_str())) }).filter(|id| !id.is_null()).collect();
+    let result = (|| unsafe {
+        let list: Vec<*const ITEMIDLIST> = ids.iter().map(|id| id.cast_const()).collect();
+        if list.is_empty() {
+            return Ok(());
+        }
+        let data: IDataObject = SHCreateShellItemArrayFromIDLists(&list)?.BindToHandler(None, &BHID_DataObject)?;
+        let effects = DROPEFFECT(DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+        SHDoDragDrop(Some(window), &data, None::<&IDropSource>, effects).map(drop)
+    })();
+    for id in ids {
+        unsafe { ILFree(Some(id)) };
+    }
+    result
 }
 
 /// No Windows não há escolha entre X11 e Wayland.
