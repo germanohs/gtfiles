@@ -2,8 +2,10 @@ use crate::core::models::Place;
 use std::env;
 use std::path::{Path, PathBuf};
 
+/// A raiz do disco do sistema (`C:\` em quase toda instalação).
 pub fn fallback_root() -> PathBuf {
-    PathBuf::from("C:\\")
+    let drive = env::var("SystemDrive").ok().filter(|d| d.len() == 2 && d.ends_with(':'));
+    PathBuf::from(format!("{}\\", drive.as_deref().unwrap_or("C:")))
 }
 
 /// `path` é `parent` ou está dentro dele? Os dois já normalizados; sem distinguir maiúsculas de
@@ -29,6 +31,16 @@ pub fn path_from_uri(decoded: &str) -> PathBuf {
     let bytes = decoded.as_bytes();
     let has_drive = bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':';
     PathBuf::from(if has_drive { &decoded[1..] } else { decoded }.replace('/', "\\"))
+}
+
+/// Pastas de fontes do usuário e do sistema, na ordem de preferência (é onde mora a Segoe UI).
+pub fn font_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
+    }
+    dirs.push(PathBuf::from(env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into())).join("Fonts"));
+    dirs
 }
 
 pub fn home_dir() -> PathBuf {

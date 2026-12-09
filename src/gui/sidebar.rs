@@ -126,10 +126,10 @@ impl GtApp {
         self.ctrl.load_tree_children(id, path.to_path_buf());
     }
 
-    /// Expande na árvore todos os ancestrais de `path` (a partir de Início ou de /).
+    /// Expande na árvore todos os ancestrais de `path` (a partir de Início ou da raiz do sistema).
     pub fn reveal_in_tree(&mut self, path: &Path) {
         let home = crate::platform::paths::home_dir();
-        let base = if path.starts_with(&home) { home } else { PathBuf::from("/") };
+        let base = if path.starts_with(&home) { home } else { crate::platform::paths::fallback_root() };
         let mut cur = base.clone();
         self.tree_expanded.insert(cur.clone());
         self.tree_request(&cur);
@@ -264,7 +264,8 @@ impl GtApp {
             if show_tree {
                 let home = crate::platform::paths::home_dir();
                 self.tree_node(ui, &home, t!("Início", "Home"), I::HOUSE, 0, &current, &mut nav);
-                self.tree_node(ui, Path::new("/"), t!("Sistema de arquivos", "File system"), I::HARD_DRIVES, 0, &current, &mut nav);
+                let root = crate::platform::paths::fallback_root();
+                self.tree_node(ui, &root, t!("Sistema de arquivos", "File system"), I::HARD_DRIVES, 0, &current, &mut nav);
             }
 
             let show_favs = self.section_header(ui, "favoritos", t!("Favoritos", "Favorites"), |app, ui| {
@@ -303,6 +304,7 @@ impl GtApp {
                 }
             });
             let vols = if show_vols { self.ctrl.state.storage_volumes.clone() } else { Vec::new() };
+            let root = crate::platform::paths::fallback_root();
             for v in vols {
                 let icon = if v.is_encrypted {
                     I::LOCK
@@ -312,7 +314,7 @@ impl GtApp {
                     I::HARD_DRIVE
                 };
                 let color = if v.is_mounted() { p.success } else { p.text_tertiary };
-                let active = v.mount_point.as_ref().is_some_and(|m| current.starts_with(m) && m != Path::new("/")) || (v.is_system_root && current == Path::new("/"));
+                let active = v.mount_point.as_ref().is_some_and(|m| current.starts_with(m) && *m != root) || (v.is_system_root && current == root);
                 let size = if v.size_bytes > 0 { Some(format_size(v.size_bytes)) } else { None };
                 // O nome do volume já traz o tamanho ("vmWin · 341,80 GB"): não repete à direita.
                 let size = size.filter(|sz| !v.display_name.contains(sz.as_str()));

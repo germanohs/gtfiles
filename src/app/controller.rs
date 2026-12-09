@@ -613,7 +613,7 @@ impl ExplorerController {
                     let mut dirs = Vec::new();
                     for entry in rd.flatten() {
                         let name = entry.file_name().to_string_lossy().into_owned();
-                        if !show_hidden && name.starts_with('.') {
+                        if !show_hidden && crate::platform::fs_ops::is_hidden_dir_entry(&entry) {
                             continue;
                         }
                         if let Ok(ft) = entry.file_type()

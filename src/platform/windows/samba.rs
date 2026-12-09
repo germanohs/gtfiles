@@ -1,6 +1,9 @@
 //! Compartilhamento Samba: só existe no Linux.
 use std::path::{Path, PathBuf};
 
+/// Não existe aqui: a interface nem mostra a aba "Compartilhar".
+pub const AVAILABLE: bool = false;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareAccess {
     None,

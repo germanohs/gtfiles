@@ -9,6 +9,9 @@ use std::process::{Command, Stdio};
 
 pub use super::samba_setup::{run_setup, setup_problems};
 
+/// A aba "Compartilhar" das propriedades existe neste sistema.
+pub const AVAILABLE: bool = true;
+
 /// Nível de acesso de um usuário (letra da ACL do usershare).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareAccess {

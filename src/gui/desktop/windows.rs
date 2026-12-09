@@ -343,6 +343,36 @@ mod tests {
         assert_eq!(&data[data.len() - 4..], &[0, 0, 0, 0]);
     }
 
+    /// O diálogo de verdade, na tela: só roda em uma sessão com área de trabalho
+    /// (`--ignored`). Abre o de escolher pasta, espera a janela aparecer e a fecha; a resposta
+    /// tem de ser "cancelado".
+    #[test]
+    #[ignore]
+    fn folder_dialog_opens_on_screen_and_reports_cancel() {
+        use ::windows::Win32::Foundation::{LPARAM, WPARAM};
+        use ::windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+
+        let title = format!("GT Files teste {}", std::process::id());
+        let (tx, rx) = mpsc::channel();
+        run_dialog(tx, eframe::egui::Context::default(), title.clone(), std::env::temp_dir(), DialogPurpose::CopyTo(Vec::new()), false);
+        let mut seen = false;
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Ok(window) = unsafe { FindWindowW(None, &HSTRING::from(title.as_str())) } {
+                seen = true;
+                unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+                break;
+            }
+        }
+        assert!(seen, "a janela do diálogo não apareceu");
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(DialogOutcome::Cancelled) => {}
+            Ok(DialogOutcome::Picked(_, path)) => panic!("escolheu {}", path.display()),
+            Ok(DialogOutcome::Unavailable(..)) => panic!("o sistema não entregou o diálogo"),
+            Err(err) => panic!("sem resposta: {err}"),
+        }
+    }
+
     /// Tudo menos mostrar: o diálogo nasce, aceita as opções e a pasta inicial, e o de salvar
     /// guarda o nome sugerido. E o atalho do Menu Iniciar, gravado em uma pasta de teste.
     #[test]

@@ -21,6 +21,18 @@ pub fn path_from_uri(decoded: &str) -> PathBuf {
     PathBuf::from(decoded)
 }
 
+/// Pastas de fontes do usuário e do sistema, na ordem de preferência.
+pub fn font_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+        dirs.push(home.join(".local/share/fonts"));
+        dirs.push(home.join(".fonts"));
+    }
+    dirs.push("/usr/share/fonts".into());
+    dirs.push("/usr/local/share/fonts".into());
+    dirs
+}
+
 pub fn home_dir() -> PathBuf {
     env::var_os("HOME")
         .filter(|v| !v.is_empty())

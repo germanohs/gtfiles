@@ -197,6 +197,12 @@ pub fn atomic_replace(tmp_path: &Path, target_path: &Path) -> io::Result<()> {
     fs::rename(tmp_path, target_path)
 }
 
+/// O mesmo teste de `is_hidden_entry` para um item de listagem: no Windows a listagem já traz
+/// os atributos, então não custa outra consulta.
+pub fn is_hidden_dir_entry(entry: &fs::DirEntry) -> bool {
+    is_hidden_entry(&entry.file_name().to_string_lossy(), entry.metadata().ok().as_ref())
+}
+
 pub fn is_hidden_entry(name: &str, meta: Option<&fs::Metadata>) -> bool {
     if let Some(m) = meta
         && (m.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0
@@ -223,9 +229,28 @@ pub fn same_filesystem(source: &Path, target: &Path) -> bool {
     source.components().next() == target.components().next()
 }
 
-/// Linhas da janela de propriedades que só existem em um sistema: aqui, nenhuma.
-pub fn extra_properties(_meta: &fs::Metadata, _is_directory: bool) -> Vec<(String, String)> {
-    Vec::new()
+/// Os atributos do Windows por extenso ("Somente leitura, Oculto"); "Normal" se nenhum.
+fn attribute_names(attributes: u32) -> String {
+    let names: Vec<&str> = [
+        (0x1, t!("Somente leitura", "Read-only")),
+        (0x2, t!("Oculto", "Hidden")),
+        (0x4, t!("Sistema", "System")),
+        (0x20, t!("Arquivo", "Archive")),
+        (0x200, t!("Esparso", "Sparse")),
+        (0x800, t!("Compactado", "Compressed")),
+        (0x1000, t!("Fora de linha", "Offline")),
+        (0x4000, t!("Criptografado", "Encrypted")),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| attributes & bit != 0)
+    .map(|(_, name)| name)
+    .collect();
+    if names.is_empty() { "Normal".to_string() } else { names.join(", ") }
+}
+
+/// Linhas da janela de propriedades próprias deste sistema: os atributos do arquivo.
+pub fn extra_properties(meta: &fs::Metadata, _is_directory: bool) -> Vec<(String, String)> {
+    vec![(t!("Atributos", "Attributes").to_string(), attribute_names(meta.file_attributes()))]
 }
 
 pub fn file_mode(meta: &fs::Metadata) -> u32 {
@@ -415,6 +440,12 @@ mod tests {
     use crate::app::file_operations::FileOperationService;
     use crate::core::operation_progress::CancelToken;
     use std::path::PathBuf;
+
+    #[test]
+    fn attributes_are_spelled_out() {
+        assert_eq!(attribute_names(0x80), "Normal");
+        assert_eq!(attribute_names(0x1 | 0x2 | 0x10), "Somente leitura, Oculto");
+    }
 
     /// Vizinhos `a` e `a.`: as chamadas comuns do Windows tratariam `a.` como `a`.
     #[test]

@@ -365,3 +365,32 @@ fn humanize_udisks_error(device_path: &Path, stderr: &str) -> String {
         )
     }
 }
+
+/// Completa uma unidade antes de mostrar as propriedades: a entrada da raiz vem com tipo "root"
+/// e sem dispositivo, e o que falta está no /proc/mounts.
+pub fn complete_volume(volume: &mut StorageVolume) {
+    if let Some(mp) = volume.mount_point.clone()
+        && (volume.fs_type.is_empty() || volume.fs_type == "root" || volume.device_path.is_none())
+        && let Some((dev, fs)) = mount_entry(&mp)
+    {
+        if volume.fs_type.is_empty() || volume.fs_type == "root" {
+            volume.fs_type = fs;
+        }
+        if volume.device_path.is_none() && dev.starts_with("/dev/") {
+            volume.device_path = Some(PathBuf::from(dev));
+        }
+    }
+}
+
+/// (dispositivo, tipo) da última montagem em `mount_point`, lido de /proc/mounts.
+fn mount_entry(mount_point: &Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string("/proc/mounts").ok()?;
+    let want = mount_point.to_string_lossy();
+    text.lines().rev().find_map(|l| {
+        let mut f = l.split_whitespace();
+        let (dev, mp, fs) = (f.next()?, f.next()?, f.next()?);
+        // /proc/mounts escapa espaços como \040.
+        (mp.replace("\\040", " ") == want).then(|| (dev.to_string(), fs.to_string()))
+    })
+}
+

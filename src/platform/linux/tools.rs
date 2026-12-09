@@ -5,6 +5,11 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// O alocador de memória do executável (o `main.rs` liga o jemalloc no Linux).
+pub fn allocator_name() -> &'static str {
+    "jemalloc"
+}
+
 pub fn configure_background_command(_cmd: &mut Command) {}
 
 pub fn find_7zip_executable() -> io::Result<PathBuf> {

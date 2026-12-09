@@ -41,9 +41,27 @@ pub fn same_filesystem(source: &Path, target: &Path) -> bool {
     }
 }
 
-/// Linhas da janela de propriedades que só existem aqui: dono, tamanho em disco e inode.
+/// Permissões no formato do `ls -l` (`drwxr-xr-x`).
+fn mode_string(mode: u32, dir: bool) -> String {
+    let mut s = String::with_capacity(10);
+    s.push(if dir { 'd' } else { '-' });
+    for shift in [6, 3, 0] {
+        let b = (mode >> shift) & 7;
+        s.push(if b & 4 != 0 { 'r' } else { '-' });
+        s.push(if b & 2 != 0 { 'w' } else { '-' });
+        s.push(if b & 1 != 0 { 'x' } else { '-' });
+    }
+    s
+}
+
+/// Linhas da janela de propriedades próprias deste sistema: permissões, dono, tamanho em disco
+/// e inode.
 pub fn extra_properties(meta: &fs::Metadata, is_directory: bool) -> Vec<(String, String)> {
-    let mut rows = vec![(t!("Dono (uid:gid)", "Owner (uid:gid)").to_string(), format!("{}:{}", meta.uid(), meta.gid()))];
+    let mode = meta.mode();
+    let mut rows = vec![
+        (t!("Permissões", "Permissions").to_string(), format!("{}  ({:o})", mode_string(mode, is_directory), mode & 0o7777)),
+        (t!("Dono (uid:gid)", "Owner (uid:gid)").to_string(), format!("{}:{}", meta.uid(), meta.gid())),
+    ];
     if !is_directory {
         rows.push((t!("Em disco", "Size on disk").to_string(), format_size(meta.blocks() * 512)));
     }
@@ -109,6 +127,11 @@ pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
 
 pub fn atomic_replace(tmp_path: &Path, target_path: &Path) -> io::Result<()> {
     fs::rename(tmp_path, target_path)
+}
+
+/// O mesmo teste de `is_hidden_entry` para um item de listagem, sem consultar o arquivo.
+pub fn is_hidden_dir_entry(entry: &fs::DirEntry) -> bool {
+    entry.file_name().as_encoded_bytes().first() == Some(&b'.')
 }
 
 pub fn is_hidden_entry(name: &str, _meta: Option<&fs::Metadata>) -> bool {

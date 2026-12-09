@@ -417,7 +417,7 @@ fn normalize_absolute(path: &Path) -> PathBuf {
         path.to_path_buf()
     } else {
         std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("/"))
+            .unwrap_or_else(|_| crate::platform::paths::fallback_root())
             .join(path)
     }
 }

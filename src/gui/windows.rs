@@ -150,18 +150,7 @@ impl PropertiesWindow {
     /// (instantâneo), sem varrer o conteúdo.
     pub fn new_volume(id: u64, volume: crate::platform::StorageVolume) -> Self {
         let mut volume = volume;
-        // A entrada da raiz vem com tipo "root" e sem dispositivo: completa pelo /proc/mounts.
-        if let Some(mp) = volume.mount_point.clone()
-            && (volume.fs_type.is_empty() || volume.fs_type == "root" || volume.device_path.is_none())
-            && let Some((dev, fs)) = mount_entry(&mp)
-        {
-            if volume.fs_type.is_empty() || volume.fs_type == "root" {
-                volume.fs_type = fs;
-            }
-            if volume.device_path.is_none() && dev.starts_with("/dev/") {
-                volume.device_path = Some(PathBuf::from(dev));
-            }
-        }
+        crate::platform::storage::complete_volume(&mut volume);
         let paths: Vec<PathBuf> = volume.mount_point.iter().cloned().collect();
         let items: Vec<ExplorerItem> = paths.iter().filter_map(|p| ExplorerItem::from_path(p).ok()).collect();
         let space = volume.mount_point.as_deref().and_then(|m| crate::platform::fs_ops::disk_space(m).ok());
@@ -295,7 +284,7 @@ impl PropertiesWindow {
                 if !native && window_header(ui, &__t) {
                     open = false;
                 }
-                let can_share = self.volume.is_none() && self.items.len() == 1 && self.items[0].is_directory && !self.items[0].is_symlink;
+                let can_share = crate::platform::samba::AVAILABLE && self.volume.is_none() && self.items.len() == 1 && self.items[0].is_directory && !self.items[0].is_symlink;
                 if can_share {
                     fluent::selector_bar(ui, &[t!("Geral", "General"), t!("Compartilhar", "Share")], &mut self.tab);
                     ui.add_space(12.0);
@@ -349,8 +338,6 @@ impl PropertiesWindow {
                         fluent::kv_row(ui, t!("Modificado", "Modified"), &it.modified_full());
                         fluent::kv_row(ui, t!("Acessado", "Accessed"), &format_datetime_full(it.accessed));
                         if let Ok(meta) = std::fs::symlink_metadata(&it.full_path) {
-                            let mode = crate::platform::fs_ops::file_mode(&meta);
-                            fluent::kv_row(ui, t!("Permissões", "Permissions"), &format!("{}  ({:o})", mode_string(mode, it.is_directory), mode & 0o7777));
                             for (label, value) in crate::platform::fs_ops::extra_properties(&meta, it.is_directory) {
                                 fluent::kv_row(ui, &label, &value);
                             }
@@ -478,18 +465,6 @@ impl PropertiesWindow {
     }
 }
 
-/// (dispositivo, tipo) da última montagem em `mount_point`, lido de /proc/mounts.
-fn mount_entry(mount_point: &std::path::Path) -> Option<(String, String)> {
-    let text = std::fs::read_to_string("/proc/mounts").ok()?;
-    let want = mount_point.to_string_lossy();
-    text.lines().rev().find_map(|l| {
-        let mut f = l.split_whitespace();
-        let (dev, mp, fs) = (f.next()?, f.next()?, f.next()?);
-        // /proc/mounts escapa espaços como \040.
-        (mp.replace("\\040", " ") == want).then(|| (dev.to_string(), fs.to_string()))
-    })
-}
-
 fn volume_body(ui: &mut egui::Ui, v: &VolumeProps) {
     let p = fluent::pal();
     let vol = &v.volume;
@@ -574,18 +549,6 @@ fn volume_body(ui: &mut egui::Ui, v: &VolumeProps) {
             fluent::kv_row(ui, t!("Criptografia", "Encryption"), "LUKS");
         }
     });
-}
-
-fn mode_string(mode: u32, dir: bool) -> String {
-    let mut s = String::with_capacity(10);
-    s.push(if dir { 'd' } else { '-' });
-    for shift in [6, 3, 0] {
-        let b = (mode >> shift) & 7;
-        s.push(if b & 4 != 0 { 'r' } else { '-' });
-        s.push(if b & 2 != 0 { 'w' } else { '-' });
-        s.push(if b & 1 != 0 { 'x' } else { '-' });
-    }
-    s
 }
 
 // ═════════════════════════════ Pesquisa avançada ═════════════════════════════

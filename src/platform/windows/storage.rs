@@ -140,6 +140,9 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
     volumes
 }
 
+/// Completa uma unidade antes de mostrar as propriedades: no Windows a listagem já traz tudo.
+pub fn complete_volume(_volume: &mut StorageVolume) {}
+
 pub fn mount_block_device(device_path: &Path) -> Result<PathBuf, String> {
     if device_path.is_dir() {
         Ok(device_path.to_path_buf())

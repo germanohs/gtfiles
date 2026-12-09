@@ -80,3 +80,43 @@ pub fn query_window_position() -> Option<(i32, i32)> {
 }
 
 pub fn restore_window_position(_x: i32, _y: i32) {}
+
+/// Abre um terminal na pasta: o Windows Terminal, se estiver instalado; senão o PowerShell.
+pub fn open_terminal(dir: &Path) -> Result<(), String> {
+    launch_terminal(dir, None)
+}
+
+/// Como `open_terminal`, mas já executa `command` na pasta, com a saída aparecendo ao vivo.
+/// Quando o comando termina, o terminal continua aberto na mesma pasta.
+pub fn run_in_terminal(dir: &Path, command: &str) -> Result<(), String> {
+    launch_terminal(dir, Some(command))
+}
+
+fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let shell_args = |cmd: &mut Command| {
+        cmd.arg("-NoExit");
+        if let Some(command) = command {
+            cmd.args(["-Command", command]);
+        }
+    };
+    // Sem comando, o Windows Terminal abre o perfil padrão de quem usa.
+    let mut terminal = Command::new("wt.exe");
+    terminal.arg("-d").arg(dir);
+    if command.is_some() {
+        terminal.arg("powershell.exe");
+        shell_args(&mut terminal);
+    }
+    if terminal.spawn().is_ok() {
+        return Ok(());
+    }
+    let mut shell = Command::new("powershell.exe");
+    shell_args(&mut shell);
+    shell
+        .current_dir(dir)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .map(drop)
+        .map_err(|err| tf!("Não foi possível abrir o terminal: {err}", "Could not open the terminal: {err}"))
+}

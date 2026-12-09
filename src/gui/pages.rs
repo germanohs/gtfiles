@@ -713,7 +713,7 @@ impl GtApp {
                 kv_row(ui, t!("Alvo", "Target"), build_info::BUILD_TARGET);
                 kv_row(ui, t!("Perfil", "Profile"), build_info::BUILD_PROFILE);
                 kv_row(ui, "CPU", &tf!("{threads} threads lógicas · E/S paralela até {io}", "{threads} logical threads · parallel I/O up to {io}"));
-                kv_row(ui, t!("Alocador", "Allocator"), "jemalloc");
+                kv_row(ui, t!("Alocador", "Allocator"), crate::platform::tools::allocator_name());
                 kv_row(ui, t!("Configuração", "Configuration"), &crate::app::settings_store::settings_path().to_string_lossy());
                 kv_row(ui, t!("Ícones", "Icons"), "Phosphor Icons (MIT)");
             });

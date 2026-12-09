@@ -402,13 +402,8 @@ fn find_fonts() -> HashMap<String, PathBuf> {
     }
     let wanted: Vec<&str> =
         UI_FONTS.iter().flat_map(|(r, s)| [*r].into_iter().chain(s.iter().copied())).chain(MONO_FONTS.iter().copied()).collect();
-    let mut dirs = Vec::new();
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        dirs.push(home.join(".local/share/fonts"));
-        dirs.push(home.join(".fonts"));
-    }
-    dirs.push("/usr/share/fonts".into());
-    dirs.push("/usr/local/share/fonts".into());
+    // Onde ficam as fontes é assunto de cada sistema.
+    let dirs = crate::platform::paths::font_dirs();
     let mut found = HashMap::new();
     for d in &dirs {
         walk(d, 3, &wanted, &mut found);

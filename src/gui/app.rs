@@ -506,7 +506,7 @@ impl GtApp {
         self.properties.push(PropertiesWindow::new(id, target, workers));
     }
 
-    /// Abre a pasta atual no terminal padrão (Konsole no KDE).
+    /// Abre a pasta atual no terminal padrão do sistema.
     pub fn open_terminal_here(&mut self) {
         let dir = self.ctrl.state.current_path.clone();
         self.open_terminal_at(&dir);
@@ -514,8 +514,8 @@ impl GtApp {
 
     /// Abre o terminal em `dir` já executando `command`, com a saída ao vivo.
     pub fn run_in_terminal_at(&mut self, dir: &std::path::Path, command: &str) {
-        if !super::filelist::run_in_terminal(dir, command) {
-            self.toast(t!("Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).", "No terminal found (install Konsole or set $TERMINAL)."), ToastKind::Error);
+        if let Err(msg) = crate::platform::desktop::run_in_terminal(dir, command) {
+            self.toast(&msg, ToastKind::Error);
         }
     }
 
@@ -549,8 +549,8 @@ impl GtApp {
 
     /// Abre `dir` no terminal padrão e avisa se nenhum terminal abriu.
     pub fn open_terminal_at(&mut self, dir: &std::path::Path) {
-        if !super::filelist::open_terminal(dir) {
-            self.toast(t!("Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).", "No terminal found (install Konsole or set $TERMINAL)."), ToastKind::Error);
+        if let Err(msg) = crate::platform::desktop::open_terminal(dir) {
+            self.toast(&msg, ToastKind::Error);
         }
     }
 
@@ -779,8 +779,9 @@ impl GtApp {
         self.tree_expanded.clear();
         let home = crate::platform::paths::home_dir();
         if !is_closed("sistema") {
-            self.tree_expanded.insert(PathBuf::from("/"));
-            self.tree_request(std::path::Path::new("/"));
+            let root = crate::platform::paths::fallback_root();
+            self.tree_expanded.insert(root.clone());
+            self.tree_request(&root);
         }
         if !is_closed("inicio") {
             // Início aberto: já mostra o caminho até a pasta atual.
@@ -1983,7 +1984,12 @@ impl GtApp {
                 self.toast(t!("Cópia concluída — 12.480 arquivos · 18,4 GB em 00:00:07.412", "Copy completed — 12,480 files · 18.4 GB in 00:00:07.412"), ToastKind::Success);
             }
         }
-        ctx.request_repaint();
+        // Durante uma medição a janela redesenha só como no uso normal (avisos de progresso e o
+        // intervalo de quando há operação em curso), não sem parar: onde o desenho é feito pelo
+        // processador (máquina sem placa de vídeo), isso tomaria núcleos da própria cópia.
+        if !self.bench.as_ref().is_some_and(|(_, shot)| shot.is_none()) {
+            ctx.request_repaint();
+        }
         let mut wait = std::env::var("GT_SHOT_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(90u64);
         if let Some((t0, shot)) = &mut self.bench {
             // A captura espera a cópia terminar (mais alguns quadros para a lista recarregar).

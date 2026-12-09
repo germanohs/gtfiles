@@ -8,6 +8,11 @@ use std::process::{Command, Stdio};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// O alocador de memória do executável: no Windows, o do próprio sistema.
+pub fn allocator_name() -> &'static str {
+    t!("o do Windows", "Windows heap")
+}
+
 pub fn configure_background_command(cmd: &mut Command) {
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
