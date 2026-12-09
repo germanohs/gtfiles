@@ -205,7 +205,7 @@ The Windows build is made from Linux, with the `x86_64-pc-windows-gnu` target an
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-The result is `target/x86_64-pc-windows-gnu/release/GTFiles.exe`, a single file that runs on Windows 10 and 11 without installing anything. The window is drawn with DirectX 12, so it also opens on machines without a video driver. On first run it creates a shortcut in the Start Menu.
+The result is `target/x86_64-pc-windows-gnu/release/GTFiles.exe`, a single file with no installer. It was tested on Windows Server 2025; Windows 10 and 11 were not tested yet. The window is drawn with DirectX 12, so it also opens on machines without a video driver. On first run it creates a shortcut in the Start Menu.
 
 ## Documentation
 

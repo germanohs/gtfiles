@@ -204,7 +204,7 @@ A versão para Windows é compilada no Linux, com o alvo `x86_64-pc-windows-gnu`
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-O resultado é `target/x86_64-pc-windows-gnu/release/GTFiles.exe`, um arquivo só, que roda no Windows 10 e 11 sem instalar nada. A janela é desenhada com DirectX 12, então abre também em máquinas sem driver de vídeo. Na primeira vez ele cria um atalho no Menu Iniciar.
+O resultado é `target/x86_64-pc-windows-gnu/release/GTFiles.exe`, um arquivo só, sem instalador. Foi testado no Windows Server 2025; o Windows 10 e o 11 ainda não foram testados. A janela é desenhada com DirectX 12, então abre também em máquinas sem driver de vídeo. Na primeira vez ele cria um atalho no Menu Iniciar.
 
 ## Documentação
 
