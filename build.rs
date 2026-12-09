@@ -8,7 +8,7 @@
 //! `env!("GT_BUILD_PROFILE")`, exibidos no título da janela, em Propriedades e em Sobre.
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -60,6 +60,67 @@ fn main() {
     println!("cargo:rustc-env=GT_BUILD_PROFILE={profile}");
     println!("cargo:rustc-env=GT_RUSTC_VERSION={rustc}");
     println!("cargo:rustc-env=GT_BUILD_TARGET={target}");
+
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_resources(root, &final_version);
+    }
+}
+
+/// Ícone, descrição e manifesto do executável do Windows: compila o roteiro de recursos com o
+/// `windres` do MinGW e liga o resultado só no executável. Sem a ferramenta, o build segue e o
+/// executável sai sem ícone.
+// shortcut: só o conjunto de ferramentas GNU; com MSVC seria `rc.exe` gerando um `.res`.
+fn embed_windows_resources(root: &Path, version: &str) {
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("gnu") {
+        return;
+    }
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap_or_default());
+    let asset = |relative: &str| root.join(relative).display().to_string().replace('\\', "/");
+    let mut numbers: Vec<&str> = version.split('.').collect();
+    numbers.resize(4, "0");
+    let numbers = numbers.join(",");
+    let script = format!(
+        r#"1 ICON "{icon}"
+1 24 "{manifest}"
+1 VERSIONINFO
+FILEVERSION {numbers}
+PRODUCTVERSION {numbers}
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "GT Files"
+      VALUE "ProductName", "GT Files"
+      VALUE "FileVersion", "{version}"
+      VALUE "ProductVersion", "{version}"
+      VALUE "OriginalFilename", "GTFiles.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#,
+        icon = asset("assets/icons/br.gt.Files.ico"),
+        manifest = asset("assets/windows/GTFiles.exe.manifest"),
+    );
+    let script_path = out_dir.join("gtfiles.rc");
+    let object = out_dir.join("gtfiles-resources.o");
+    let windres = if env::var("HOST").is_ok_and(|host| host.contains("windows")) { "windres" } else { "x86_64-w64-mingw32-windres" };
+    let compiled = fs::write(&script_path, script).is_ok()
+        && Command::new(windres)
+            .arg("--output-format=coff")
+            .arg(&script_path)
+            .arg(&object)
+            .status()
+            .is_ok_and(|status| status.success());
+    if compiled {
+        println!("cargo:rustc-link-arg-bins={}", object.display());
+    } else {
+        println!("cargo:warning={windres} não gerou os recursos: o executável sai sem ícone");
+    }
 }
 
 fn bump_patch_version(version: &str) -> String {
