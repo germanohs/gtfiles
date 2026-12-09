@@ -9,8 +9,6 @@ pub use crate::platform::elevation::{
     build_root_copy_args, build_root_delete_args, elevation_label, run_root_copy, run_root_delete,
     run_root_move,
 };
-#[cfg(not(windows))]
-pub use crate::platform::elevation::build_root_move_args;
 pub use crate::platform::fs_ops::{is_btrfs, safe_rename, same_path};
 
 use crossbeam_channel::{unbounded, RecvTimeoutError};

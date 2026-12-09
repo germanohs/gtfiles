@@ -1,4 +1,5 @@
-use crate::platform::paths::name_key;
+pub use crate::platform::paths::fallback_root;
+use crate::platform::paths::{name_key, path_from_uri, path_within, uri_path};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
 use std::collections::HashSet;
 use std::fs;
@@ -17,17 +18,6 @@ const URI_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'}')
     .add(b'[')
     .add(b']');
-
-pub fn fallback_root() -> PathBuf {
-    #[cfg(windows)]
-    {
-        PathBuf::from("C:\\")
-    }
-    #[cfg(not(windows))]
-    {
-        PathBuf::from("/")
-    }
-}
 
 /// Returns true if `path` represents a filesystem root (`/` on Unix, `C:\` or `\\srv\share` on Windows).
 pub fn is_filesystem_root(path: &Path) -> bool {
@@ -79,26 +69,7 @@ fn is_root_components(path: &Path) -> bool {
 }
 
 pub fn is_same_or_child(path: &Path, parent: &Path) -> bool {
-    let p = normalize_lexical(path);
-    let par = normalize_lexical(parent);
-    #[cfg(windows)]
-    {
-        let ps = p.to_string_lossy().to_ascii_lowercase();
-        let pars = par.to_string_lossy().to_ascii_lowercase();
-        if ps == pars {
-            return true;
-        }
-        let pars_sep = if pars.ends_with('\\') || pars.ends_with('/') {
-            pars
-        } else {
-            format!("{pars}\\")
-        };
-        ps.starts_with(&pars_sep)
-    }
-    #[cfg(not(windows))]
-    {
-        p == par || p.starts_with(&par)
-    }
+    path_within(&normalize_lexical(path), &normalize_lexical(parent))
 }
 
 pub fn normalize_roots(paths: &[PathBuf]) -> Vec<PathBuf> {
@@ -183,17 +154,7 @@ pub fn paths_to_uri_list(paths: &[PathBuf]) -> String {
 }
 
 pub fn path_to_file_uri(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    let normalized = if cfg!(windows) {
-        let slashed = s.replace('\\', "/");
-        if slashed.starts_with('/') {
-            slashed
-        } else {
-            format!("/{slashed}")
-        }
-    } else {
-        s.into_owned()
-    };
+    let normalized = uri_path(path);
     let encoded = utf8_percent_encode(&normalized, URI_ENCODE_SET);
     format!("file://{encoded}")
 }
@@ -215,23 +176,7 @@ pub fn parse_uri_list(raw: &str) -> Vec<PathBuf> {
             if let Ok(decoded) = percent_decode_str(path_part).decode_utf8()
                 && !decoded.is_empty()
             {
-                let candidate = if cfg!(windows) {
-                    let s = decoded.as_ref();
-                    // Strip leading slash in `file:///C:/...`
-                    let stripped = if s.len() >= 3
-                        && s.as_bytes()[0] == b'/'
-                        && s.as_bytes()[1].is_ascii_alphabetic()
-                        && s.as_bytes()[2] == b':'
-                    {
-                        &s[1..]
-                    } else {
-                        s
-                    };
-                    stripped.replace('/', "\\")
-                } else {
-                    decoded.into_owned()
-                };
-                paths.push(PathBuf::from(candidate));
+                paths.push(path_from_uri(&decoded));
             }
         }
     }

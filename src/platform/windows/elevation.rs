@@ -157,3 +157,57 @@ pub fn run_root_move(
 ) -> Result<(), String> {
     Err(t!("Mover como administrador não está disponível nesta plataforma.", "Move as administrator is not available on this platform.").to_string())
 }
+
+/// Se o programa foi aberto como administrador para cumprir uma tarefa (`--elevated-job
+/// <arquivo>`), cumpre e devolve o código de saída; senão, `None` e o programa abre normalmente.
+pub fn run_elevated_job_if_asked() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--elevated-job"
+            && let Some(job_file) = args.next()
+        {
+            let Ok(raw) = fs::read_to_string(&job_file) else {
+                return Some(2);
+            };
+            let Ok(spec) =
+                serde_json::from_str::<ElevatedJobSpec>(&raw)
+            else {
+                return Some(3);
+            };
+            let cancel = crate::core::operation_progress::CancelToken::new();
+            let res = match spec.action.as_str() {
+                "copy" => {
+                    let Some(dest) = spec.dest_dir else {
+                        return Some(4);
+                    };
+                    let mode = if spec.replace {
+                        CopyConflictMode::Replace
+                    } else {
+                        CopyConflictMode::Rename
+                    };
+                    crate::app::file_operations::FileOperationService::copy(
+                        &spec.sources,
+                        &dest,
+                        32,
+                        8,
+                        cancel,
+                        1,
+                        mode,
+                        None::<fn(crate::core::operation_progress::OperationProgress)>,
+                    )
+                }
+                "delete" => crate::app::file_operations::FileOperationService::delete(
+                    &spec.sources,
+                    32,
+                    8,
+                    cancel,
+                    1,
+                    None::<fn(crate::core::operation_progress::OperationProgress)>,
+                ),
+                _ => return Some(5),
+            };
+            return Some(if res.errors.is_empty() && !res.cancelled { 0 } else { 1 });
+        }
+    }
+    None
+}

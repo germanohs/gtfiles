@@ -11,25 +11,9 @@
 //! * Linha de comando / ambiente têm prioridade: `--config <arquivo>` ou `GT_CONFIG=<arquivo>`.
 //! * Primeira execução: copia as preferências que existirem em `~/.config/gt-files/settings.json`.
 use crate::core::settings::{ConfigLocation, ExplorerSettings};
+use crate::platform::fs_ops::dir_is_writable;
 use std::io;
 use std::path::{Path, PathBuf};
-
-fn dir_is_writable(dir: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
-            return false;
-        };
-        unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
-    }
-    #[cfg(not(unix))]
-    {
-        !std::fs::metadata(dir)
-            .map(|m| m.permissions().readonly())
-            .unwrap_or(true)
-    }
-}
 
 fn exe_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;

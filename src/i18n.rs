@@ -30,23 +30,9 @@ pub fn from_locale(locale: &str) -> Lang {
     if lang.eq_ignore_ascii_case("pt") { Lang::Pt } else { Lang::En }
 }
 
-/// Idioma do sistema. No Unix vale a primeira variável definida, na ordem do gettext:
-/// `LANGUAGE` (lista separada por `:`), `LC_ALL`, `LC_MESSAGES` e `LANG`.
+/// Idioma do sistema, perguntado do jeito de cada um.
 pub fn system() -> Lang {
-    #[cfg(windows)]
-    {
-        // SAFETY: função sem argumentos. A língua fica nos 10 bits baixos (0x16 = português).
-        let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-        if id & 0x3ff == 0x16 { Lang::Pt } else { Lang::En }
-    }
-    #[cfg(not(windows))]
-    {
-        ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
-            .iter()
-            .filter_map(|key| std::env::var(key).ok())
-            .find(|value| !value.is_empty())
-            .map_or(Lang::En, |value| from_locale(value.split(':').next().unwrap_or("")))
-    }
+    crate::platform::desktop::system_language()
 }
 
 /// Texto fixo na língua ativa: `t!("português", "english")`.

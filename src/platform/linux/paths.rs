@@ -2,6 +2,25 @@ use crate::core::models::Place;
 use std::env;
 use std::path::{Path, PathBuf};
 
+pub fn fallback_root() -> PathBuf {
+    PathBuf::from("/")
+}
+
+/// `path` é `parent` ou está dentro dele? Os dois já normalizados.
+pub fn path_within(path: &Path, parent: &Path) -> bool {
+    path == parent || path.starts_with(parent)
+}
+
+/// O caminho como vai em um endereço `file://`, antes de codificar.
+pub fn uri_path(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// O caminho local de um endereço `file://` já decodificado.
+pub fn path_from_uri(decoded: &str) -> PathBuf {
+    PathBuf::from(decoded)
+}
+
 pub fn home_dir() -> PathBuf {
     env::var_os("HOME")
         .filter(|v| !v.is_empty())

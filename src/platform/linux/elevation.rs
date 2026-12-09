@@ -8,6 +8,12 @@ pub fn elevation_label() -> &'static str {
     "root / sudo"
 }
 
+/// No Linux a elevação roda o próprio comando pelo `pkexec`: o programa nunca é reaberto para
+/// cumprir uma tarefa.
+pub fn run_elevated_job_if_asked() -> Option<i32> {
+    None
+}
+
 /// Builds safe argv for `pkexec cp` (never passes through a shell, always separates paths with `--`).
 pub fn build_root_copy_args(
     sources: &[PathBuf],

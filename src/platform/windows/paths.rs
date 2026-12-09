@@ -2,6 +2,35 @@ use crate::core::models::Place;
 use std::env;
 use std::path::{Path, PathBuf};
 
+pub fn fallback_root() -> PathBuf {
+    PathBuf::from("C:\\")
+}
+
+/// `path` é `parent` ou está dentro dele? Os dois já normalizados; sem distinguir maiúsculas de
+/// minúsculas, como o Windows.
+pub fn path_within(path: &Path, parent: &Path) -> bool {
+    let ps = path.to_string_lossy().to_ascii_lowercase();
+    let pars = parent.to_string_lossy().to_ascii_lowercase();
+    if ps == pars {
+        return true;
+    }
+    let pars_sep = if pars.ends_with('\\') || pars.ends_with('/') { pars } else { format!("{pars}\\") };
+    ps.starts_with(&pars_sep)
+}
+
+/// O caminho como vai em um endereço `file://`, antes de codificar: `C:\a` vira `/C:/a`.
+pub fn uri_path(path: &Path) -> String {
+    let slashed = path.to_string_lossy().replace('\\', "/");
+    if slashed.starts_with('/') { slashed } else { format!("/{slashed}") }
+}
+
+/// O caminho local de um endereço `file://` já decodificado: `/C:/a` vira `C:\a`.
+pub fn path_from_uri(decoded: &str) -> PathBuf {
+    let bytes = decoded.as_bytes();
+    let has_drive = bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':';
+    PathBuf::from(if has_drive { &decoded[1..] } else { decoded }.replace('/', "\\"))
+}
+
 pub fn home_dir() -> PathBuf {
     env::var_os("USERPROFILE")
         .filter(|v| !v.is_empty())

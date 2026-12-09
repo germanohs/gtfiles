@@ -1,3 +1,4 @@
+use crate::i18n::{from_locale, Lang};
 use crate::platform::types::{InstalledApp, MountedVolume};
 use crate::core::paths::unescape_mount_path;
 use std::collections::HashSet;
@@ -6,6 +7,16 @@ use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// Idioma do sistema: vale a primeira variável definida, na ordem do gettext: `LANGUAGE` (lista
+/// separada por `:`), `LC_ALL`, `LC_MESSAGES` e `LANG`.
+pub fn system_language() -> Lang {
+    ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|value| !value.is_empty())
+        .map_or(Lang::En, |value| from_locale(value.split(':').next().unwrap_or("")))
+}
 
 pub fn list_mounted_volumes() -> Vec<MountedVolume> {
     const IGNORED_FS: &[&str] = &[

@@ -8,6 +8,7 @@ use eframe::egui::{self, Rect, Stroke, StrokeKind, Vec2};
 
 use super::app::{GtApp, Transfer};
 use crate::fluent;
+use crate::platform::fs_ops::same_filesystem;
 
 /// Distância da etiqueta flutuante até o cursor.
 const LABEL_OFFSET: Vec2 = Vec2::new(fluent::SP_L, fluent::SP_XL);
@@ -41,20 +42,6 @@ impl ItemDrag {
         };
         if same { Transfer::Move } else { Transfer::Copy }
     }
-}
-
-#[cfg(unix)]
-fn same_filesystem(source: &Path, target: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::symlink_metadata(source), std::fs::metadata(target)) {
-        (Ok(a), Ok(b)) => a.dev() == b.dev(),
-        _ => true,
-    }
-}
-
-#[cfg(not(unix))]
-fn same_filesystem(source: &Path, target: &Path) -> bool {
-    source.components().next() == target.components().next()
 }
 
 fn display_name(path: &Path) -> String {

@@ -1,3 +1,4 @@
+use crate::i18n::Lang;
 use crate::platform::types::{InstalledApp, MountedVolume};
 use crate::platform::windows::fs_ops::to_wide_null;
 use crate::platform::windows::storage::list_storage_volumes;
@@ -8,6 +9,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+/// Idioma do sistema: o da interface do Windows para este usuário.
+pub fn system_language() -> Lang {
+    // SAFETY: função sem argumentos. A língua fica nos 10 bits baixos (0x16 = português).
+    let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    if id & 0x3ff == 0x16 { Lang::Pt } else { Lang::En }
+}
 
 pub fn list_mounted_volumes() -> Vec<MountedVolume> {
     list_storage_volumes()

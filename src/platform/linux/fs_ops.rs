@@ -1,5 +1,6 @@
 use crate::platform::linux::copier::rename_noreplace;
 use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
+use crate::core::models::format_size;
 use crate::core::paths::normalize_lexical;
 use std::fs::{self, File};
 use std::io;
@@ -21,6 +22,33 @@ pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSna
         mode,
         read_only: (mode & 0o200) == 0,
     }
+}
+
+/// Dá para gravar na pasta `dir`?
+pub fn dir_is_writable(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+}
+
+/// `source` e `target` estão no mesmo sistema de arquivos? Na dúvida, sim.
+pub fn same_filesystem(source: &Path, target: &Path) -> bool {
+    match (fs::symlink_metadata(source), fs::metadata(target)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev(),
+        _ => true,
+    }
+}
+
+/// Linhas da janela de propriedades que só existem aqui: dono, tamanho em disco e inode.
+pub fn extra_properties(meta: &fs::Metadata, is_directory: bool) -> Vec<(String, String)> {
+    let mut rows = vec![(t!("Dono (uid:gid)", "Owner (uid:gid)").to_string(), format!("{}:{}", meta.uid(), meta.gid()))];
+    if !is_directory {
+        rows.push((t!("Em disco", "Size on disk").to_string(), format_size(meta.blocks() * 512)));
+    }
+    rows.push(("Inode".to_string(), tf!("{} · dispositivo {}", "{} · device {}", meta.ino(), meta.dev())));
+    rows
 }
 
 /// `true` em btrfs: lá cada criação/remoção é uma transação na árvore de metadados e a

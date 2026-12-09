@@ -400,20 +400,8 @@ impl ExplorerSettings {
     }
 
     pub fn save_to(&mut self, path: &Path) -> io::Result<()> {
-        self.save_to_with(path, |tmp, dst| {
-            #[cfg(windows)]
-            {
-                // Fallback atomic-like replace when called directly from gt-core on Windows.
-                if dst.exists() {
-                    let _ = fs::remove_file(dst);
-                }
-                fs::rename(tmp, dst)
-            }
-            #[cfg(not(windows))]
-            {
-                fs::rename(tmp, dst)
-            }
-        })
+        // Nos dois sistemas, renomear por cima troca o arquivo de uma vez.
+        self.save_to_with(path, |tmp, dst| fs::rename(tmp, dst))
     }
 
     pub fn save_to_with<F>(&mut self, path: &Path, replace_fn: F) -> io::Result<()>

@@ -32,64 +32,10 @@ fn install_panic_hook() {
     }));
 }
 
-#[cfg(windows)]
-fn maybe_run_elevated_job() -> Option<i32> {
-    let mut args = std::env::args_os().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--elevated-job"
-            && let Some(job_file) = args.next()
-        {
-            let Ok(raw) = fs::read_to_string(&job_file) else {
-                return Some(2);
-            };
-            let Ok(spec) =
-                serde_json::from_str::<gt_files::platform::windows::elevation::ElevatedJobSpec>(&raw)
-            else {
-                return Some(3);
-            };
-            let cancel = gt_files::core::operation_progress::CancelToken::new();
-            let res = match spec.action.as_str() {
-                "copy" => {
-                    let Some(dest) = spec.dest_dir else {
-                        return Some(4);
-                    };
-                    let mode = if spec.replace {
-                        gt_files::core::file_snapshot::CopyConflictMode::Replace
-                    } else {
-                        gt_files::core::file_snapshot::CopyConflictMode::Rename
-                    };
-                    gt_files::app::file_operations::FileOperationService::copy(
-                        &spec.sources,
-                        &dest,
-                        32,
-                        8,
-                        cancel,
-                        1,
-                        mode,
-                        None::<fn(gt_files::core::operation_progress::OperationProgress)>,
-                    )
-                }
-                "delete" => gt_files::app::file_operations::FileOperationService::delete(
-                    &spec.sources,
-                    32,
-                    8,
-                    cancel,
-                    1,
-                    None::<fn(gt_files::core::operation_progress::OperationProgress)>,
-                ),
-                _ => return Some(5),
-            };
-            return Some(if res.errors.is_empty() && !res.cancelled { 0 } else { 1 });
-        }
-    }
-    None
-}
-
 fn main() {
     install_panic_hook();
 
-    #[cfg(windows)]
-    if let Some(code) = maybe_run_elevated_job() {
+    if let Some(code) = gt_files::platform::elevation::run_elevated_job_if_asked() {
         std::process::exit(code);
     }
 

@@ -212,6 +212,22 @@ pub fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
+/// Dá para gravar na pasta `dir`?
+pub fn dir_is_writable(dir: &Path) -> bool {
+    !fs::metadata(dir).map(|m| m.permissions().readonly()).unwrap_or(true)
+}
+
+/// `source` e `target` estão no mesmo sistema de arquivos? Vale a unidade (a letra ou o
+/// compartilhamento) do começo do caminho.
+pub fn same_filesystem(source: &Path, target: &Path) -> bool {
+    source.components().next() == target.components().next()
+}
+
+/// Linhas da janela de propriedades que só existem em um sistema: aqui, nenhuma.
+pub fn extra_properties(_meta: &fs::Metadata, _is_directory: bool) -> Vec<(String, String)> {
+    Vec::new()
+}
+
 pub fn file_mode(meta: &fs::Metadata) -> u32 {
     meta.file_attributes()
 }

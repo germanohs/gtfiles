@@ -351,14 +351,8 @@ impl PropertiesWindow {
                         if let Ok(meta) = std::fs::symlink_metadata(&it.full_path) {
                             let mode = crate::platform::fs_ops::file_mode(&meta);
                             fluent::kv_row(ui, t!("Permissões", "Permissions"), &format!("{}  ({:o})", mode_string(mode, it.is_directory), mode & 0o7777));
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::MetadataExt;
-                                fluent::kv_row(ui, t!("Dono (uid:gid)", "Owner (uid:gid)"), &format!("{}:{}", meta.uid(), meta.gid()));
-                                if !it.is_directory {
-                                    fluent::kv_row(ui, t!("Em disco", "Size on disk"), &format_size(meta.blocks() * 512));
-                                }
-                                fluent::kv_row(ui, "Inode", &tf!("{} · dispositivo {}", "{} · device {}", meta.ino(), meta.dev()));
+                            for (label, value) in crate::platform::fs_ops::extra_properties(&meta, it.is_directory) {
+                                fluent::kv_row(ui, &label, &value);
                             }
                         }
                         if it.is_symlink
