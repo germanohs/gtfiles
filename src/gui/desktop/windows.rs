@@ -100,6 +100,10 @@ fn dropfiles_bytes(paths: &[PathBuf]) -> Vec<u8> {
     data
 }
 
+/// O egui só avisa do Ctrl+V quando há texto ou imagem, e arquivos copiados (`CF_HDROP`) não são
+/// nenhum dos dois: as teclas chegam cruas e `translate_clipboard_keys` as traduz.
+pub const EGUI_CLIPBOARD_KEYS: bool = false;
+
 /// Publica os caminhos na área de transferência do sistema, do jeito que o Explorador entende:
 /// "Recortar" no GT Files + "Colar" no Explorador MOVE. Retorna `false` se não deu.
 pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {

@@ -427,6 +427,7 @@ impl PropertiesWindow {
                     .show(ui.ctx(), |ui| body(ui, false));
                 return;
             }
+            super::translate_clipboard_keys(ui.ctx());
             // Fechar pelo botão da janela, ou Esc quando nenhum diálogo ou campo está em uso.
             let free = ui.memory(|m| m.focused().is_none() && m.top_modal_layer().is_none());
             if ui.input(|i| i.viewport().close_requested() || (free && i.key_pressed(egui::Key::Escape))) {

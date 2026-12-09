@@ -956,7 +956,11 @@ impl GtApp {
             if ctx.input(|i| i.key_pressed(Key::Escape)) && self.address_edit.is_some() {
                 self.address_edit = None;
             }
-            return;
+            // Só um campo de texto fica com os atalhos de edição; com o foco num botão (Tab) eles
+            // continuam valendo para os arquivos.
+            if ctx.text_edit_focused() {
+                return;
+            }
         }
 
         // O egui-winit converte Ctrl+C/X/V em eventos Copy/Cut/Paste (não chegam como teclas):
@@ -994,6 +998,10 @@ impl GtApp {
         }
         if consume(Modifiers::COMMAND, Key::A) {
             self.select_all();
+        }
+        // Enter, setas e letras são do botão que está com o foco.
+        if typing {
+            return;
         }
         if consume(Modifiers::NONE, Key::Delete) {
             self.request_delete(false);
@@ -2242,6 +2250,7 @@ impl eframe::App for GtApp {
         crate::fluent::begin(ui); // kit WinUI 3: sincroniza o tema e pinta a camada base
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
+        super::translate_clipboard_keys(&ctx);
         self.pump_events(&ctx);
         if self.frame_no == 0 {
             self.apply_sidebar_start_state();

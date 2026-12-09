@@ -82,6 +82,7 @@ pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport,
         multisampling: 0,
+        clipboard_shortcuts: desktop::EGUI_CLIPBOARD_KEYS,
         event_loop_builder: desktop::event_loop_hook(settings.window_use_x11),
         ..Default::default()
     };
@@ -90,6 +91,51 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(GtApp::new(cc)))),
     )
+}
+
+/// Teclas de copiar, recortar e colar → eventos do egui, onde ele não faz isso
+/// (`EGUI_CLIPBOARD_KEYS`). Chamar no início de cada janela, antes de desenhar os campos.
+pub(crate) fn translate_clipboard_keys(ctx: &egui::Context) {
+    if desktop::EGUI_CLIPBOARD_KEYS {
+        return;
+    }
+    let in_text = ctx.text_edit_focused();
+    let paste_text = ctx.input_mut(|i| translate_clipboard_events(&mut i.events, in_text));
+    if paste_text {
+        // O texto chega como `Event::Paste` no próximo quadro.
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    }
+}
+
+/// Colar fora de um campo de texto vira `Paste` vazio: quem cola arquivos lê a área de
+/// transferência por conta própria. Devolve `true` se é para colar texto no campo em uso.
+fn translate_clipboard_events(events: &mut Vec<egui::Event>, in_text: bool) -> bool {
+    use egui::{Event, Key};
+    let mut paste_text = false;
+    events.retain_mut(|e| {
+        let Event::Key { key, pressed: true, modifiers: m, .. } = e else {
+            return true;
+        };
+        let new = match key {
+            Key::Copy => Event::Copy,
+            Key::C if m.command_only() => Event::Copy,
+            Key::Insert if m.ctrl => Event::Copy,
+            Key::Cut => Event::Cut,
+            Key::X if m.command_only() => Event::Cut,
+            Key::Delete if m.shift => Event::Cut,
+            Key::Paste => Event::Paste(String::new()),
+            Key::V if m.command_only() => Event::Paste(String::new()),
+            Key::Insert if m.shift => Event::Paste(String::new()),
+            _ => return true,
+        };
+        if in_text && matches!(new, Event::Paste(_)) {
+            paste_text = true;
+            return false;
+        }
+        *e = new;
+        true
+    });
+    paste_text
 }
 
 // ── Tema (kit `fluent`, padrão WinUI 3) ──
@@ -119,4 +165,29 @@ pub(crate) fn install_theme(ctx: &egui::Context, mode: crate::core::settings::Th
 /// Só quando o usuário troca o tema (recria os estilos).
 pub(crate) fn apply_theme(ctx: &egui::Context, mode: crate::core::settings::ThemeMode) {
     crate::fluent::set_theme(ctx, kit_mode(mode), accent_base());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers};
+
+    fn key(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    #[test]
+    fn teclas_de_copiar_e_colar_viram_eventos_mesmo_sem_texto_na_area() {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let keys = || vec![key(Key::C, ctrl), key(Key::X, ctrl), key(Key::V, ctrl), key(Key::V, Modifiers::NONE)];
+
+        let mut ev = keys();
+        assert!(!translate_clipboard_events(&mut ev, false));
+        assert_eq!(ev, vec![Event::Copy, Event::Cut, Event::Paste(String::new()), key(Key::V, Modifiers::NONE)]);
+
+        // Num campo de texto, o Ctrl+V pede o texto ao sistema e não cola arquivos.
+        let mut ev = keys();
+        assert!(translate_clipboard_events(&mut ev, true));
+        assert_eq!(ev, vec![Event::Copy, Event::Cut, key(Key::V, Modifiers::NONE)]);
+    }
 }

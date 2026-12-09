@@ -19,6 +19,9 @@ fn is_wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
 }
 
+/// O egui pode cuidar de Ctrl+C/X/V: aqui a lista de arquivos (`text/uri-list`) conta como texto.
+pub const EGUI_CLIPBOARD_KEYS: bool = true;
+
 /// Publica os caminhos na área de transferência do sistema.
 ///
 /// No Wayland, via protocolo nativo (wl-clipboard-rs) oferecendo AO MESMO TEMPO:
