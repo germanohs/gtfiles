@@ -4,7 +4,7 @@
 
 GT Files é um gerenciador de arquivos para Linux (Wayland e X11) e Windows escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
 
-Este manual descreve a versão 0.0.3.
+Este manual descreve a versão 0.0.5.
 
 ## Sumário
 
@@ -278,4 +278,4 @@ Atenção: `cargo clean` apaga a pasta `target/` e, com ela, o `GTFiles.conf` qu
 - Arquivos arrastados de outro programa caem sempre na pasta atual, mesmo quando soltos sobre uma subpasta.
 - A opção **Subpastas** da pesquisa avançada e o botão **Pesquisar também nas subpastas** da busca rápida são a mesma preferência.
 - No Wayland, lembrar a posição da janela depende de uma regra do KDE ou de abrir via X11.
-- O programa é desenvolvido no Linux. A versão para Windows (0.0.4) é testada numa máquina virtual com Windows Server 2025 e ainda não foi publicada. No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.
+- O programa é desenvolvido no Linux. A versão para Windows é testada numa máquina virtual com Windows Server 2025. No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.

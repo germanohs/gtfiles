@@ -4,7 +4,7 @@
 
 GT Files is a file manager for Linux (Wayland and X11) and Windows written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
-This manual describes version 0.0.3.
+This manual describes version 0.0.5.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -280,4 +280,4 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 - Files dragged from another program always land in the current folder, even when dropped on a subfolder.
 - The **Subfolders** option of the advanced search and the **Also search in subfolders** button of the quick search are the same preference.
 - On Wayland, remembering the window position depends on a KDE rule or on opening through X11.
-- The program is developed on Linux. The Windows version (0.0.4) is tested in a Windows Server 2025 virtual machine and has not been released yet. On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.
+- The program is developed on Linux. The Windows version is tested in a Windows Server 2025 virtual machine. On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.
