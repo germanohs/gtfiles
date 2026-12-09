@@ -6,7 +6,7 @@
 
 GT Files does not treat a large folder as a queue of one file at a time. Listing folders, searching, copying, deleting and computing folder sizes are all split across the CPU cores. The interface is built with egui, with the Windows 11 look and feel (WinUI 3 / Fluent), for Wayland and X11, and now also for Windows.
 
-> **123 thousand files (3.6 GB) copied in 1.13 seconds and deleted in 0.87 s.** In the same test, on the same disk, `cp` took 1.42 s, `rm` 0.97 s, Nautilus 3.6 s and Dolphin 206 s to copy. The numbers, the method and the limits of the test are in [other programs](#other-programs).
+> **123 thousand files (3.6 GB) copied in 2.09 seconds.** In the same test, on the same disk, `cp` took 2.96 s, Nautilus 6.6 s, rsync 13.6 s and Dolphin 327 s. Deleting the folder took 1.48 s, against 1.07 s for `rm`. On Windows, 40,000 small files copied in 4.9 s, against 9.0 s for `robocopy` and 38.9 s for File Explorer. The numbers, the method and the limits of the tests are in [other programs](#other-programs).
 
 ![Explorer in the dark theme](docs/images/01_explorador_escuro.png)
 
@@ -72,6 +72,56 @@ The [full test record](docs/benchmark/README.md) has the method, the time of eve
 
 ### Other programs
 
+The same folder, copied and then deleted on December 9, 2026 with GT Files 0.0.4 and other programs (same disk, with cloning, median of 3 runs, every copy verified). The runs varied a lot that day (`cp` took from 1.6 to 3.0 s), so the ranges matter as much as the medians:
+
+![Time to copy the folder: GT Files 2.09 s, cp 2.96 s, Nautilus 6.65 s, rsync 13.64 s, Dolphin 326.72 s](docs/benchmark/other-tools-0.0.4.svg)
+
+![Time to delete the folder: rm 1.07 s, GT Files 1.48 s, Dolphin 1.54 s, Nautilus 6.15 s](docs/benchmark/delete-benchmark-0.0.4.svg)
+
+| Program | Copy (median, range) | Delete (median, range) |
+|---|---:|---:|
+| **GT Files 0.0.4** | **2.09 s** (1.59 to 2.20) | 1.48 s (0.97 to 1.52) |
+| `cp -a` / `rm -rf` (terminal commands) | 2.96 s (1.61 to 3.03) | **1.07 s** (1.04 to 1.41) |
+| Nautilus 51.2 (GNOME Files) | 6.65 s (4.64 to 6.82) | 6.15 s (6.13 to 6.24) |
+| `rsync -a` (does not clone, writes the data) | 13.64 s (13.58 to 15.30) | |
+| Dolphin 26.08.3 | 326.72 s (250.82 to 360.33) | 1.54 s (1.18 to 1.71) |
+
+GT Files had the best median copy time, but its range overlaps the one of `cp`: in its best run `cp` took the same time. On delete, `rm` was ahead of GT Files in the median and the GT Files range overlaps the one of Dolphin. The [benchmark record](docs/benchmark/README.md#gt-files-004-on-linux-december-9-2026) has every run.
+
+On December 8, with version 0.0.3 on the same folder, GT Files had copied in 1.13 s and deleted in 0.87 s, ahead of `cp` and `rm` (1.42 s and 0.97 s). On December 9 every program was slower, `cp` and `rm` included, so the two days cannot be compared number by number. A direct test of the engine on December 9 gave 2.2 to 2.4 s to copy and 1.6 to 1.8 s to delete, against 3.1 s for `cp` and 1.4 to 1.8 s for `rm` in the same minutes. The December 8 series is kept below.
+
+### On Windows
+
+The Windows version (0.0.4) was measured on December 9, 2026 in a Windows Server 2025 virtual machine, copying and deleting 40,000 small files (313 MiB) that start on the virtual disk. The result depends a lot on where the copy is written, so there are two series, median of 3 runs each:
+
+**Destination on the virtual disk (C:), the fast case:**
+
+![Time to copy 40,000 small files on Windows: GT Files 4.92 s, robocopy 9.03 s, File Explorer 38.90 s](docs/benchmark/windows-copy.svg)
+
+| Program | Copy | Delete |
+|---|---:|---:|
+| **GT Files 0.0.4** | **4.92 s** | **2.33 s** |
+| `robocopy /MT:128` / `rd /s /q` | 9.03 s | 4.28 s |
+| File Explorer (its copy and delete engine, no window) | 38.90 s | 6.60 s |
+
+**Destination in a folder of the PC shared with the VM (Z:), the slow case:**
+
+![Time to copy 40,000 small files to a shared folder: File Explorer 87.37 s, GT Files 93.43 s, robocopy from 97.83 s](docs/benchmark/windows-z-copy.svg)
+
+![Time to delete 40,000 small files in a shared folder: rd 37.97 s, GT Files 38.03 s, File Explorer 516.38 s](docs/benchmark/windows-z-delete.svg)
+
+| Program | Copy | Delete |
+|---|---:|---:|
+| **GT Files 0.0.4** | 93.43 s | **38.03 s** |
+| File Explorer (its copy and delete engine, no window) | **87.37 s** | 516.38 s |
+| `robocopy` (1 thread) / `rd /s /q` | 97.83 s | 37.97 s |
+| `robocopy /MT:8`, `/MT:128`, `/MT:32` | 117.22 s, 123.60 s, 125.83 s | |
+
+On the virtual disk GT Files copied 7.9 times faster than File Explorer and 1.8 times faster than the fastest `robocopy`. In the shared folder the folder itself sets the pace (every file goes through the VM sharing layer), so the programs end up close: File Explorer copied 6% faster than GT Files, GT Files and `rd` tied on delete, and File Explorer took 8.6 minutes to delete, 13.6 times longer. With four 2 GiB files all programs finish within 1.75 to 2.5 s on either disk. The numbers, the method and the limits are in the [benchmark record](docs/benchmark/README.md#gt-files-004-on-windows-december-9-2026).
+
+### The December 8 series (version 0.0.3, Linux)
+
+
 The same folder, copied and then deleted on December 8, 2026 with GT Files 0.0.3 and other programs (same disk, with cloning, median of 3 runs, every copy verified):
 
 ![Time to copy the folder: GT Files 1.13 s, cp 1.42 s, Nautilus 3.56 s, rsync 11.38 s, Dolphin 205.86 s](docs/benchmark/other-tools.svg)
@@ -87,18 +137,6 @@ The same folder, copied and then deleted on December 8, 2026 with GT Files 0.0.3
 | Dolphin 26.08.3 | 205.86 s | 1.15 s |
 
 GT Files was the fastest of all the programs measured, in the copy and in the delete, with its window open and the progress on screen. With version 0.0.2 the `cp` command was still faster (1.6 s against 2.8 s); the [benchmark record](docs/benchmark/README.md#gt-files-003-against-other-programs-december-8-2026) explains what changed and how each program was timed.
-
-### On Windows
-
-The Windows version (0.0.4, not yet released) was measured on December 9, 2026 in a Windows Server 2025 virtual machine, copying and deleting 40,000 small files (313 MiB). Median of 3 runs:
-
-| Program | Copy | Delete |
-|---|---:|---:|
-| **GT Files 0.0.4** | **4.92 s** | **2.33 s** |
-| `robocopy /MT:128` / `rd /s /q` | 9.03 s | 4.79 s |
-| File Explorer (its copy and delete engine, no window) | 38.90 s | 6.60 s |
-
-GT Files copied 7.9 times faster than File Explorer and 1.8 times faster than the fastest `robocopy`. With four 2 GiB files the result is a tie: `robocopy /MT:8` copied in 0.57 s and GT Files in 0.62 s. All the numbers, the method and the limits are in the [benchmark record](docs/benchmark/README.md#gt-files-004-on-windows-december-9-2026).
 
 ## What else makes the copy fast
 

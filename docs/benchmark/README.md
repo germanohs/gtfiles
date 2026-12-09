@@ -2,15 +2,59 @@
 
 **English** | [Português](README.pt-BR.md)
 
-The latest series, the first on Windows, is right below, followed by the latest one on Linux, with version 0.0.3. After it comes the record of the first test, measured on December 7, 2026: copying the same folder, on the same disk, with Dolphin (the KDE file manager) and with GT Files. The numbers below are the measured ones, not rounded in anyone's favor, and the script that ran the test is in the repository for anyone to repeat.
+The latest series, with version 0.0.4, is right below: first on Linux, then on Windows. After them comes the series of December 8 with version 0.0.3. After it comes the record of the first test, measured on December 7, 2026: copying the same folder, on the same disk, with Dolphin (the KDE file manager) and with GT Files. The numbers below are the measured ones, not rounded in anyone's favor, and the script that ran the test is in the repository for anyone to repeat.
 
 > **About the name and the version.** The test was run on December 7, 2026 with version 4.0.42, when the program was still called GHS Explorer. GT Files 0.0.1 is the same code under the new name, and the test was not repeated after the rename. The screenshots of the Operations page are from the day of the test.
 
+## GT Files 0.0.4 on Linux (December 9, 2026)
+
+The Fontes folder (122,996 files, 1,742 folders, 3.6 GB) copied and then deleted with GT Files 0.0.4, the two KDE and GNOME file managers and the usual terminal commands. Same NVMe disk with Btrfs, block cloning on, warm read cache, 3 runs with the order of the programs rotating each run, in a private session with a virtual KWin screen. Raw data: [`dados/linux-0.0.4-copia.tsv`](dados/linux-0.0.4-copia.tsv) and [`dados/linux-0.0.4-exclusao.tsv`](dados/linux-0.0.4-exclusao.tsv).
+
+### Copy
+
+![Time to copy the Fontes folder with every program](other-tools-0.0.4.svg)
+
+| Program | Run 1 | Run 2 | Run 3 | **Median** |
+|---|---:|---:|---:|---:|
+| **GT Files 0.0.4** | 1.588 | 2.093 | 2.201 | **2.093 s** |
+| `cp -a --reflink=auto` | 3.025 | 1.608 | 2.963 | **2.963 s** |
+| Nautilus 51.2 | 6.817 | 6.649 | 4.636 | **6.649 s** |
+| `rsync -a` | 13.584 | 15.304 | 13.641 | **13.641 s** |
+| Dolphin 26.08.3 | 360.326 | 326.723 | 250.815 | **326.723 s** |
+
+### Delete
+
+![Time to delete the Fontes folder with every program](delete-benchmark-0.0.4.svg)
+
+| Program | Run 1 | Run 2 | Run 3 | **Median** |
+|---|---:|---:|---:|---:|
+| `rm -rf` | 1.071 | 1.409 | 1.042 | **1.071 s** |
+| **GT Files 0.0.4** | 1.524 | 0.966 | 1.477 | **1.477 s** |
+| Dolphin 26.08.3 | 1.706 | 1.536 | 1.181 | **1.536 s** |
+| Nautilus 51.2 | 6.235 | 6.152 | 6.134 | **6.152 s** |
+
+### What to make of it
+
+- **The runs were noisy.** `cp` took from 1.6 to 3.0 s and Dolphin from 251 to 360 s. GT Files had the best median copy, but in its best run (1.59 s) `cp` took 1.61 s: the two cannot be told apart in this series. On delete `rm` was ahead in the median, and the range of GT Files (0.97 to 1.52 s) overlaps the one of Dolphin.
+- **The first complete series was thrown away.** It ran with the Windows virtual machine open (8 GB of memory, with the PC swapping) and every program was about twice as slow, so it was redone with the machine closed. The series above is the second.
+- **Check on the engine.** To see whether version 0.0.4 lost speed against 0.0.3, the engine test (`tests/bench_engine.rs`, the same engine without the window) was run 3 times next to `cp` and `rm`: GT Files copied in 2.38, 2.23 and 2.24 s (`cp`: 3.13, 3.11 and 3.10 s) and deleted in 1.74, 1.58 and 1.76 s (`rm`: 1.44, 1.77 and 1.57 s). So the engine is faster than `cp` and equal to `rm`. Version 0.0.3 was not measured again, so it is not known if 0.0.4 lost something on delete: the December 8 delete of 0.87 s was ahead of `rm`, and today it is not.
+- **No Nautilus on the first try.** It was not installed that day and was installed for the second series.
+
+The Operations page at the end of the last run of each (the program was in Portuguese; the clock is the engine's):
+
+![GT Files 0.0.4, copy](gt-operacoes-copia-0.0.4.png)
+
+![GT Files 0.0.4, delete](gt-operacoes-exclusao-0.0.4.png)
+
 ## GT Files 0.0.4 on Windows (December 9, 2026)
 
-The first series on Windows, with the code of version 0.0.4. Two folders were copied and then deleted (permanent delete) with the GT Files engine, `robocopy` with several thread counts, `rd /s /q` and the engine of File Explorer. Times in seconds, median of 3 runs, with the order of the programs rotating each run. The raw data is in [`dados/windows-0.0.4.tsv`](dados/windows-0.0.4.tsv).
+The first series on Windows, with the code of version 0.0.4. Two folders were copied and then deleted (permanent delete) with the GT Files engine, `robocopy` with several thread counts, `rd /s /q` and the engine of File Explorer. Times in seconds, median of 3 runs, with the order of the programs rotating each run. The source is always on the virtual disk (C:). The destination changes between two series: the virtual disk itself, and a folder of the PC shared with the virtual machine (Z:, a `virtiofs` share). Raw data: [`dados/windows-0.0.4.tsv`](dados/windows-0.0.4.tsv) (destination C:) and [`dados/windows-0.0.4-destino-z.tsv`](dados/windows-0.0.4-destino-z.tsv) (destination Z:).
 
-### 40,000 small files (400 folders, 313 MiB)
+### Destination on the virtual disk (C:): 40,000 small files (400 folders, 313 MiB)
+
+![Time to copy on Windows, destination C:](windows-copy.svg)
+
+![Time to delete on Windows, destination C:](windows-delete.svg)
 
 | Program | Copy | Delete | GT Files is (copy / delete) |
 |---|---:|---:|---:|
@@ -21,28 +65,53 @@ The first series on Windows, with the code of version 0.0.4. Two folders were co
 | `robocopy /MT:8` | 20.58 s | 4.18 s | 4.2x / 1.8x faster |
 | File Explorer (`IFileOperation`) | 38.90 s | 6.60 s | 7.9x / 2.8x faster |
 
-The delete column of the `robocopy` rows is `rd /s /q` on the copy that `robocopy` had just made.
+The delete column of the `robocopy` rows is `rd /s /q` on the copy that `robocopy` had just made. The `rd` bar of the chart is the median of its 12 runs, 4.28 s.
+
+### Destination in the shared folder (Z:): 40,000 small files
+
+![Time to copy on Windows, destination Z:](windows-z-copy.svg)
+
+![Time to delete on Windows, destination Z:](windows-z-delete.svg)
+
+| Program | Run 1 | Run 2 | Run 3 | **Median** (copy) | **Median** (delete) |
+|---|---:|---:|---:|---:|---:|
+| File Explorer | 86.36 | 87.37 | 92.74 | **87.37 s** | 516.38 s |
+| **GT Files 0.0.4** | 99.36 | 90.76 | 93.43 | **93.43 s** | **38.03 s** |
+| `robocopy` (default, 1 thread) | 97.83 | 113.56 | 95.36 | **97.83 s** | `rd`: 37.97 s |
+| `robocopy /MT:8` | 105.28 | 122.18 | 117.22 | **117.22 s** | |
+| `robocopy /MT:128` | 128.23 | 123.60 | 119.09 | **123.60 s** | |
+| `robocopy /MT:32` | 129.45 | 125.83 | 119.79 | **125.83 s** | |
+
+The delete column of the `robocopy` rows is `rd /s /q` on the copy `robocopy` had just made, median of its 12 runs.
+
+Here the shared folder sets the pace, and the programs end up close: File Explorer copied 6% faster than GT Files, and GT Files and `rd` tied on delete (38.03 and 37.97 s). File Explorer took about 8.6 minutes to delete (499.5, 516.4 and 517.5 s), 13.6 times longer. More threads made `robocopy` slower, not faster, because they all wait on the same sharing layer.
 
 ### 4 large files (512 MiB each, 2 GiB)
 
-| Program | Copy | Delete |
+| Program | Copy to C: | Copy to Z: |
 |---|---:|---:|
-| **GT Files 0.0.4** | **0.62 s** | **0.19 s** |
-| `robocopy /MT:8` | 0.57 s | 0.19 s |
-| `robocopy /MT:128` | 0.63 s | 0.19 s |
-| `robocopy /MT:32` | 0.80 s | 0.19 s |
-| `robocopy` (default, 1 thread) | 0.93 s | 0.15 s |
-| File Explorer (`IFileOperation`) | 0.94 s | 0.16 s |
+| **GT Files 0.0.4** | **0.62 s** | 1.86 s |
+| `robocopy /MT:8` | 0.57 s | 1.92 s |
+| `robocopy /MT:128` | 0.63 s | 1.85 s |
+| `robocopy /MT:32` | 0.80 s | 1.87 s |
+| `robocopy` (default, 1 thread) | 0.93 s | 2.49 s |
+| File Explorer (`IFileOperation`) | 0.94 s | 1.75 s |
 
-With large files there is no clear winner: `robocopy /MT:8` was 8% faster than GT Files in the copy and File Explorer was slightly faster in the delete. 2 GiB in 0.6 s is faster than the virtual disk writes, so these numbers measure mostly the system cache, for every program alike.
+With large files there is no clear winner on either disk: `robocopy /MT:8` was 8% faster than GT Files copying to C:, and File Explorer was the fastest to Z:. 2 GiB in 0.6 s is faster than the virtual disk writes, so these numbers measure mostly the system cache, for every program alike. Deleting four large files takes tens of milliseconds for everyone.
 
 ### How it was measured
 
-- **Machine:** a virtual machine with Windows Server 2025 (QEMU/KVM, 16 virtual processors, 8 GB of memory, NTFS on a virtio disk with the host's write cache) on a Linux PC. The PC was running other programs during the test, which explains part of the variation between runs, mainly in `robocopy`.
-- **GT Files:** the copy and delete engine of the program, called directly by the test `tests/bench_engine.rs` (the default threads: 32 to scan and 8 to copy), timed from the request to the end of the operation. In an earlier measurement, the same copy requested through the window took 4.5 to 4.7 s and the delete 1.9 to 2.0 s.
+- **Machine:** a virtual machine with Windows Server 2025 (QEMU/KVM, 16 virtual processors, 8 GB of memory, NTFS on a virtio disk with the host's write cache) on a Linux PC. The PC was running other programs during the test, which explains part of the variation between runs, mainly in `robocopy`. The Z: series ran with the PC low on memory (swapping), which probably made it slower than it would be on a quiet PC.
+- **GT Files:** the copy and delete engine of the program, called directly by the test `tests/bench_engine.rs` (the default threads: 32 to scan and 8 to copy), timed from the request to the end of the operation. In an earlier measurement the same copy requested through the window took 4.5 to 4.7 s to C: and the delete 1.9 to 2.0 s; the Operations page of that run is below.
 - **File Explorer:** the `IFileOperation` interface, the one File Explorer itself calls for Copy/Paste and Delete, with no window and no questions (the most favorable case for it). Called by [`scripts/windows/explorador.ps1`](../../scripts/windows/explorador.ps1).
-- **`robocopy` and `rd`:** [`scripts/windows/mede.ps1`](../../scripts/windows/mede.ps1), which also runs the GT Files engine. The read cache was warmed before each series, so every program starts from the same state. The test folders are created by [`scripts/windows/gera-massa.ps1`](../../scripts/windows/gera-massa.ps1).
+- **`robocopy` and `rd`:** [`scripts/windows/mede.ps1`](../../scripts/windows/mede.ps1), which also runs the GT Files engine. The read cache was warmed before each series, so every program starts from the same state. The test folders are created by [`scripts/windows/gera-massa.ps1`](../../scripts/windows/gera-massa.ps1). The destination of the Z: series is `target/bench/win-dst` inside the project.
 - Every copy was checked by number of files and bytes.
+
+The Operations page at the end of a copy and of a delete through the window, to C: (the program was in Portuguese):
+
+![GT Files 0.0.4 on Windows, copy: 40,000 files in 4.615 s](windows-operacoes-copia.png)
+
+![GT Files 0.0.4 on Windows, delete: 40,000 files in 2.006 s](windows-operacoes-exclusao.png)
 
 ## GT Files 0.0.3 against other programs (December 8, 2026)
 

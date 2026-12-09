@@ -1,8 +1,8 @@
-# Mede copia e exclusao: motor do GT Files x robocopy x rd. So escreve em C:\gt-bench\dst.
+# Mede copia e exclusao: motor do GT Files x robocopy x rd. Só escreve em Z:\Programacao\Rust\GTFiles\target\bench\win-dst.
 # A ordem dos programas gira a cada rodada, para nenhum ficar sempre atras do mesmo vizinho.
 param([string]$Set = 'pequenos', [int]$Rounds = 3, [string]$Threads = '32/8', [string]$Exe = 'C:\gt-build\bench.exe')
-$src = "C:\gt-bench\src\$Set"; $dst = 'C:\gt-bench\dst'; $copy = "$dst\$Set"
-if (-not $copy.StartsWith('C:\gt-bench\dst\')) { throw 'destino fora de C:\gt-bench\dst' }
+$src = "C:\gt-bench\src\$Set"; $dst = 'Z:\Programacao\Rust\GTFiles\target\bench\win-dst'; $copy = "$dst\$Set"
+if (-not $copy.StartsWith('Z:\Programacao\Rust\GTFiles\target\bench\win-dst\')) { throw 'destino fora de Z:\Programacao\Rust\GTFiles\target\bench\win-dst' }
 function Ms([scriptblock]$b) { [int](Measure-Command $b).TotalMilliseconds }
 function Count { (Get-ChildItem $copy -Recurse -File -Force | Measure-Object Length -Sum) | % { "$($_.Count)/$($_.Sum)" } }
 # aquece o cache de leitura: todos partem do mesmo estado

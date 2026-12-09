@@ -2,15 +2,59 @@
 
 [English](README.md) | **Português**
 
-A série mais recente, a primeira no Windows, vem logo abaixo, seguida da mais recente no Linux, com a versão 0.0.3. Depois dela fica o registro do primeiro teste, medido em 07/12/2026: copiar a mesma pasta, no mesmo disco, com o Dolphin (o gerenciador de arquivos do KDE) e com o GT Files. Os números abaixo são os medidos, sem arredondar a favor de ninguém, e o script que fez o teste está no repositório para qualquer pessoa repetir.
+A série mais recente, com a versão 0.0.4, vem logo abaixo: primeiro no Linux, depois no Windows. Depois delas vem a série de 08/12 com a versão 0.0.3. Depois dela fica o registro do primeiro teste, medido em 07/12/2026: copiar a mesma pasta, no mesmo disco, com o Dolphin (o gerenciador de arquivos do KDE) e com o GT Files. Os números abaixo são os medidos, sem arredondar a favor de ninguém, e o script que fez o teste está no repositório para qualquer pessoa repetir.
 
 > **Sobre o nome e a versão.** O teste foi feito em 07/12/2026 com a versão 4.0.42, quando o programa ainda se chamava GHS Explorer. O GT Files 0.0.1 é o mesmo código com o nome novo, e o teste não foi repetido depois da troca. As capturas da página Operações são do dia do teste.
 
+## GT Files 0.0.4 no Linux (09/12/2026)
+
+A pasta Fontes (122.996 arquivos, 1.742 pastas, 3,6 GB) copiada e depois excluída com o GT Files 0.0.4, os gerenciadores de arquivos do KDE e do GNOME e os comandos de terminal mais usados. Mesmo disco NVMe com Btrfs, clonagem de blocos ligada, cache de leitura quente, 3 rodadas com a ordem dos programas trocando a cada rodada, numa sessão privada com uma tela virtual do KWin. Dados brutos: [`dados/linux-0.0.4-copia.tsv`](dados/linux-0.0.4-copia.tsv) e [`dados/linux-0.0.4-exclusao.tsv`](dados/linux-0.0.4-exclusao.tsv).
+
+### Cópia
+
+![Tempo para copiar a pasta Fontes com cada programa](outros-programas-0.0.4.svg)
+
+| Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** |
+|---|---:|---:|---:|---:|
+| **GT Files 0.0.4** | 1,588 | 2,093 | 2,201 | **2,093 s** |
+| `cp -a --reflink=auto` | 3,025 | 1,608 | 2,963 | **2,963 s** |
+| Nautilus 51.2 | 6,817 | 6,649 | 4,636 | **6,649 s** |
+| `rsync -a` | 13,584 | 15,304 | 13,641 | **13,641 s** |
+| Dolphin 26.08.3 | 360,326 | 326,723 | 250,815 | **326,723 s** |
+
+### Exclusão
+
+![Tempo para excluir a pasta Fontes com cada programa](exclusao-0.0.4.svg)
+
+| Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** |
+|---|---:|---:|---:|---:|
+| `rm -rf` | 1,071 | 1,409 | 1,042 | **1,071 s** |
+| **GT Files 0.0.4** | 1,524 | 0,966 | 1,477 | **1,477 s** |
+| Dolphin 26.08.3 | 1,706 | 1,536 | 1,181 | **1,536 s** |
+| Nautilus 51.2 | 6,235 | 6,152 | 6,134 | **6,152 s** |
+
+### O que concluir
+
+- **As rodadas foram ruidosas.** O `cp` levou de 1,6 a 3,0 s e o Dolphin de 251 a 360 s. O GT Files teve a melhor mediana na cópia, mas na melhor rodada dele (1,59 s) o `cp` levou 1,61 s: os dois não se distinguem nesta série. Na exclusão o `rm` ficou à frente na mediana, e a faixa do GT Files (0,97 a 1,52 s) se cruza com a do Dolphin.
+- **A primeira série completa foi descartada.** Ela rodou com a máquina virtual do Windows aberta (8 GB de memória, com o PC usando swap) e todos os programas ficaram cerca de duas vezes mais lentos, então foi refeita com a máquina fechada. A série acima é a segunda.
+- **Conferência do motor.** Para ver se a versão 0.0.4 perdeu velocidade em relação à 0.0.3, o teste do motor (`tests/bench_engine.rs`, o mesmo motor sem a janela) foi rodado 3 vezes ao lado do `cp` e do `rm`: o GT Files copiou em 2,38, 2,23 e 2,24 s (`cp`: 3,13, 3,11 e 3,10 s) e excluiu em 1,74, 1,58 e 1,76 s (`rm`: 1,44, 1,77 e 1,57 s). Então o motor é mais rápido que o `cp` e igual ao `rm`. A versão 0.0.3 não foi medida de novo, então não se sabe se a 0.0.4 perdeu algo na exclusão: a exclusão de 0,87 s de 08/12 estava à frente do `rm`, e hoje não está.
+- **Sem Nautilus na primeira tentativa.** Ele não estava instalado nesse dia e foi instalado para a segunda série.
+
+A página Operações no fim da última rodada de cada um (o programa estava em português; o relógio é o do motor):
+
+![GT Files 0.0.4, cópia](gt-operacoes-copia-0.0.4.png)
+
+![GT Files 0.0.4, exclusão](gt-operacoes-exclusao-0.0.4.png)
+
 ## GT Files 0.0.4 no Windows (09/12/2026)
 
-A primeira série no Windows, com o código da versão 0.0.4. Duas pastas foram copiadas e depois excluídas (exclusão definitiva) com o motor do GT Files, o `robocopy` com várias quantidades de threads, o `rd /s /q` e o motor do Explorador de Arquivos. Tempos em segundos, mediana de 3 rodadas, com a ordem dos programas trocando a cada rodada. Os dados brutos estão em [`dados/windows-0.0.4.tsv`](dados/windows-0.0.4.tsv).
+A primeira série no Windows, com o código da versão 0.0.4. Duas pastas foram copiadas e depois excluídas (exclusão definitiva) com o motor do GT Files, o `robocopy` com várias quantidades de threads, o `rd /s /q` e o motor do Explorador de Arquivos. Tempos em segundos, mediana de 3 rodadas, com a ordem dos programas trocando a cada rodada. A origem fica sempre no disco virtual (C:). O destino muda entre duas séries: o próprio disco virtual, e uma pasta do PC compartilhada com a máquina virtual (Z:, um compartilhamento `virtiofs`). Dados brutos: [`dados/windows-0.0.4.tsv`](dados/windows-0.0.4.tsv) (destino C:) e [`dados/windows-0.0.4-destino-z.tsv`](dados/windows-0.0.4-destino-z.tsv) (destino Z:).
 
-### 40.000 arquivos pequenos (400 pastas, 313 MiB)
+### Destino no disco virtual (C:): 40.000 arquivos pequenos (400 pastas, 313 MiB)
+
+![Tempo de cópia no Windows, destino C:](windows-copia.svg)
+
+![Tempo de exclusão no Windows, destino C:](windows-exclusao.svg)
 
 | Programa | Cópia | Exclusão | GT Files é (cópia / exclusão) |
 |---|---:|---:|---:|
@@ -21,28 +65,53 @@ A primeira série no Windows, com o código da versão 0.0.4. Duas pastas foram 
 | `robocopy /MT:8` | 20,58 s | 4,18 s | 4,2x / 1,8x mais rápido |
 | Explorador de Arquivos (`IFileOperation`) | 38,90 s | 6,60 s | 7,9x / 2,8x mais rápido |
 
-A coluna de exclusão das linhas do `robocopy` é o `rd /s /q` na cópia que o `robocopy` tinha acabado de fazer.
+A coluna de exclusão das linhas do `robocopy` é o `rd /s /q` na cópia que o `robocopy` tinha acabado de fazer. A barra do `rd` no gráfico é a mediana das 12 rodadas dele, 4,28 s.
+
+### Destino na pasta compartilhada (Z:): 40.000 arquivos pequenos
+
+![Tempo de cópia no Windows, destino Z:](windows-z-copia.svg)
+
+![Tempo de exclusão no Windows, destino Z:](windows-z-exclusao.svg)
+
+| Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** (cópia) | **Mediana** (exclusão) |
+|---|---:|---:|---:|---:|---:|
+| Explorador de Arquivos | 86,36 | 87,37 | 92,74 | **87,37 s** | 516,38 s |
+| **GT Files 0.0.4** | 99,36 | 90,76 | 93,43 | **93,43 s** | **38,03 s** |
+| `robocopy` (padrão, 1 thread) | 97,83 | 113,56 | 95,36 | **97,83 s** | `rd`: 37,97 s |
+| `robocopy /MT:8` | 105,28 | 122,18 | 117,22 | **117,22 s** | |
+| `robocopy /MT:128` | 128,23 | 123,60 | 119,09 | **123,60 s** | |
+| `robocopy /MT:32` | 129,45 | 125,83 | 119,79 | **125,83 s** | |
+
+A coluna de exclusão das linhas do `robocopy` é o `rd /s /q` na cópia que o `robocopy` tinha acabado de fazer, mediana das 12 rodadas dele.
+
+Aqui a pasta compartilhada dita o ritmo, e os programas ficam próximos: o Explorador copiou 6% mais rápido que o GT Files, e o GT Files e o `rd` empataram na exclusão (38,03 e 37,97 s). O Explorador levou cerca de 8,6 minutos para excluir (499,5, 516,4 e 517,5 s), 13,6 vezes mais. Mais threads deixaram o `robocopy` mais lento, não mais rápido, porque todas esperam a mesma camada de compartilhamento.
 
 ### 4 arquivos grandes (512 MiB cada, 2 GiB)
 
-| Programa | Cópia | Exclusão |
+| Programa | Cópia para C: | Cópia para Z: |
 |---|---:|---:|
-| **GT Files 0.0.4** | **0,62 s** | **0,19 s** |
-| `robocopy /MT:8` | 0,57 s | 0,19 s |
-| `robocopy /MT:128` | 0,63 s | 0,19 s |
-| `robocopy /MT:32` | 0,80 s | 0,19 s |
-| `robocopy` (padrão, 1 thread) | 0,93 s | 0,15 s |
-| Explorador de Arquivos (`IFileOperation`) | 0,94 s | 0,16 s |
+| **GT Files 0.0.4** | **0,62 s** | 1,86 s |
+| `robocopy /MT:8` | 0,57 s | 1,92 s |
+| `robocopy /MT:128` | 0,63 s | 1,85 s |
+| `robocopy /MT:32` | 0,80 s | 1,87 s |
+| `robocopy` (padrão, 1 thread) | 0,93 s | 2,49 s |
+| Explorador de Arquivos (`IFileOperation`) | 0,94 s | 1,75 s |
 
-Com arquivos grandes não há vencedor claro: o `robocopy /MT:8` foi 8% mais rápido que o GT Files na cópia e o Explorador foi um pouco mais rápido na exclusão. 2 GiB em 0,6 s é mais rápido do que o disco virtual grava, então esses números medem sobretudo o cache do sistema, igual para todos os programas.
+Com arquivos grandes não há vencedor claro em nenhum dos discos: o `robocopy /MT:8` foi 8% mais rápido que o GT Files copiando para C:, e o Explorador foi o mais rápido para Z:. 2 GiB em 0,6 s é mais rápido do que o disco virtual grava, então esses números medem sobretudo o cache do sistema, igual para todos os programas. Excluir quatro arquivos grandes leva dezenas de milissegundos para todos.
 
 ### Como foi medido
 
-- **Máquina:** uma máquina virtual com Windows Server 2025 (QEMU/KVM, 16 processadores virtuais, 8 GB de memória, NTFS num disco virtio com o cache de gravação do hospedeiro) num PC com Linux. O PC estava com outros programas abertos durante o teste, o que explica parte da variação entre rodadas, principalmente no `robocopy`.
-- **GT Files:** o motor de cópia e exclusão do programa, chamado direto pelo teste `tests/bench_engine.rs` (as threads padrão: 32 de varredura e 8 de cópia), com o tempo contado do pedido ao fim da operação. Numa medição anterior, a mesma cópia pedida pela janela levou de 4,5 a 4,7 s e a exclusão de 1,9 a 2,0 s.
+- **Máquina:** uma máquina virtual com Windows Server 2025 (QEMU/KVM, 16 processadores virtuais, 8 GB de memória, NTFS num disco virtio com o cache de gravação do hospedeiro) num PC com Linux. O PC estava com outros programas abertos durante o teste, o que explica parte da variação entre rodadas, principalmente no `robocopy`. A série do Z: rodou com o PC com pouca memória livre (usando swap), o que provavelmente a deixou mais lenta do que num PC folgado.
+- **GT Files:** o motor de cópia e exclusão do programa, chamado direto pelo teste `tests/bench_engine.rs` (as threads padrão: 32 de varredura e 8 de cópia), com o tempo contado do pedido ao fim da operação. Numa medição anterior, a mesma cópia pedida pela janela levou de 4,5 a 4,7 s para C: e a exclusão de 1,9 a 2,0 s; a página Operações dessa rodada está abaixo.
 - **Explorador de Arquivos:** a interface `IFileOperation`, a mesma que o próprio Explorador chama em Copiar/Colar e Excluir, sem janela e sem perguntas (o caso mais favorável a ele). Chamada por [`scripts/windows/explorador.ps1`](../../scripts/windows/explorador.ps1).
-- **`robocopy` e `rd`:** [`scripts/windows/mede.ps1`](../../scripts/windows/mede.ps1), que também roda o motor do GT Files. O cache de leitura foi aquecido antes de cada série, para todos partirem do mesmo estado. As pastas de teste são criadas por [`scripts/windows/gera-massa.ps1`](../../scripts/windows/gera-massa.ps1).
+- **`robocopy` e `rd`:** [`scripts/windows/mede.ps1`](../../scripts/windows/mede.ps1), que também roda o motor do GT Files. O cache de leitura foi aquecido antes de cada série, para todos partirem do mesmo estado. As pastas de teste são criadas por [`scripts/windows/gera-massa.ps1`](../../scripts/windows/gera-massa.ps1). O destino da série Z: é `target/bench/win-dst`, dentro do projeto.
 - Toda cópia foi conferida pela quantidade de arquivos e de bytes.
+
+A página Operações no fim de uma cópia e de uma exclusão pela janela, para C: (o programa estava em português):
+
+![GT Files 0.0.4 no Windows, cópia: 40.000 arquivos em 4,615 s](windows-operacoes-copia.png)
+
+![GT Files 0.0.4 no Windows, exclusão: 40.000 arquivos em 2,006 s](windows-operacoes-exclusao.png)
 
 ## GT Files 0.0.3 contra outros programas (08/12/2026)
 

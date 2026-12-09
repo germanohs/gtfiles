@@ -1,8 +1,8 @@
 # Copia e apaga com o motor do Explorador de Arquivos (IFileOperation, a interface que o proprio
-# Explorador chama em Copiar/Colar e Excluir). So escreve em C:\gt-bench\dst.
+# Explorador chama em Copiar/Colar e Excluir). Só escreve em Z:\Programacao\Rust\GTFiles\target\bench\win-dst.
 param([string]$Set = 'pequenos', [int]$Rounds = 3, [switch]$ComJanela)
-$src = "C:\gt-bench\src\$Set"; $dst = 'C:\gt-bench\dst'; $copy = "$dst\$Set"
-if (-not $copy.StartsWith('C:\gt-bench\dst\')) { throw 'destino fora de C:\gt-bench\dst' }
+$src = "C:\gt-bench\src\$Set"; $dst = 'Z:\Programacao\Rust\GTFiles\target\bench\win-dst'; $copy = "$dst\$Set"
+if (-not $copy.StartsWith('Z:\Programacao\Rust\GTFiles\target\bench\win-dst\')) { throw 'destino fora de Z:\Programacao\Rust\GTFiles\target\bench\win-dst' }
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

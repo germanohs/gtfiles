@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 366" width="760" height="366" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Inter, sans-serif">
+  <title id="t">Time to copy 40,000 small files to a shared folder on Windows</title>
+  <desc id="d">File Explorer 87.37 s, GT Files 93.43 s, robocopy 1 thread 97.83 s, robocopy /MT:8 117.22 s, /MT:32 125.83 s, /MT:128 123.60 s.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #e3e3e3; }
+    .t1 { fill: #191919; font-size: 16px; font-weight: 600; }
+    .t2 { fill: #666666; font-size: 12px; }
+    .lb { fill: #191919; font-size: 13px; }
+    .lbb { fill: #191919; font-size: 13px; font-weight: 600; }
+    .ax { fill: #666666; font-size: 11px; }
+    .gr { stroke: #ececec; stroke-width: 1; }
+    .cut { stroke: #ffffff; stroke-width: 3; }
+    .s1 { fill: #257de0; } .s2 { fill: #4a9e5c; } .s3 { fill: #8a8a8a; } .s4 { fill: #b58a2e; } .s5 { fill: #f47230; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #191919; stroke: #333333; }
+      .t1, .lb, .lbb { fill: #efefef; }
+      .t2, .ax { fill: #9c9c9c; }
+      .gr { stroke: #2e2e2e; }
+      .cut { stroke: #191919; }
+      .s1 { fill: #338ced; } .s2 { fill: #5bb36d; } .s3 { fill: #a0a0a0; } .s4 { fill: #cfa043; } .s5 { fill: #e76624; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="759" height="365" rx="8"/>
+  <text class="t1" x="24" y="34">Windows, destination on Z: copying 40,000 small files</text>
+  <text class="t2" x="24" y="54">Seconds, median of 3 runs, destination in a shared folder (Z:), December 9, 2026. Lower is better.</text>
+  <g class="gr"><line x1="190.0" y1="80" x2="190.0" y2="294"/><line x1="262.3" y1="80" x2="262.3" y2="294"/><line x1="334.6" y1="80" x2="334.6" y2="294"/><line x1="406.9" y1="80" x2="406.9" y2="294"/><line x1="479.2" y1="80" x2="479.2" y2="294"/><line x1="551.5" y1="80" x2="551.5" y2="294"/><line x1="623.8" y1="80" x2="623.8" y2="294"/></g>
+  <g class="ax" text-anchor="middle"><text x="190.0" y="310">0</text><text x="262.3" y="310">20</text><text x="334.6" y="310">40</text><text x="406.9" y="310">60</text><text x="479.2" y="310">80</text><text x="551.5" y="310">100</text><text x="623.8" y="310">120 s</text></g>
+  <text class="lb" x="180" y="101" text-anchor="end">File Explorer</text>
+  <rect class="s5" x="190" y="88" width="315.9" height="18" rx="4"/>
+  <text class="lb" x="513.9" y="101">87.37 s</text>
+  <text class="lbb" x="180" y="135" text-anchor="end">GT Files 0.0.4</text>
+  <rect class="s1" x="190" y="122" width="337.8" height="18" rx="4"/>
+  <text class="lbb" x="535.8" y="135">93.43 s</text>
+  <text class="lb" x="180" y="169" text-anchor="end">robocopy (1 thread)</text>
+  <rect class="s4" x="190" y="156" width="353.7" height="18" rx="4"/>
+  <text class="lb" x="551.7" y="169">97.83 s</text>
+  <text class="lb" x="180" y="203" text-anchor="end">robocopy /MT:8</text>
+  <rect class="s3" x="190" y="190" width="423.8" height="18" rx="4"/>
+  <text class="lb" x="621.8" y="203">117.22 s</text>
+  <text class="lb" x="180" y="237" text-anchor="end">robocopy /MT:128</text>
+  <rect class="s3" x="190" y="224" width="446.9" height="18" rx="4"/>
+  <text class="lb" x="644.9" y="237">123.60 s</text>
+  <text class="lb" x="180" y="271" text-anchor="end">robocopy /MT:32</text>
+  <rect class="s3" x="190" y="258" width="454.9" height="18" rx="4"/>
+  <text class="lb" x="652.9" y="271">125.83 s</text>
+  <text class="t2" x="24" y="334">Z: is a folder of the host PC shared with the VM (virtiofs): the shared folder sets the pace, so the programs end up close.</text>
+  <text class="t2" x="24" y="350">File Explorer was timed through IFileOperation, with no window and no questions.</text>
+</svg>

@@ -1,0 +1,37 @@
+programa	conjunto	rodada	copia_ms	exclusao_ms	itens	obs
+gtfiles	grandes	1	1916	23	5	bytes 2147483648	threads 32/8	fases Scanning@0 Preparing@15 Copying@44 Completed@1916	posicao 1
+robocopy-mt0	grandes	1	2815	21	4/2147483648	posicao 2
+robocopy-mt8	grandes	1	1921	22	4/2147483648	posicao 3
+robocopy-mt32	grandes	1	1971	27	4/2147483648	posicao 4
+robocopy-mt128	grandes	1	1946	23	4/2147483648	posicao 5
+robocopy-mt0	grandes	2	2490	31	4/2147483648	posicao 1
+robocopy-mt8	grandes	2	1921	17	4/2147483648	posicao 2
+robocopy-mt32	grandes	2	1869	24	4/2147483648	posicao 3
+robocopy-mt128	grandes	2	1845	38	4/2147483648	posicao 4
+gtfiles	grandes	2	1861	27	5	bytes 2147483648	threads 32/8	fases Scanning@0 Preparing@13 Copying@39 Completed@1861	posicao 5
+robocopy-mt8	grandes	3	1947	29	4/2147483648	posicao 1
+robocopy-mt32	grandes	3	1832	27	4/2147483648	posicao 2
+robocopy-mt128	grandes	3	1849	33	4/2147483648	posicao 3
+gtfiles	grandes	3	1845	18	5	bytes 2147483648	threads 32/8	fases Scanning@0 Preparing@12 Copying@35 Completed@1845	posicao 4
+robocopy-mt0	grandes	3	2235	26	4/2147483648	posicao 5
+explorador	grandes	1	2005	61	4/2147483648	abortou False/False	sobrou False
+explorador	grandes	2	1751	39	4/2147483648	abortou False/False	sobrou False
+explorador	grandes	3	1743	42	4/2147483648	abortou False/False	sobrou False
+gtfiles	pequenos	1	99361	44093	40401	bytes 327972000	threads 32/8	fases Scanning@0 Preparing@43 Copying@588 Completed@99361	posicao 1
+robocopy-mt0	pequenos	1	97828	39821	40000/327972000	posicao 2
+robocopy-mt8	pequenos	1	105284	39869	40000/327972000	posicao 3
+robocopy-mt32	pequenos	1	129453	37760	40000/327972000	posicao 4
+robocopy-mt128	pequenos	1	128230	42561	40000/327972000	posicao 5
+robocopy-mt0	pequenos	2	113559	44153	40000/327972000	posicao 1
+robocopy-mt8	pequenos	2	122181	40791	40000/327972000	posicao 2
+robocopy-mt32	pequenos	2	125828	38173	40000/327972000	posicao 3
+robocopy-mt128	pequenos	2	123604	34900	40000/327972000	posicao 4
+gtfiles	pequenos	2	90756	38032	40401	bytes 327972000	threads 32/8	fases Scanning@0 Preparing@40 Copying@562 Completed@90756	posicao 5
+robocopy-mt8	pequenos	3	117217	37595	40000/327972000	posicao 1
+robocopy-mt32	pequenos	3	119790	36531	40000/327972000	posicao 2
+robocopy-mt128	pequenos	3	119092	36698	40000/327972000	posicao 3
+gtfiles	pequenos	3	93432	37992	40401	bytes 327972000	threads 32/8	fases Scanning@0 Preparing@42 Copying@952 Completed@93432	posicao 4
+robocopy-mt0	pequenos	3	95363	36623	40000/327972000	posicao 5
+explorador	pequenos	1	86362	499506	40000/327972000	abortou False/False	sobrou False
+explorador	pequenos	2	87367	516384	40000/327972000	abortou False/False	sobrou False
+explorador	pequenos	3	92743	517487	40000/327972000	abortou False/False	sobrou False

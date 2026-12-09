@@ -6,7 +6,7 @@
 
 O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. Listar pastas, pesquisar, copiar, excluir e calcular tamanhos são tarefas divididas entre todos os núcleos do processador. A interface é feita em egui, com a aparência do Windows 11 (WinUI 3 / Fluent), para Wayland e X11, e agora também para Windows.
 
-> **123 mil arquivos (3,6 GB) copiados em 1,13 segundo e excluídos em 0,87 s.** No mesmo teste, no mesmo disco, o `cp` levou 1,42 s, o `rm` 0,97 s, o Nautilus 3,6 s e o Dolphin 206 s para copiar. Os números, o método e os limites do teste estão em [outros programas](#outros-programas).
+> **123 mil arquivos (3,6 GB) copiados em 2,09 segundos.** No mesmo teste, no mesmo disco, o `cp` levou 1,42 s, o `rm` 0,97 s, o Nautilus 3,6 s e o Dolphin 206 s para copiar. Os números, o método e os limites do teste estão em [outros programas](#outros-programas).
 
 ![Explorador no tema escuro](docs/images/01_explorador_escuro.png)
 
@@ -72,6 +72,55 @@ O [registro completo do teste](docs/benchmark/README.pt-BR.md) traz o método, o
 
 ### Outros programas
 
+A mesma pasta, copiada e depois excluída em 09/12/2026 com o GT Files 0.0.4 e outros programas (mesmo disco, com clonagem, mediana de 3 rodadas, toda cópia conferida). As rodadas variaram muito nesse dia (o `cp` levou de 1,6 a 3,0 s), então as faixas importam tanto quanto as medianas:
+
+![Tempo para copiar a pasta: GT Files 2,09 s, cp 2,96 s, Nautilus 6,65 s, rsync 13,64 s, Dolphin 326,72 s](docs/benchmark/outros-programas-0.0.4.svg)
+
+![Tempo para excluir a pasta: rm 1,07 s, GT Files 1,48 s, Dolphin 1,54 s, Nautilus 6,15 s](docs/benchmark/exclusao-0.0.4.svg)
+
+| Programa | Cópia (mediana, faixa) | Exclusão (mediana, faixa) |
+|---|---:|---:|
+| **GT Files 0.0.4** | **2,09 s** (1,59 a 2,20) | 1,48 s (0,97 a 1,52) |
+| `cp -a` / `rm -rf` (comandos de terminal) | 2,96 s (1,61 a 3,03) | **1,07 s** (1,04 a 1,41) |
+| Nautilus 51.2 (Arquivos do GNOME) | 6,65 s (4,64 a 6,82) | 6,15 s (6,13 a 6,24) |
+| `rsync -a` (não clona, grava os dados) | 13,64 s (13,58 a 15,30) | |
+| Dolphin 26.08.3 | 326,72 s (250,82 a 360,33) | 1,54 s (1,18 a 1,71) |
+
+O GT Files teve a melhor mediana na cópia, mas a faixa dele se cruza com a do `cp`: na melhor rodada o `cp` levou o mesmo tempo. Na exclusão o `rm` ficou à frente do GT Files na mediana, e a faixa do GT Files se cruza com a do Dolphin. O [registro do teste](docs/benchmark/README.pt-BR.md#gt-files-004-no-linux-09122026) tem todas as rodadas.
+
+Em 08/12, com a versão 0.0.3 na mesma pasta, o GT Files tinha copiado em 1,13 s e excluído em 0,87 s, à frente do `cp` e do `rm` (1,42 s e 0,97 s). Em 09/12 todos os programas ficaram mais lentos, `cp` e `rm` inclusive, então os dois dias não se comparam número a número. Um teste direto do motor em 09/12 deu de 2,2 a 2,4 s para copiar e de 1,6 a 1,8 s para excluir, contra 3,1 s do `cp` e de 1,4 a 1,8 s do `rm` nos mesmos minutos. A série de 08/12 fica mais abaixo.
+
+### No Windows
+
+A versão para Windows (0.0.4) foi medida em 09/12/2026 numa máquina virtual com Windows Server 2025, copiando e excluindo 40.000 arquivos pequenos (313 MiB) que começam no disco virtual. O resultado depende muito de onde a cópia é gravada, então são duas séries, mediana de 3 rodadas cada:
+
+**Destino no disco virtual (C:), o caso rápido:**
+
+![Tempo para copiar 40.000 arquivos pequenos no Windows: GT Files 4,92 s, robocopy 9,03 s, Explorador 38,90 s](docs/benchmark/windows-copia.svg)
+
+| Programa | Cópia | Exclusão |
+|---|---:|---:|
+| **GT Files 0.0.4** | **4,92 s** | **2,33 s** |
+| `robocopy /MT:128` / `rd /s /q` | 9,03 s | 4,28 s |
+| Explorador de Arquivos (o motor de cópia e exclusão dele, sem janela) | 38,90 s | 6,60 s |
+
+**Destino numa pasta do PC compartilhada com a VM (Z:), o caso lento:**
+
+![Tempo para copiar 40.000 arquivos pequenos para uma pasta compartilhada: Explorador 87,37 s, GT Files 93,43 s, robocopy a partir de 97,83 s](docs/benchmark/windows-z-copia.svg)
+
+![Tempo para excluir 40.000 arquivos pequenos numa pasta compartilhada: rd 37,97 s, GT Files 38,03 s, Explorador 516,38 s](docs/benchmark/windows-z-exclusao.svg)
+
+| Programa | Cópia | Exclusão |
+|---|---:|---:|
+| **GT Files 0.0.4** | 93,43 s | **38,03 s** |
+| Explorador de Arquivos (o motor de cópia e exclusão dele, sem janela) | **87,37 s** | 516,38 s |
+| `robocopy` (1 thread) / `rd /s /q` | 97,83 s | 37,97 s |
+| `robocopy /MT:8`, `/MT:128`, `/MT:32` | 117,22 s, 123,60 s, 125,83 s | |
+
+No disco virtual o GT Files copiou 7,9 vezes mais rápido que o Explorador e 1,8 vez mais rápido que o `robocopy` mais rápido. Na pasta compartilhada é a própria pasta que dita o ritmo (cada arquivo passa pela camada de compartilhamento da VM), então os programas ficam próximos: o Explorador copiou 6% mais rápido que o GT Files, o GT Files e o `rd` empataram na exclusão, e o Explorador levou 8,6 minutos para excluir, 13,6 vezes mais. Com quatro arquivos de 2 GiB todos terminam entre 1,75 e 2,5 s nos dois discos. Os números, o método e os limites estão no [registro do teste](docs/benchmark/README.pt-BR.md#gt-files-004-no-windows-09122026).
+
+### A série de 08/12 (versão 0.0.3, Linux)
+
 A mesma pasta, copiada e depois excluída em 08/12/2026 com o GT Files 0.0.3 e outros programas (mesmo disco, com clonagem, mediana de 3 rodadas, toda cópia conferida):
 
 ![Tempo para copiar a pasta: GT Files 1,13 s, cp 1,42 s, Nautilus 3,56 s, rsync 11,38 s, Dolphin 205,86 s](docs/benchmark/outros-programas.svg)
@@ -87,18 +136,6 @@ A mesma pasta, copiada e depois excluída em 08/12/2026 com o GT Files 0.0.3 e o
 | Dolphin 26.08.3 | 205,86 s | 1,15 s |
 
 O GT Files foi o mais rápido de todos os programas medidos, na cópia e na exclusão, com a janela aberta e o progresso na tela. Na versão 0.0.2 o comando `cp` ainda era mais rápido (1,6 s contra 2,8 s); o [registro do teste](docs/benchmark/README.pt-BR.md#gt-files-003-contra-outros-programas-08122026) explica o que mudou e como cada programa foi cronometrado.
-
-### No Windows
-
-A versão para Windows (0.0.4, ainda não publicada) foi medida em 09/12/2026 numa máquina virtual com Windows Server 2025, copiando e excluindo 40.000 arquivos pequenos (313 MiB). Mediana de 3 rodadas:
-
-| Programa | Cópia | Exclusão |
-|---|---:|---:|
-| **GT Files 0.0.4** | **4,92 s** | **2,33 s** |
-| `robocopy /MT:128` / `rd /s /q` | 9,03 s | 4,79 s |
-| Explorador de Arquivos (o motor de cópia e exclusão dele, sem janela) | 38,90 s | 6,60 s |
-
-O GT Files copiou 7,9 vezes mais rápido que o Explorador e 1,8 vez mais rápido que o `robocopy` mais rápido. Com quatro arquivos que somam 2 GiB o resultado é empate: o `robocopy /MT:8` copiou em 0,57 s e o GT Files em 0,62 s. Todos os números, o método e os limites estão no [registro do teste](docs/benchmark/README.pt-BR.md#gt-files-004-no-windows-09122026).
 
 ## O que mais deixa a cópia rápida
 
