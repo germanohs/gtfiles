@@ -708,7 +708,7 @@ impl GtApp {
             });
             ui.add_space(SP_S);
             card(ui, |ui| {
-                kv_row(ui, "Interface", t!("Rust + egui/eframe, padrão WinUI 3 (kit Fluent 1.0)", "Rust + egui/eframe, WinUI 3 style (Fluent kit 1.0)"));
+                kv_row(ui, "Interface", &tf!("Rust + egui/eframe, padrão WinUI 3 (kit Fluent {v})", "Rust + egui/eframe, WinUI 3 style (Fluent kit {v})", v = fluent::KIT_VERSION));
                 kv_row(ui, t!("Compilador", "Compiler"), build_info::RUSTC_VERSION);
                 kv_row(ui, t!("Alvo", "Target"), build_info::BUILD_TARGET);
                 kv_row(ui, t!("Perfil", "Profile"), build_info::BUILD_PROFILE);
