@@ -402,7 +402,7 @@ fn find_fonts() -> HashMap<String, PathBuf> {
     }
     let wanted: Vec<&str> =
         UI_FONTS.iter().flat_map(|(r, s)| [*r].into_iter().chain(s.iter().copied())).chain(MONO_FONTS.iter().copied()).collect();
-    // Onde ficam as fontes é assunto de cada sistema.
+    // GT Files: as pastas de fontes vêm de cada sistema (refazer se o kit for atualizado).
     let dirs = crate::platform::paths::font_dirs();
     let mut found = HashMap::new();
     for d in &dirs {

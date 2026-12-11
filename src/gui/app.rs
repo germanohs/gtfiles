@@ -1323,11 +1323,11 @@ impl GtApp {
             }
             self.drop_target(&child, r.rect, &c.path);
             fluent::context_menu(&r, |ui| {
-                if ui.button(t!("Abrir em nova aba", "Open in new tab")).clicked() {
+                if fluent::menu_item(ui, Some(I::PLUS), t!("Abrir em nova aba", "Open in new tab"), "").clicked() {
                     new_tab = Some(c.path.clone());
                     ui.close();
                 }
-                if ui.button(t!("Copiar caminho", "Copy path")).clicked() {
+                if fluent::menu_item(ui, Some(I::COPY), t!("Copiar caminho", "Copy path"), "").clicked() {
                     ui.ctx().copy_text(c.path.to_string_lossy().into_owned());
                     ui.close();
                 }
