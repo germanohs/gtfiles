@@ -1,3 +1,4 @@
+use crate::app::content_prefilter::{RawPrefilter, RawScan};
 use crate::app::content_reader::{
     binary_file_error, is_encoding_invalid_error, resolve_encoding, ContentReadError,
     ResolvedEncoding, StrictStreamDecoder,
@@ -10,8 +11,9 @@ use crate::core::search_query::{
 };
 use memchr::memmem::Finder;
 use regex::{Regex, RegexBuilder};
+use crate::platform::fs_ops::MappedFile;
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -19,6 +21,69 @@ pub const MAX_PREVIEW_LINES: usize = 200;
 pub const MAX_PREVIEW_CHARACTERS: usize = 512;
 const READ_BUFFER_SIZE: usize = 64 * 1024;
 const PREVIEW_CONTEXT: usize = 128;
+/// Arquivo que cabe aqui é lido com uma chamada só e pesquisado na memória.
+const FILE_BUFFER_SIZE: usize = 256 * 1024;
+/// A partir deste tamanho o pré-filtro varre o arquivo mapeado, onde o sistema permite. Abaixo
+/// disso, criar e desfazer o mapeamento custa mais que copiar os bytes.
+const MMAP_MIN_BYTES: u64 = 128 * 1024;
+
+/// De onde o motor lê o arquivo: do disco, em blocos, ou de um arquivo pequeno já na memória.
+enum Source<'a> {
+    File(&'a mut File),
+    Mem { data: &'a [u8], pos: usize },
+}
+
+impl Source<'_> {
+    fn rewind(&mut self) -> io::Result<()> {
+        match self {
+            Source::File(file) => file.seek(SeekFrom::Start(0)).map(drop),
+            Source::Mem { pos, .. } => {
+                *pos = 0;
+                Ok(())
+            }
+        }
+    }
+
+    /// Próximo bloco, vazio no fim. Do disco, lê até juntar `min` bytes ou o arquivo acabar.
+    fn next<'b>(&'b mut self, buf: &'b mut [u8], min: usize) -> io::Result<&'b [u8]> {
+        match self {
+            Source::File(file) => {
+                let mut count = 0usize;
+                while count < min {
+                    let n = file.read(&mut buf[count..])?;
+                    if n == 0 {
+                        break;
+                    }
+                    count += n;
+                }
+                Ok(&buf[..count])
+            }
+            Source::Mem { data, pos } => {
+                let end = (*pos + buf.len()).min(data.len());
+                let block = &data[*pos..end];
+                *pos = end;
+                Ok(block)
+            }
+        }
+    }
+}
+
+/// O que o pré-filtro concluiu sobre um arquivo aberto.
+enum Prefiltered {
+    /// O termo não está no arquivo.
+    NoMatch,
+    /// O arquivo inteiro está nos primeiros bytes do buffer; o motor decide lendo dali.
+    InBuffer(usize),
+    /// O motor decide lendo o arquivo do disco.
+    Stream,
+}
+
+fn file_changed_error() -> ContentReadError {
+    ContentReadError::Io(io::Error::other(t!(
+        "O arquivo mudou de tamanho durante a pesquisa.",
+        "The file changed size during the search."
+    )))
+}
 
 enum NeedleMatcher {
     CaseSensitive(Box<Finder<'static>>),
@@ -204,10 +269,13 @@ impl NeedleMatcher {
 /// - Prévia limitada a 200 linhas e 512 caracteres com todas as ocorrências destacadas em bytes UTF-8 válidos.
 pub struct FindTextContentWorker {
     matcher: NeedleMatcher,
+    prefilter: Option<RawPrefilter>,
     selection: ContentEncoding,
     whole_word: bool,
     overlap_char_limit: usize,
     read_buffer: Vec<u8>,
+    file_buffer: Vec<u8>,
+    map_large_files: bool,
     decoded_chunk: String,
     window: String,
     window_chars: usize,
@@ -267,10 +335,13 @@ impl FindTextContentWorker {
         let overlap_char_limit = PREVIEW_CONTEXT.max(overlap_min);
         Ok(Self {
             matcher: NeedleMatcher::new(text, match_case)?,
+            prefilter: RawPrefilter::new(text, match_case),
             selection: encoding,
             whole_word,
             overlap_char_limit,
             read_buffer: vec![0u8; READ_BUFFER_SIZE],
+            file_buffer: Vec::new(),
+            map_large_files: true,
             decoded_chunk: String::with_capacity(READ_BUFFER_SIZE),
             window: String::with_capacity(READ_BUFFER_SIZE + overlap_char_limit * 4),
             window_chars: 0,
@@ -292,6 +363,12 @@ impl FindTextContentWorker {
         })
     }
 
+    /// Desliga o mapeamento de arquivos grandes; o pré-filtro passa a ler em blocos, como já faz
+    /// onde o sistema não mapeia. Existe para os testes cobrirem os dois caminhos.
+    pub fn set_map_large_files(&mut self, on: bool) {
+        self.map_large_files = on;
+    }
+
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read.load(Ordering::Relaxed)
     }
@@ -301,20 +378,177 @@ impl FindTextContentWorker {
         path: &Path,
         cancel: &CancelToken,
     ) -> Result<ContentSearchSummary, ContentReadError> {
-        match self.search_file_with_mode(path, false, cancel) {
+        if cancel.is_cancelled() {
+            return Err(ContentReadError::Cancelled);
+        }
+        let mut file = File::open(path)?;
+        let mut whole = std::mem::take(&mut self.file_buffer);
+        let res = self.search_open_file(&mut file, &mut whole, cancel);
+        self.file_buffer = whole;
+        res
+    }
+
+    fn search_open_file(
+        &mut self,
+        file: &mut File,
+        whole: &mut Vec<u8>,
+        cancel: &CancelToken,
+    ) -> Result<ContentSearchSummary, ContentReadError> {
+        match self.prefilter_file(file, whole, cancel)? {
+            Prefiltered::NoMatch => {
+                self.reset();
+                Ok(ContentSearchSummary {
+                    matching_lines: 0,
+                    lines: Vec::new(),
+                    preview_truncated: false,
+                })
+            }
+            Prefiltered::InBuffer(len) => {
+                self.search_source(&mut Source::Mem { data: &whole[..len], pos: 0 }, cancel)
+            }
+            Prefiltered::Stream => {
+                crate::platform::fs_ops::hint_sequential_read(file);
+                self.search_source(&mut Source::File(file), cancel)
+            }
+        }
+    }
+
+    /// Decide, olhando só os bytes, se vale rodar o motor completo no arquivo.
+    fn prefilter_file(
+        &mut self,
+        file: &mut File,
+        whole: &mut Vec<u8>,
+        cancel: &CancelToken,
+    ) -> Result<Prefiltered, ContentReadError> {
+        let len = file.metadata()?.len();
+        // Tamanho zero não diz nada: os arquivos de /proc informam zero e têm conteúdo.
+        if len == 0 {
+            return Ok(Prefiltered::Stream);
+        }
+
+        if len >= MMAP_MIN_BYTES
+            && self.map_large_files
+            && self.prefilter.is_some()
+            && let Some(map) = MappedFile::map(file, len)
+        {
+            let data = map.bytes();
+            // A detecção de codificação roda numa cópia: os bytes mapeados podem mudar.
+            let sample_len = data.len().min(READ_BUFFER_SIZE);
+            self.read_buffer[..sample_len].copy_from_slice(&data[..sample_len]);
+            let outcome = match self.prefilter_for(&self.read_buffer[..sample_len]) {
+                Ok(Some(pre)) => Ok(pre.scan(data, || !cancel.is_cancelled())),
+                Ok(None) => Ok(RawScan::Hit),
+                Err(err) => Err(err),
+            };
+            if map.faulted() {
+                return Err(file_changed_error());
+            }
+            self.bytes_read.store(len, Ordering::Relaxed);
+            return match outcome? {
+                RawScan::Hit => Ok(Prefiltered::Stream),
+                RawScan::Miss => Ok(Prefiltered::NoMatch),
+                // Arquivo encolhido para o meio de uma página lê zeros no resto dela, sem SIGBUS.
+                RawScan::Nul if file.metadata()?.len() != len => Err(file_changed_error()),
+                RawScan::Nul => Err(binary_file_error()),
+                RawScan::Stopped => Err(ContentReadError::Cancelled),
+            };
+        }
+
+        if len > FILE_BUFFER_SIZE as u64 && self.prefilter.is_none() {
+            return Ok(Prefiltered::Stream);
+        }
+        if whole.len() < FILE_BUFFER_SIZE {
+            whole.resize(FILE_BUFFER_SIZE, 0);
+        }
+        let mut filled = 0usize;
+        let mut total = 0u64;
+        let mut first_round = true;
+        let mut filter = None;
+        loop {
+            let mut eof = false;
+            while filled < whole.len() {
+                if cancel.is_cancelled() {
+                    return Err(ContentReadError::Cancelled);
+                }
+                let n = file.read(&mut whole[filled..])?;
+                if n == 0 {
+                    eof = true;
+                    break;
+                }
+                filled += n;
+                total += n as u64;
+                // O tamanho informado já chegou: dispensa a leitura extra que só confirmaria o fim.
+                if total >= len {
+                    eof = true;
+                    break;
+                }
+            }
+            self.bytes_read.store(total, Ordering::Relaxed);
+            let whole_file = first_round && eof;
+            if first_round {
+                first_round = false;
+                filter = self.prefilter_for(&whole[..filled.min(READ_BUFFER_SIZE)])?;
+            }
+            let hit = match filter {
+                None => true,
+                Some(pre) => match pre.scan(&whole[..filled], || !cancel.is_cancelled()) {
+                    RawScan::Hit => true,
+                    RawScan::Miss => false,
+                    RawScan::Nul => return Err(binary_file_error()),
+                    RawScan::Stopped => return Err(ContentReadError::Cancelled),
+                },
+            };
+            if hit {
+                return Ok(if whole_file {
+                    Prefiltered::InBuffer(filled)
+                } else {
+                    Prefiltered::Stream
+                });
+            }
+            if eof {
+                return Ok(Prefiltered::NoMatch);
+            }
+            let keep = filter.map_or(0, RawPrefilter::overlap).min(filled);
+            whole.copy_within(filled - keep..filled, 0);
+            filled = keep;
+        }
+    }
+
+    /// O pré-filtro, se ele vale para a codificação que a amostra indica.
+    fn prefilter_for(&self, sample: &[u8]) -> Result<Option<&RawPrefilter>, ContentReadError> {
+        let Some(pre) = self.prefilter.as_ref() else {
+            return Ok(None);
+        };
+        // UTF-8 e Windows-1252 servem igualmente ao filtro, então a amostra não precisa ser
+        // validada aqui para escolher entre as duas.
+        let selection = if self.selection == ContentEncoding::AutoUtf8OrLatin1 {
+            ContentEncoding::Automatic
+        } else {
+            self.selection
+        };
+        let (encoding, _) = resolve_encoding(sample, selection)?;
+        Ok(RawPrefilter::applies_to(encoding).then_some(pre))
+    }
+
+    fn search_source(
+        &mut self,
+        source: &mut Source<'_>,
+        cancel: &CancelToken,
+    ) -> Result<ContentSearchSummary, ContentReadError> {
+        match self.search_source_with_mode(source, false, cancel) {
             Err(err)
                 if self.selection == ContentEncoding::AutoUtf8OrLatin1
                     && is_encoding_invalid_error(&err) =>
             {
-                self.search_file_with_mode(path, true, cancel)
+                self.search_source_with_mode(source, true, cancel)
             }
             other => other,
         }
     }
 
-    fn search_file_with_mode(
+    fn search_source_with_mode(
         &mut self,
-        path: &Path,
+        source: &mut Source<'_>,
         force_latin1: bool,
         cancel: &CancelToken,
     ) -> Result<ContentSearchSummary, ContentReadError> {
@@ -322,14 +556,14 @@ impl FindTextContentWorker {
         if read_buf.len() < READ_BUFFER_SIZE {
             read_buf.resize(READ_BUFFER_SIZE, 0);
         }
-        let res = self.search_file_with_buf(path, &mut read_buf, force_latin1, cancel);
+        let res = self.search_source_with_buf(source, &mut read_buf, force_latin1, cancel);
         self.read_buffer = read_buf;
         res
     }
 
-    fn search_file_with_buf(
+    fn search_source_with_buf(
         &mut self,
-        path: &Path,
+        source: &mut Source<'_>,
         read_buf: &mut [u8],
         force_latin1: bool,
         cancel: &CancelToken,
@@ -338,26 +572,15 @@ impl FindTextContentWorker {
             return Err(ContentReadError::Cancelled);
         }
         self.reset();
+        source.rewind()?;
 
-        let mut file = File::open(path)?;
-        crate::platform::fs_ops::hint_sequential_read(&file);
+        let first = source.next(read_buf, 4096)?;
+        let mut total_bytes = first.len() as u64;
+        self.bytes_read.store(total_bytes, Ordering::Relaxed);
 
-        let mut first_count = 0usize;
-        while first_count < 4096 {
-            if cancel.is_cancelled() {
-                return Err(ContentReadError::Cancelled);
-            }
-            let n = file.read(&mut read_buf[first_count..])?;
-            if n == 0 {
-                break;
-            }
-            first_count += n;
-            self.bytes_read.store(first_count as u64, Ordering::Relaxed);
-        }
-
-        let (mut encoding, mut skip) = resolve_encoding(&read_buf[..first_count], self.selection)?;
+        let (mut encoding, mut skip) = resolve_encoding(first, self.selection)?;
         if force_latin1 {
-            if memchr::memchr(0, &read_buf[..first_count]).is_some() {
+            if memchr::memchr(0, first).is_some() {
                 return Err(binary_file_error());
             }
             encoding = ResolvedEncoding::EncodingRs(encoding_rs::WINDOWS_1252);
@@ -365,15 +588,15 @@ impl FindTextContentWorker {
         }
         let mut decoder = StrictStreamDecoder::new(encoding);
 
-        if first_count > skip {
+        if first.len() > skip {
             if encoding == ResolvedEncoding::Utf8
-                && let Ok(valid) = std::str::from_utf8(&read_buf[skip..first_count])
+                && let Ok(valid) = simdutf8::compat::from_utf8(&first[skip..])
             {
                 self.process_characters(valid, cancel)?;
             } else {
                 let mut decoded = std::mem::take(&mut self.decoded_chunk);
                 decoded.clear();
-                let res = decoder.decode_chunk(&read_buf[skip..first_count], false, &mut decoded);
+                let res = decoder.decode_chunk(&first[skip..], false, &mut decoded);
                 if let Err(err) = res {
                     self.decoded_chunk = decoded;
                     return Err(err);
@@ -384,21 +607,20 @@ impl FindTextContentWorker {
             }
         }
 
-        let mut total_bytes = first_count as u64;
         loop {
             if cancel.is_cancelled() {
                 return Err(ContentReadError::Cancelled);
             }
-            let n = file.read(read_buf)?;
-            if n == 0 {
+            let block = source.next(read_buf, 1)?;
+            if block.is_empty() {
                 break;
             }
-            total_bytes += n as u64;
+            total_bytes += block.len() as u64;
             self.bytes_read.store(total_bytes, Ordering::Relaxed);
 
-            // Caminho rápido zero-copy para UTF-8 válido diretamente do buffer de 64 KiB.
+            // Caminho rápido zero-copy para UTF-8 válido diretamente do bloco de 64 KiB.
             if encoding == ResolvedEncoding::Utf8 && decoder.has_no_carry() {
-                match std::str::from_utf8(&read_buf[..n]) {
+                match simdutf8::compat::from_utf8(block) {
                     Ok(valid) => {
                         self.process_characters(valid, cancel)?;
                         continue;
@@ -414,7 +636,7 @@ impl FindTextContentWorker {
 
             let mut decoded = std::mem::take(&mut self.decoded_chunk);
             decoded.clear();
-            let res = decoder.decode_chunk(&read_buf[..n], false, &mut decoded);
+            let res = decoder.decode_chunk(block, false, &mut decoded);
             if let Err(err) = res {
                 self.decoded_chunk = decoded;
                 return Err(err);

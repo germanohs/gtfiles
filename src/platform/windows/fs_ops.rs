@@ -267,6 +267,25 @@ pub fn set_owner_rw_permissions(path: &Path) {
     }
 }
 
+/// No Windows a pesquisa não mapeia arquivos: um arquivo mapeado não pode ser salvo nem apagado
+/// por outro programa enquanto a busca passa, e uma unidade de rede que cai derruba o processo.
+/// O tipo existe para o código comum compilar; `map` nunca devolve um.
+pub struct MappedFile(std::convert::Infallible);
+
+impl MappedFile {
+    pub fn map(_file: &File, _len: u64) -> Option<Self> {
+        None
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        match self.0 {}
+    }
+
+    pub fn faulted(&self) -> bool {
+        match self.0 {}
+    }
+}
+
 pub fn hint_sequential_read(_file: &File) {}
 
 /// A ordem e o número de threads do motor mudam em btrfs, que só existe no Linux.

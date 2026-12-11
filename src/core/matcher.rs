@@ -160,31 +160,36 @@ pub fn contains_case_insensitive(haystack: &str, upper_needle: &str) -> bool {
         return true;
     }
     if haystack.is_ascii() && upper_needle.is_ascii() {
-        let h = haystack.as_bytes();
-        let n = upper_needle.as_bytes();
-        if n.len() > h.len() {
-            return false;
-        }
-        let first_upper = n[0];
-        let first_lower = first_upper.to_ascii_lowercase();
-        let mut pos = 0;
-        let limit = h.len() - n.len();
-        while pos <= limit {
-            let rel = if first_upper == first_lower {
-                memchr::memchr(first_upper, &h[pos..=limit])
-            } else {
-                memchr::memchr2(first_upper, first_lower, &h[pos..=limit])
-            };
-            let Some(offset) = rel else { return false };
-            let start = pos + offset;
-            if h[start..start + n.len()].eq_ignore_ascii_case(n) {
-                return true;
-            }
-            pos = start + 1;
-        }
-        return false;
+        return contains_ascii_case_insensitive(haystack.as_bytes(), upper_needle.as_bytes());
     }
     fold_upper(haystack).contains(upper_needle)
+}
+
+/// Procura `upper_needle` (ASCII, em maiúsculas e não vazio) em `h` ignorando a caixa só das
+/// letras ASCII. Vale para qualquer texto UTF-8: um byte ASCII nunca faz parte de outro caractere.
+pub fn contains_ascii_case_insensitive(h: &[u8], upper_needle: &[u8]) -> bool {
+    let n = upper_needle;
+    if n.len() > h.len() {
+        return false;
+    }
+    let first_upper = n[0];
+    let first_lower = first_upper.to_ascii_lowercase();
+    let mut pos = 0;
+    let limit = h.len() - n.len();
+    while pos <= limit {
+        let rel = if first_upper == first_lower {
+            memchr::memchr(first_upper, &h[pos..=limit])
+        } else {
+            memchr::memchr2(first_upper, first_lower, &h[pos..=limit])
+        };
+        let Some(offset) = rel else { return false };
+        let start = pos + offset;
+        if h[start..start + n.len()].eq_ignore_ascii_case(n) {
+            return true;
+        }
+        pos = start + 1;
+    }
+    false
 }
 
 /// Iterative backtracking wildcard match (no recursion, no exponential regex backtracking).

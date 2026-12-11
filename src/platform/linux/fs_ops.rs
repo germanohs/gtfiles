@@ -7,6 +7,8 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSnapshot {
@@ -148,6 +150,154 @@ pub fn file_mode(meta: &fs::Metadata) -> u32 {
 
 pub fn set_owner_rw_permissions(path: &Path) {
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+}
+
+/// Arquivo mapeado só para leitura, usado pela pesquisa por conteúdo para varrer os bytes de
+/// arquivos médios e grandes sem copiá-los do cache do sistema.
+///
+/// Se outro programa encolher o arquivo (ou o disco falhar) durante a varredura, ler a parte que
+/// sumiu gera SIGBUS. O tratador instalado aqui troca essas páginas por zeros e marca o mapeamento;
+/// quem lê confere [`MappedFile::faulted`] no fim e descarta o resultado. Os bytes podem mudar
+/// enquanto são lidos, então servem só para busca em bytes brutos, nunca como `str`.
+pub struct MappedFile {
+    map: memmap2::Mmap,
+    slot: &'static MapSlot,
+}
+
+struct MapSlot {
+    busy: AtomicBool,
+    start: AtomicUsize,
+    len: AtomicUsize,
+    faulted: AtomicBool,
+}
+
+/// Um mapeamento por thread de pesquisa; sem vaga, o arquivo é lido do jeito comum.
+static MAP_SLOTS: [MapSlot; crate::core::parallel::MAX_PARALLEL] = [const {
+    MapSlot {
+        busy: AtomicBool::new(false),
+        start: AtomicUsize::new(0),
+        len: AtomicUsize::new(0),
+        faulted: AtomicBool::new(false),
+    }
+}; crate::core::parallel::MAX_PARALLEL];
+static PAGE_SIZE: AtomicUsize = AtomicUsize::new(4096);
+static OLD_SIGBUS: OnceLock<libc::sigaction> = OnceLock::new();
+
+impl MappedFile {
+    /// `None` quando não dá para mapear (sistema de arquivos sem suporte, sem vaga, sem tratador):
+    /// o chamador lê o arquivo com `read`.
+    pub fn map(file: &File, len: u64) -> Option<Self> {
+        let len = usize::try_from(len).ok().filter(|&l| l > 0)?;
+        if !install_sigbus_guard() {
+            return None;
+        }
+        let slot = MAP_SLOTS.iter().find(|s| {
+            s.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
+        })?;
+        // SAFETY: mapeamento privado e só de leitura; o conteúdo é tratado como bytes que podem
+        // mudar, e a falta de página por arquivo encolhido é absorvida pelo tratador de SIGBUS.
+        let Ok(map) = (unsafe { memmap2::MmapOptions::new().len(len).map(file) }) else {
+            slot.busy.store(false, Ordering::Release);
+            return None;
+        };
+        let _ = map.advise(memmap2::Advice::Sequential);
+        slot.faulted.store(false, Ordering::Release);
+        slot.len.store(len, Ordering::Release);
+        slot.start.store(map.as_ptr() as usize, Ordering::Release);
+        Some(Self { map, slot })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.map
+    }
+
+    /// O arquivo mudou de tamanho (ou a leitura falhou) enquanto era varrido.
+    pub fn faulted(&self) -> bool {
+        self.slot.faulted.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for MappedFile {
+    fn drop(&mut self) {
+        self.slot.start.store(0, Ordering::Release);
+        self.slot.busy.store(false, Ordering::Release);
+    }
+}
+
+fn install_sigbus_guard() -> bool {
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
+    *INSTALLED.get_or_init(|| {
+        // SAFETY: chamadas diretas da libc com estruturas zeradas e preenchidas aqui; o tratador
+        // anterior é guardado antes de o novo poder rodar.
+        unsafe {
+            let page = libc::sysconf(libc::_SC_PAGESIZE);
+            if page > 0 {
+                PAGE_SIZE.store(page as usize, Ordering::Release);
+            }
+            let mut old: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGBUS, std::ptr::null(), &mut old) != 0 {
+                return false;
+            }
+            let _ = OLD_SIGBUS.set(old);
+            let mut new: libc::sigaction = std::mem::zeroed();
+            new.sa_sigaction = on_sigbus as *const () as usize;
+            new.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+            libc::sigemptyset(&mut new.sa_mask);
+            libc::sigaction(libc::SIGBUS, &new, std::ptr::null_mut()) == 0
+        }
+    })
+}
+
+/// Só usa o que é seguro dentro de tratador de sinal: leitura de atômicos e chamadas de sistema.
+extern "C" fn on_sigbus(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
+    // SAFETY: o sistema entrega `info` válido a um tratador registrado com SA_SIGINFO.
+    let addr = unsafe { (*info).si_addr() } as usize;
+    let page = PAGE_SIZE.load(Ordering::Acquire);
+    for slot in &MAP_SLOTS {
+        let start = slot.start.load(Ordering::Acquire);
+        let end = start.saturating_add(slot.len.load(Ordering::Acquire));
+        // `start` relido depois de `len`: se a vaga trocou de mapeamento entre as duas leituras,
+        // o intervalo não descreve nenhum dos dois.
+        if start == 0 || addr < start || addr >= end || slot.start.load(Ordering::Acquire) != start {
+            continue;
+        }
+        let from = addr & !(page - 1);
+        let until = end.next_multiple_of(page);
+        // SAFETY: o intervalo fica dentro de um mapeamento nosso e ainda ativo; MAP_FIXED troca
+        // só essas páginas por memória zerada.
+        let fixed = unsafe {
+            libc::mmap(
+                from as *mut libc::c_void,
+                until - from,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED,
+                -1,
+                0,
+            )
+        };
+        if fixed != libc::MAP_FAILED {
+            slot.faulted.store(true, Ordering::Release);
+            return;
+        }
+    }
+    // Não é de um mapeamento nosso: quem cuidava do sinal antes continua cuidando.
+    let Some(old) = OLD_SIGBUS.get() else { return };
+    let handler = old.sa_sigaction;
+    // SAFETY: `old` veio do próprio sistema; o ponteiro é chamado com a assinatura que as
+    // flags dele declaram.
+    unsafe {
+        if handler == libc::SIG_DFL || handler == libc::SIG_IGN {
+            // Volta ao padrão; a instrução se repete e o sistema encerra o processo como antes.
+            libc::sigaction(sig, old, std::ptr::null_mut());
+        } else if old.sa_flags & libc::SA_SIGINFO != 0 {
+            let f: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
+                std::mem::transmute(handler);
+            f(sig, info, ctx);
+        } else {
+            let f: extern "C" fn(libc::c_int) = std::mem::transmute(handler);
+            f(sig);
+        }
+    }
 }
 
 pub fn hint_sequential_read(file: &File) {

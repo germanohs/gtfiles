@@ -196,7 +196,7 @@ impl StrictStreamDecoder {
         }
 
         if !input.is_empty() {
-            match std::str::from_utf8(input) {
+            match simdutf8::compat::from_utf8(input) {
                 Ok(s) => {
                     out.push_str(s);
                 }
@@ -519,7 +519,7 @@ fn detect_encoding_flexible(sample: &[u8]) -> Result<(ResolvedEncoding, usize), 
         if memchr::memchr(0, sample).is_some() {
             return Err(binary_file_error());
         }
-        if let Err(err) = std::str::from_utf8(sample)
+        if let Err(err) = simdutf8::compat::from_utf8(sample)
             && err.error_len().is_some()
         {
             return Ok((ResolvedEncoding::EncodingRs(encoding_rs::WINDOWS_1252), 0));
@@ -635,8 +635,24 @@ fn read_plain_text_once(
     force_latin1: bool,
     cancel: &CancelToken,
 ) -> Result<String, ContentReadError> {
+    // Um buffer de leitura por thread: criar e zerar 64 KiB a cada arquivo pesava mais que ler
+    // um arquivo pequeno.
+    thread_local! {
+        static READ_BUF: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0u8; 64 * 1024]);
+    }
+    READ_BUF.with_borrow_mut(|read_buf| {
+        read_plain_text_with_buf(path, content_encoding, force_latin1, read_buf, cancel)
+    })
+}
+
+fn read_plain_text_with_buf(
+    path: &Path,
+    content_encoding: ContentEncoding,
+    force_latin1: bool,
+    read_buf: &mut [u8],
+    cancel: &CancelToken,
+) -> Result<String, ContentReadError> {
     let mut file = File::open(path)?;
-    let mut read_buf = vec![0u8; 64 * 1024];
     let mut first_count = 0usize;
     while first_count < 4096 {
         if cancel.is_cancelled() {
@@ -657,7 +673,7 @@ fn read_plain_text_once(
         skip = 0;
     }
     let mut decoder = StrictStreamDecoder::new(encoding);
-    let mut chunk_text = String::with_capacity(64 * 1024);
+    let mut chunk_text = String::new();
     let mut out = TextContentBuffer::new();
     let mut control_chars = 0u64;
 
@@ -681,13 +697,13 @@ fn read_plain_text_once(
         if cancel.is_cancelled() {
             return Err(ContentReadError::Cancelled);
         }
-        let n = file.read(&mut read_buf)?;
+        let n = file.read(read_buf)?;
         if n == 0 {
             break;
         }
         if encoding == ResolvedEncoding::Utf8
             && decoder.has_no_carry()
-            && let Ok(valid) = std::str::from_utf8(&read_buf[..n])
+            && let Ok(valid) = simdutf8::compat::from_utf8(&read_buf[..n])
         {
             process_chunk(valid, &mut out, &mut control_chars)?;
             continue;

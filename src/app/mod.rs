@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod content_prefilter;
 pub mod content_reader;
 pub mod controller;
 pub mod file_operations;

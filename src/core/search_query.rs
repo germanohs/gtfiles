@@ -1,4 +1,6 @@
-use crate::core::matcher::{contains_case_insensitive, FileSearchMatcher, SinglePattern};
+use crate::core::matcher::{
+    contains_ascii_case_insensitive, contains_case_insensitive, FileSearchMatcher, SinglePattern,
+};
 use crate::core::models::{ContentMatchLine, ContentSearchSummary};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -907,8 +909,13 @@ fn matches_literal_slice(
         if match_case {
             return memchr::memmem::find(value.as_bytes(), needle.as_bytes()).is_some();
         }
-        if needle.is_ascii() && value.is_ascii() {
-            return contains_case_insensitive(value, upper_needle);
+        if needle.is_ascii() {
+            // Como no modo Literal: só a caixa das letras ASCII é ignorada, direto nos bytes,
+            // sem converter o arquivo inteiro para maiúsculas a cada termo.
+            // ı (U+0131) e ſ (U+017F) são as únicas letras não ASCII cuja maiúscula é ASCII;
+            // só um texto com elas precisa da comparação caractere a caractere.
+            return contains_ascii_case_insensitive(value.as_bytes(), upper_needle.as_bytes())
+                || (value.contains(['ı', 'ſ']) && contains_case_insensitive(value, upper_needle));
         }
         if let Some(re) = unicode_re {
             return re.is_match(value);

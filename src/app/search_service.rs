@@ -57,6 +57,17 @@ pub struct FileSearchResult {
 /// em buscas amplas como `*` sobre um disco inteiro.
 pub const MAX_SEARCH_RESULTS: usize = 1_000_000;
 
+/// Candidatos à leitura de conteúdo viajam em lotes da varredura para os leitores: um por um, cada
+/// arquivo custava um acorda-e-dorme de thread na fila, mais caro que ler o próprio arquivo.
+const CANDIDATE_BATCH_FILES: usize = 64;
+/// Um lote fecha antes disso quando já soma este tanto de bytes, para que arquivos grandes não
+/// fiquem em fila atrás de um único leitor.
+const CANDIDATE_BATCH_BYTES: u64 = 1024 * 1024;
+/// Lotes na fila: limita a memória (no máximo uns 2 mil candidatos à espera) e segura a varredura
+/// quando os leitores não dão conta.
+const CANDIDATE_QUEUE_BATCHES: usize = 32;
+const CANDIDATE_BATCH_MAX_WAIT_MS: u64 = 50;
+
 pub struct FileSearchService;
 
 impl FileSearchService {
@@ -157,7 +168,7 @@ impl FileSearchService {
 
         publish();
 
-        let (tx, rx) = bounded::<FileSearchMatch>(128);
+        let (tx, rx) = bounded::<Vec<FileSearchMatch>>(CANDIDATE_QUEUE_BATCHES);
         let mut reader_handles = Vec::new();
         if query.has_contents() {
             let worker_count = request.content_workers.clamp(1, crate::core::parallel::MAX_PARALLEL);
@@ -191,15 +202,16 @@ impl FileSearchService {
                             None
                         };
 
+                        let mut batch = Vec::new().into_iter();
                         while !cancel.is_cancelled() {
-                            let file = match rx.recv_timeout(Duration::from_millis(25)) {
-                                Ok(f) => f,
-                                Err(RecvTimeoutError::Timeout) => continue,
-                                Err(RecvTimeoutError::Disconnected) => break,
+                            let Some(file) = batch.next() else {
+                                match rx.recv_timeout(Duration::from_millis(25)) {
+                                    Ok(files) => batch = files.into_iter(),
+                                    Err(RecvTimeoutError::Timeout) => {}
+                                    Err(RecvTimeoutError::Disconnected) => break,
+                                }
+                                continue;
                             };
-                            if cancel.is_cancelled() {
-                                break;
-                            }
                             if let Ok(mut cur) = current.try_lock() {
                                 *cur = file.full_path.to_string_lossy().into_owned();
                             }
@@ -281,6 +293,25 @@ impl FileSearchService {
         }
         drop(rx);
 
+        // Lote em formação, compartilhado pelas threads da varredura, e o envio de um lote pronto.
+        let pending = Mutex::new((Vec::<FileSearchMatch>::new(), 0u64));
+        // Quando o lote em formação recebeu o primeiro arquivo, em ms desde `walk_started`
+        // (`u64::MAX` = vazio). Lote parado há mais de `CANDIDATE_BATCH_MAX_WAIT_MS` é enviado
+        // mesmo incompleto, para poucos candidatos não esperarem o fim da varredura.
+        let walk_started = std::time::Instant::now();
+        let pending_since = AtomicU64::new(u64::MAX);
+        let send_batch = |mut batch: Vec<FileSearchMatch>| {
+            // Fila limitada: os leitores de conteúdo aplicam contrapressão e a memória fica
+            // constante mesmo com milhões de candidatos.
+            while !cancel.is_cancelled() {
+                match tx.send_timeout(batch, Duration::from_millis(25)) {
+                    Ok(()) => break,
+                    Err(crossbeam_channel::SendTimeoutError::Timeout(returned)) => batch = returned,
+                    Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => break,
+                }
+            }
+        };
+
         // Varredura PARALELA (v4): N threads disputam uma pilha compartilhada de pastas, usando
         // `d_type` (zero `statx`) para pular links/pastas e `statx` relativo à pasta só para candidatos.
         // Em NVMe PCIe 4.0/5.0 isso multiplica a vazão de metadados frente à varredura de thread única.
@@ -297,6 +328,17 @@ impl FileSearchService {
                 &cancel,
                 |we| {
                     use crate::core::parallel::WalkDecision;
+                    let since = pending_since.load(Ordering::Relaxed);
+                    if since != u64::MAX
+                        && walk_started.elapsed().as_millis() as u64
+                            > since.saturating_add(CANDIDATE_BATCH_MAX_WAIT_MS)
+                    {
+                        let stale = std::mem::take(&mut *pending.lock().unwrap()).0;
+                        pending_since.store(u64::MAX, Ordering::Relaxed);
+                        if !stale.is_empty() {
+                            send_batch(stale);
+                        }
+                    }
                     let entry = we.entry;
                     let ft = we.file_type;
                     let name_os = entry.file_name();
@@ -359,20 +401,26 @@ impl FileSearchService {
                             cancel.cancel();
                         }
                     } else {
-                        // Fila limitada (128): leitores de conteúdo aplicam contrapressão
-                        // e a memória fica constante mesmo com milhões de candidatos.
-                        let mut item = candidate;
-                        loop {
-                            if cancel.is_cancelled() {
-                                break;
-                            }
-                            match tx.send_timeout(item, Duration::from_millis(25)) {
-                                Ok(()) => break,
-                                Err(crossbeam_channel::SendTimeoutError::Timeout(returned)) => {
-                                    item = returned;
+                        let ready = {
+                            let mut guard = pending.lock().unwrap();
+                            let (files, bytes) = &mut *guard;
+                            *bytes += candidate.length;
+                            files.push(candidate);
+                            if files.len() >= CANDIDATE_BATCH_FILES || *bytes >= CANDIDATE_BATCH_BYTES {
+                                pending_since.store(u64::MAX, Ordering::Relaxed);
+                                Some(std::mem::take(&mut *guard).0)
+                            } else {
+                                if files.len() == 1 {
+                                    pending_since.store(
+                                        walk_started.elapsed().as_millis() as u64,
+                                        Ordering::Relaxed,
+                                    );
                                 }
-                                Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => break,
+                                None
                             }
+                        };
+                        if let Some(batch) = ready {
+                            send_batch(batch);
                         }
                     }
                     WalkDecision::Skip
@@ -381,6 +429,10 @@ impl FileSearchService {
             );
         }
 
+        let last_batch = std::mem::take(&mut *pending.lock().unwrap()).0;
+        if !last_batch.is_empty() {
+            send_batch(last_batch);
+        }
         drop(tx);
         for h in reader_handles {
             let _ = h.join();
