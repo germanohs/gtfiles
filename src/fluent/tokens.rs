@@ -218,8 +218,5 @@ pub const ANIM_NORMAL: f32 = 0.250; // entrada de conteúdo
 pub const NAV_OPEN_S: f32 = 0.2; // painel de navegação abrindo (SplitView)
 pub const NAV_CLOSE_S: f32 = 0.1; // e fechando
 
-// Textos fixos dos controles: o kit é em português (este arquivo é trocado numa atualização).
-pub const TOGGLE_ON: &str = "Ativado";
-pub const TOGGLE_OFF: &str = "Desativado";
-/// `true` = NumberBox mostra e aceita vírgula decimal (1,5).
-pub const DECIMAL_COMMA: bool = true;
+// Os textos fixos dos controles (Ativado/On, Limpar/Clear...) e a vírgula decimal seguem o
+// idioma em uso: veja `i18n.rs`.

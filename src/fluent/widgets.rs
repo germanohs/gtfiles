@@ -17,6 +17,7 @@ use eframe::egui::{
     vec2,
 };
 
+use super::i18n::*;
 use super::theme::*;
 use super::tokens::*;
 
@@ -273,20 +274,19 @@ fn paint_switch(ui: &Ui, track: Rect, resp: &Response, on: bool) {
     painter.rect_filled(Rect::from_center_size(pos2(x, track.center().y), knob), cr(7), knob_color);
 }
 
-/// ToggleSwitch com o texto do estado ("Ativado"/"Desativado", em `tokens.rs`). Use para ligar
+/// ToggleSwitch com o texto do estado ("Ativado"/"Desativado" ou "On"/"Off", conforme o idioma). Use para ligar
 /// ou desligar algo com efeito imediato. O texto fica à direita do interruptor; num layout da
 /// direita para a esquerda (lado direito de `settings_card`) fica à esquerda, como no Windows.
 pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
-    // GT Files: textos do kit nas duas línguas (refazer se o kit for atualizado).
-    let (txt_on, txt_off) = (t!("Ativado", "On"), t!("Desativado", "Off"));
-    let (g_on, g_off) = (galley(ui, txt_on, font(BODY)), galley(ui, txt_off, font(BODY)));
+    let (on_text, off_text) = (t("Ativado", "On"), t("Desativado", "Off"));
+    let (g_on, g_off) = (galley(ui, on_text, font(BODY)), galley(ui, off_text, font(BODY)));
     let text_w = g_on.size().x.max(g_off.size().x); // largura fixa: nada pula ao alternar
     let (rect, mut resp) = ui.allocate_exact_size(vec2(40.0 + SP_M + text_w, CONTROL_H), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let state = if *on { txt_on } else { txt_off };
+    let state = if *on { on_text } else { off_text };
     resp.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), *on, state));
     if ui.is_rect_visible(rect) {
         let text_left = ui.layout().prefer_right_to_left();
@@ -434,7 +434,7 @@ pub fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Res
     if has_text && enabled {
         let rect = Rect::from_center_size(pos2(resp.rect.right() - 44.0, resp.rect.center().y), Vec2::splat(24.0));
         let clear = ui.interact(rect, resp.id.with("limpar"), Sense::CLICK);
-        clear.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("Limpar", "Clear")));
+        clear.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("Limpar", "Clear")));
         painter.rect_filled(rect, cr(RADIUS_CONTROL), by_state(&clear, Color32::TRANSPARENT, p.subtle, p.subtle_tertiary));
         cross(&painter, rect.center(), 4.0, fg);
         if clear.clicked() {
@@ -446,23 +446,26 @@ pub fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Res
     resp
 }
 
-/// Texto de um número: até três casas decimais, sem zeros sobrando; vírgula se `DECIMAL_COMMA`.
+/// Texto de um número: até três casas decimais, sem zeros sobrando; vírgula decimal em português.
 pub fn number_text(v: f64) -> String {
     let s = format!("{v:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     let s = if s == "-0" { "0" } else { s };
-    if DECIMAL_COMMA { s.replace('.', ",") } else { s.to_owned() }
+    if decimal_comma() { s.replace('.', ",") } else { s.to_owned() }
 }
 
-/// Número com casas fixas, para tabelas e cards: `number_fixed(3.7, 1)` dá "3,7". Usa a vírgula
-/// ou o ponto conforme `DECIMAL_COMMA`, como o NumberBox.
+/// Número com casas fixas, para tabelas e cards: `number_fixed(3.7, 1)` dá "3,7" em português e
+/// "3.7" em inglês, como o NumberBox.
 pub fn number_fixed(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
-    if DECIMAL_COMMA { s.replace('.', ",") } else { s }
+    if decimal_comma() { s.replace('.', ",") } else { s }
 }
 
 fn parse_number(text: &str) -> Option<f64> {
-    text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
+    // Em inglês a vírgula só separa milhares (1,500.5); em português ela é a decimal (1,5).
+    let s = text.trim();
+    let s = if decimal_comma() { s.replace(',', ".") } else { s.replace(',', "") };
+    s.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 /// NumberBox com os botões de passo dentro da caixa (`SpinButtonPlacementMode="Inline"`):
@@ -509,13 +512,14 @@ pub fn number_box(
     let (painter, ui_enabled) = control_painter(ui);
     let mut right = field.rect.right() - 4.0;
     // Da direita para a esquerda: diminuir, aumentar (no WinUI o de aumentar vem primeiro).
-    for (up, name) in [(false, t!("Diminuir", "Decrease")), (true, t!("Aumentar", "Increase"))] {
+    for (up, key) in [(false, "dec"), (true, "inc")] {
+        let name = if up { t("Aumentar", "Increase") } else { t("Diminuir", "Decrease") };
         let rect = Rect::from_min_max(pos2(right - 32.0, field.rect.top() + 4.0), pos2(right, field.rect.bottom() - 4.0));
         right = rect.left() - 4.0;
         // No limite da faixa o botão fica desabilitado, mas continua recebendo o clique para
         // este não cair no campo de texto que está por baixo.
         let enabled = ui_enabled && if up { shown < max } else { shown > min };
-        let resp = ui.interact(rect, id.with(name), Sense::CLICK);
+        let resp = ui.interact(rect, id.with(key), Sense::CLICK);
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
         if enabled && resp.clicked() {
             new = (shown + if up { step } else { -step }).clamp(min, max);
@@ -913,7 +917,7 @@ pub fn info_bar(ui: &mut Ui, severity: Severity, title: &str, message: &str, clo
                 });
                 if closable {
                     let (rect, resp) = ui.allocate_exact_size(vec2(38.0, 48.0), Sense::click());
-                    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("Fechar", "Close")));
+                    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("Fechar", "Close")));
                     let hover = by_state(&resp, Color32::TRANSPARENT, p.subtle, p.subtle_tertiary);
                     let square = Rect::from_center_size(rect.center(), Vec2::splat(32.0));
                     ui.painter().rect_filled(square, cr(RADIUS_CONTROL), hover);

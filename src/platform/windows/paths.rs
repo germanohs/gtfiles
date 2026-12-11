@@ -33,16 +33,6 @@ pub fn path_from_uri(decoded: &str) -> PathBuf {
     PathBuf::from(if has_drive { &decoded[1..] } else { decoded }.replace('/', "\\"))
 }
 
-/// Pastas de fontes do usuário e do sistema, na ordem de preferência (é onde mora a Segoe UI).
-pub fn font_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(local) = env::var_os("LOCALAPPDATA") {
-        dirs.push(PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
-    }
-    dirs.push(PathBuf::from(env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into())).join("Fonts"));
-    dirs
-}
-
 pub fn home_dir() -> PathBuf {
     env::var_os("USERPROFILE")
         .filter(|v| !v.is_empty())

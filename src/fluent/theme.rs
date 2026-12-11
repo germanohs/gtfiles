@@ -402,8 +402,20 @@ fn find_fonts() -> HashMap<String, PathBuf> {
     }
     let wanted: Vec<&str> =
         UI_FONTS.iter().flat_map(|(r, s)| [*r].into_iter().chain(s.iter().copied())).chain(MONO_FONTS.iter().copied()).collect();
-    // GT Files: as pastas de fontes vêm de cada sistema (refazer se o kit for atualizado).
-    let dirs = crate::platform::paths::font_dirs();
+    let var = |key: &str| std::env::var_os(key).map(PathBuf::from);
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        // Fontes do usuário e do sistema (é onde mora a Segoe UI).
+        dirs.extend(var("LOCALAPPDATA").map(|d| d.join(r"Microsoft\Windows\Fonts")));
+        dirs.push(var("WINDIR").unwrap_or_else(|| r"C:\Windows".into()).join("Fonts"));
+    } else {
+        if let Some(home) = var("HOME") {
+            dirs.push(home.join(".local/share/fonts"));
+            dirs.push(home.join(".fonts"));
+        }
+        dirs.push("/usr/share/fonts".into());
+        dirs.push("/usr/local/share/fonts".into());
+    }
     let mut found = HashMap::new();
     for d in &dirs {
         walk(d, 3, &wanted, &mut found);

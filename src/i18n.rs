@@ -18,6 +18,9 @@ static EN: AtomicBool = AtomicBool::new(false);
 
 pub fn set(lang: Lang) {
     EN.store(lang == Lang::En, Ordering::Relaxed);
+    // Os textos dos controles do kit (Ativado/On, Limpar/Clear...) seguem a mesma escolha.
+    #[cfg(feature = "gui")]
+    crate::fluent::set_language(if lang == Lang::En { crate::fluent::Language::En } else { crate::fluent::Language::PtBr });
 }
 
 pub fn is_en() -> bool {

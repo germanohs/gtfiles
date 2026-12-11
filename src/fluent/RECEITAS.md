@@ -3,7 +3,8 @@
 Exemplos prontos para as telas mais comuns. Todos compilam com o kit desta pasta e egui 0.37.
 Supõem `use eframe::egui;` e `use fluent::*;` (dentro do crate: `use crate::fluent::*;`).
 Copie a receita, troque os nomes e os dados; as regras de quando usar cada controle estão na
-skill `egui-winui3`.
+skill `design-app-linux`. Os textos estão só em português para facilitar a leitura; num app de
+verdade, todo texto visível passa por `t("...", "...")` (seção Idiomas da skill).
 
 Índice: [Barra de comandos](#barra-de-comandos) · [Formulário](#formulário) ·
 [Lista com busca](#lista-com-busca) · [Tabela](#tabela) · [Diálogos](#diálogos) ·
@@ -408,12 +409,14 @@ impl Amostrador {
 ## Página de configurações
 
 Grupos com cabeçalho, um controle por card, efeito imediato (sem botão "Salvar"). Tema na ordem
-das diretrizes do Windows: claro, escuro, sistema. Opções avançadas ficam num `settings_expander`,
+das diretrizes do Windows: claro, escuro, sistema. O idioma fica logo depois do tema e troca a
+interface no frame seguinte. Opções avançadas ficam num `settings_expander`,
 que tem a mesma cara dos cards.
 
 ```rust
 struct Config {
     modo: ThemeMode,
+    idioma: Language,
     destaque: egui::Color32,
     iniciar_com_sistema: bool,
     intervalo_s: f64,
@@ -431,6 +434,14 @@ fn pagina_configuracoes(ui: &mut egui::Ui, c: &mut Config) {
                     c.modo = modos[atual];
                     // Só quando a escolha muda: `set_theme` recria os estilos. Nunca a cada frame.
                     set_theme(ui.ctx(), c.modo, c.destaque);
+                }
+            });
+            settings_card(ui, Some(icon::GLOBE), t("Idioma", "Language"), t("Português do Brasil ou inglês.", "Brazilian Portuguese or English."), |ui| {
+                // Cada idioma aparece com o próprio nome; "Padrão do sistema" segue o desktop.
+                let mut atual = Language::ALL.iter().position(|l| *l == c.idioma).unwrap_or(0);
+                if combo_box(ui, "idioma", &mut atual, &Language::ALL.map(Language::label), 260.0) {
+                    c.idioma = Language::ALL[atual];
+                    set_language(c.idioma); // barato: só grava um atômico
                 }
             });
         });
@@ -459,10 +470,21 @@ fn pagina_configuracoes(ui: &mut egui::Ui, c: &mut Config) {
 
 Com a feature `persistence` do eframe (acrescente em `Cargo.toml`), o que for gravado em `save`
 volta em `cc.storage` na próxima execução. O eframe chama `save` sozinho, de tempos em tempos e
-ao fechar.
+ao fechar. O idioma usa os códigos do próprio kit (`code` e `from_code`).
 
 ```rust
 const CHAVE_TEMA: &str = "tema";
+const CHAVE_IDIOMA: &str = "idioma";
+
+/// Em `App::new`, antes de montar a interface: `set_language(carregar_idioma(cc));`
+fn carregar_idioma(cc: &eframe::CreationContext<'_>) -> Language {
+    cc.storage.and_then(|s| s.get_string(CHAVE_IDIOMA)).map_or(Language::System, |c| Language::from_code(&c))
+}
+
+/// Em `save`, junto com o tema: `storage.set_string(CHAVE_IDIOMA, language_choice().code().to_owned());`
+fn salvar_idioma(storage: &mut dyn eframe::Storage) {
+    storage.set_string(CHAVE_IDIOMA, language_choice().code().to_owned());
+}
 
 /// Em `App::new`, antes de `fluent::install`.
 fn carregar_tema(cc: &eframe::CreationContext<'_>) -> ThemeMode {
