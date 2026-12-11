@@ -578,7 +578,7 @@ impl Default for AdvancedSearchForm {
             name_mode: FileNameSearchMode::Wildcards,
             contents: String::new(),
             contents_mode: ContentSearchMode::Literal,
-            encoding: ContentEncoding::Automatic,
+            encoding: ContentEncoding::AutoUtf8OrLatin1,
             workers: d.content_workers,
             match_case: false,
             whole_word: false,
