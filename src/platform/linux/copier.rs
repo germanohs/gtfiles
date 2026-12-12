@@ -30,6 +30,7 @@ pub type NativeCopier = LinuxNativeCopier;
 ///   classic path (other filesystems, replacing a file) uses a temporary name and `renameat2`
 pub struct LinuxNativeCopier {
     buffer: Vec<u8>,
+    pub parallel_ranges: bool,
     /// `false` once `O_TMPFILE` + `linkat` proved unavailable here (filesystem, kernel or no `/proc`).
     #[cfg(target_os = "linux")]
     tmpfile: bool,
@@ -44,7 +45,8 @@ pub struct LinuxNativeCopier {
 impl LinuxNativeCopier {
     pub fn new() -> Self {
         Self {
-            buffer: vec![0u8; FALLBACK_BUF_SIZE],
+            buffer: Vec::new(),
+            parallel_ranges: false,
             // `linkat` of an unnamed file: the direct form works for unprivileged processes only on
             // recent kernels; older ones need the `/proc/self/fd` form, so without `/proc` stay off.
             #[cfg(target_os = "linux")]
@@ -281,6 +283,9 @@ impl LinuxNativeCopier {
                         raw,
                         libc::EXDEV | libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP
                     ) {
+                        if self.parallel_ranges && expected_len - total >= 256 << 20 {
+                            return copy_ranges(src_file, dst_file, total, expected_len, cancel, on_written);
+                        }
                         use_cfr = false;
                         src_file.seek(SeekFrom::Start(total))?;
                         dst_file.seek(SeekFrom::Start(total))?;
@@ -291,6 +296,7 @@ impl LinuxNativeCopier {
             }
 
             // Buffered fallback (1 MiB reusable buffer, zero per-file heap allocation).
+            self.buffer.resize(FALLBACK_BUF_SIZE, 0);
             let to_read = remaining.min(self.buffer.len());
             let read = loop {
                 match src_file.read(&mut self.buffer[..to_read]) {
@@ -385,6 +391,7 @@ impl LinuxNativeCopier {
                 } else {
                     src_file.seek(SeekFrom::Start(pos))?;
                     dst_file.seek(SeekFrom::Start(pos))?;
+                    self.buffer.resize(FALLBACK_BUF_SIZE, 0);
                     let to_read = ((data_end - pos) as usize).min(self.buffer.len());
                     let read = src_file.read(&mut self.buffer[..to_read])?;
                     if read == 0 {
@@ -741,4 +748,63 @@ pub fn path_to_cstring(path: &Path) -> io::Result<CString> {
 
 pub fn cancelled_error() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, t!("Operação cancelada.", "Operation canceled."))
+}
+/// Only for a single large dense file after both native copy methods declined.
+/// Explicit offsets keep the two lanes independent. Progress stays on the caller.
+fn copy_ranges(
+    src: &File,
+    dst: &File,
+    mut pos: u64,
+    end: u64,
+    cancel: &CancelToken,
+    report: &mut impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    let mut buffers = vec![0; 2 * CHUNK_SIZE];
+    while pos < end {
+        if cancel.is_cancelled() {
+            return Err(cancelled_error());
+        }
+        let n = (end - pos).min(buffers.len() as u64) as usize;
+        let (left, right) = buffers[..n].split_at_mut(n.min(CHUNK_SIZE));
+        let transfer = |buf: &mut [u8], offset| {
+            src.read_exact_at(buf, offset)?;
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
+            dst.write_all_at(buf, offset)
+        };
+        let (a, b) = rayon::join(|| transfer(left, pos), || transfer(right, pos + CHUNK_SIZE as u64));
+        a?;
+        b?;
+        pos += n as u64;
+        report(n as u64)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+    #[test]
+    fn positional_ranges_are_exact_and_cancellable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input");
+        let dst = dir.path().join("output");
+        let data: Vec<_> = (0..2 * CHUNK_SIZE + 19).map(|i| (i % 251) as u8).collect();
+        fs::write(&path, &data).unwrap();
+        let f = File::open(&path).unwrap();
+        let out = File::create(&dst).unwrap();
+        let mut bytes = 0;
+        copy_ranges(&f, &out, 0, data.len() as u64, &CancelToken::new(), &mut |n| {
+            bytes += n;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(bytes, data.len() as u64);
+        assert_eq!(fs::read(dst).unwrap(), data);
+        let token = CancelToken::new();
+        token.cancel();
+        assert!(copy_ranges(&f, &out, 0, 10, &token, &mut |_| panic!()).is_err());
+    }
 }

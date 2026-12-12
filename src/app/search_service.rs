@@ -1,6 +1,4 @@
-use crate::app::content_reader::{
-    is_binary_skip_error, is_document_path, ContentReadError, TextContentReader,
-};
+use crate::app::content_reader::{is_binary_skip_error, is_document_path, ContentReadError, TextContentReader};
 use crate::app::find_text_worker::FindTextContentWorker;
 use crate::core::binary_filter::is_skippable_binary_extension;
 use crate::core::models::{compare_ci, ContentSearchSummary, ExplorerItem};
@@ -66,13 +64,42 @@ const CANDIDATE_BATCH_BYTES: u64 = 1024 * 1024;
 /// Lotes na fila: limita a memória (no máximo uns 2 mil candidatos à espera) e segura a varredura
 /// quando os leitores não dão conta.
 const CANDIDATE_QUEUE_BATCHES: usize = 32;
-const CANDIDATE_BATCH_MAX_WAIT_MS: u64 = 50;
+// Charge actual preview capacities, including spans, separately from the row limit.
+const PREVIEW_BUDGET: u64 = 384 << 20;
+fn reserve_preview(summary: &ContentSearchSummary, used: &AtomicU64) -> bool {
+    let bytes = summary.lines.capacity() * std::mem::size_of::<crate::core::models::ContentMatchLine>()
+        + summary
+            .lines
+            .iter()
+            .map(|l| l.text.capacity() + l.matches.capacity() * std::mem::size_of::<(usize, usize)>())
+            .sum::<usize>();
+    used.fetch_add(bytes as u64, Ordering::Relaxed)
+        .saturating_add(bytes as u64)
+        <= PREVIEW_BUDGET
+}
+
+#[derive(Default)]
+struct Batch {
+    files: Vec<FileSearchMatch>,
+    bytes: u64,
+    since: Option<Instant>,
+}
+impl Batch {
+    fn push(&mut self, candidate: FileSearchMatch, limit: usize) -> Option<Vec<FileSearchMatch>> {
+        let age = self.since.get_or_insert_with(Instant::now).elapsed();
+        self.bytes = self.bytes.saturating_add(candidate.length);
+        self.files.push(candidate);
+        if self.files.len() >= limit || self.bytes >= CANDIDATE_BATCH_BYTES || age >= Duration::from_millis(25) {
+            return Some(std::mem::take(self).files);
+        }
+        None
+    }
+}
 
 pub struct FileSearchService;
 
 impl FileSearchService {
-    /// Busca somente leitura com pré-filtro por nome/extensão binária antes de `statx`/`open()`,
-    /// fila limitada de 128 entradas e 1..=32 workers reutilizando buffers.
+    /// Busca com fila limitada e buffers reutilizados por leitor.
     pub fn search<F>(
         path: &Path,
         request: &SearchRequest,
@@ -82,14 +109,13 @@ impl FileSearchService {
     where
         F: Fn(FileSearchProgress) + Send + Sync + 'static,
     {
-        let query = Arc::new(CompiledSearchQuery::compile(request)?);
+        let query = CompiledSearchQuery::compile(request)?;
         let started = Instant::now();
+        let job = crate::parallel::IoJob::start();
         let root = if path.is_absolute() {
             path.to_path_buf()
         } else {
-            std::env::current_dir()
-                .unwrap_or_else(|_| fallback_root())
-                .join(path)
+            std::env::current_dir().unwrap_or_else(|_| fallback_root()).join(path)
         };
 
         let found = Arc::new(Mutex::new(Vec::<FileSearchMatch>::new()));
@@ -100,8 +126,7 @@ impl FileSearchService {
         let skipped_binary = Arc::new(AtomicU64::new(0));
         let truncated = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let current = Arc::new(Mutex::new(root.to_string_lossy().into_owned()));
-        let cb: Option<Arc<dyn Fn(FileSearchProgress) + Send + Sync>> =
-            on_progress.map(|f| Arc::new(f) as _);
+        let cb: Option<Arc<dyn Fn(FileSearchProgress) + Send + Sync>> = on_progress.map(|f| Arc::new(f) as _);
 
         let record_error = {
             let errors = Arc::clone(&errors);
@@ -117,7 +142,9 @@ impl FileSearchService {
             }
         };
 
+        let name_count = Arc::new(AtomicU64::new(0));
         let publish = {
+            let name_count = Arc::clone(&name_count);
             let examined = Arc::clone(&examined);
             let found = Arc::clone(&found);
             let errors = Arc::clone(&errors);
@@ -129,7 +156,7 @@ impl FileSearchService {
                 if let Some(ref f) = cb {
                     f(FileSearchProgress {
                         examined_files: examined.load(Ordering::Relaxed),
-                        found_files: found.lock().unwrap().len(),
+                        found_files: found.lock().unwrap().len() + name_count.load(Ordering::Relaxed) as usize,
                         errors: errors.load(Ordering::Relaxed),
                         skipped_binary: skipped_binary.load(Ordering::Relaxed),
                         matching_lines: matching_lines.load(Ordering::Relaxed),
@@ -150,8 +177,7 @@ impl FileSearchService {
                     let (lock, cvar) = &*stop;
                     let mut stopped = lock.lock().unwrap();
                     while !*stopped {
-                        let (guard, timeout) =
-                            cvar.wait_timeout(stopped, Duration::from_secs(1)).unwrap();
+                        let (guard, timeout) = cvar.wait_timeout(stopped, Duration::from_secs(1)).unwrap();
                         stopped = guard;
                         if *stopped {
                             break;
@@ -170,15 +196,22 @@ impl FileSearchService {
 
         let (tx, rx) = bounded::<Vec<FileSearchMatch>>(CANDIDATE_QUEUE_BATCHES);
         let mut reader_handles = Vec::new();
+        let progress_enabled = cb.is_some();
+        let preview_bytes = Arc::new(AtomicU64::new(0));
+        let mut reader_failed = false;
         if query.has_contents() {
-            let worker_count = request.content_workers.clamp(1, crate::core::parallel::MAX_PARALLEL);
+            let worker_count = job.budget(request.content_workers);
             let match_case = request.match_case;
+            let stream_regex = request.contents_mode == crate::search_query::ContentSearchMode::RegularExpression
+                && super::regex_stream::line_local(&request.contents_query, match_case);
             let whole_word = query.whole_word();
             let content_encoding = request.content_encoding;
             let search_documents = request.search_documents;
             for idx in 0..worker_count {
                 let rx = rx.clone();
-                let query = Arc::clone(&query);
+                // Regex clones share automata but have independent scratch caches.
+                let query = query.clone();
+                let preview_bytes = Arc::clone(&preview_bytes);
                 let cancel = cancel.clone();
                 let found = Arc::clone(&found);
                 let matching_lines = Arc::clone(&matching_lines);
@@ -212,12 +245,16 @@ impl FileSearchService {
                                 }
                                 continue;
                             };
-                            if let Ok(mut cur) = current.try_lock() {
-                                *cur = file.full_path.to_string_lossy().into_owned();
+                            if progress_enabled
+                                && batch.len() == 0
+                                && let Ok(mut cur) = current.try_lock()
+                            {
+                                cur.clear();
+                                cur.push_str(&file.full_path.to_string_lossy());
                             }
 
-                            if let Some(ref mut worker) = literal_worker {
-                                let res = if is_document_path(&file.full_path) {
+                            let result = if let Some(ref mut worker) = literal_worker {
+                                let m = if is_document_path(&file.full_path) {
                                     TextContentReader::read(
                                         &file.full_path,
                                         search_documents,
@@ -228,61 +265,60 @@ impl FileSearchService {
                                 } else {
                                     worker.search_file(&file.full_path, &cancel)
                                 };
-                                match res {
-                                    Ok(matches) => {
-                                        if matches.matching_lines > 0 {
-                                            matching_lines
-                                                .fetch_add(matches.matching_lines, Ordering::Relaxed);
-                                            let mut matched_file = file;
-                                            matched_file.content_matches = Some(matches);
-                                            let mut guard = found.lock().unwrap();
-                                            if guard.len() < MAX_SEARCH_RESULTS {
-                                                guard.push(matched_file);
-                                            } else {
-                                                truncated.store(true, Ordering::Relaxed);
-                                                cancel.cancel();
-                                            }
-                                        }
-                                    }
-                                    Err(ContentReadError::Cancelled) => break,
-                                    Err(err) if is_binary_skip_error(&err) => {
-                                        skipped_binary.fetch_add(1, Ordering::Relaxed);
-                                    }
-                                    Err(err) => record_error(&file.full_path, err.to_string()),
-                                }
+                                m.map(|s| (s.matching_lines > 0).then_some(s))
                             } else {
-                                match TextContentReader::read(
-                                    &file.full_path,
-                                    search_documents,
-                                    content_encoding,
-                                    &cancel,
-                                ) {
-                                    Ok(text) => {
+                                let standard = || {
+                                    TextContentReader::read(
+                                        &file.full_path,
+                                        search_documents,
+                                        content_encoding,
+                                        &cancel,
+                                    )
+                                    .map(|text| {
                                         if query.matches_content(&text) {
-                                            let preview = query.extract_content_preview(&text);
-                                            if let Some(ref summary) = preview {
-                                                matching_lines.fetch_add(
-                                                    summary.matching_lines,
-                                                    Ordering::Relaxed,
-                                                );
-                                            }
-                                            let mut matched_file = file;
-                                            matched_file.content_matches = preview;
-                                            let mut guard = found.lock().unwrap();
-                                            if guard.len() < MAX_SEARCH_RESULTS {
-                                                guard.push(matched_file);
-                                            } else {
-                                                truncated.store(true, Ordering::Relaxed);
-                                                cancel.cancel();
-                                            }
+                                            query.extract_content_preview(&text)
+                                        } else {
+                                            None
                                         }
+                                    })
+                                };
+                                if stream_regex && file.length >= 1024 * 1024 && !is_document_path(&file.full_path)
+                                {
+                                    match super::regex_stream::scan(
+                                        &file.full_path,
+                                        content_encoding,
+                                        &query,
+                                        &cancel,
+                                    ) {
+                                        Ok(Some(summary)) => Ok((summary.matching_lines > 0).then_some(summary)),
+                                        Ok(None) => standard(),
+                                        Err(e) => Err(e),
                                     }
-                                    Err(ContentReadError::Cancelled) => break,
-                                    Err(err) if is_binary_skip_error(&err) => {
-                                        skipped_binary.fetch_add(1, Ordering::Relaxed);
-                                    }
-                                    Err(err) => record_error(&file.full_path, err.to_string()),
+                                } else {
+                                    standard()
                                 }
+                            };
+                            match result {
+                                Ok(Some(matches)) => {
+                                    let mut guard = found.lock().unwrap();
+                                    if guard.len() >= MAX_SEARCH_RESULTS
+                                        || !reserve_preview(&matches, &preview_bytes)
+                                    {
+                                        truncated.store(true, Ordering::Relaxed);
+                                        cancel.cancel();
+                                        break;
+                                    }
+                                    matching_lines.fetch_add(matches.matching_lines, Ordering::Relaxed);
+                                    let mut file = file;
+                                    file.content_matches = Some(matches);
+                                    guard.push(file);
+                                }
+                                Ok(None) => {}
+                                Err(ContentReadError::Cancelled) => break,
+                                Err(err) if is_binary_skip_error(&err) => {
+                                    skipped_binary.fetch_add(1, Ordering::Relaxed);
+                                }
+                                Err(err) => record_error(&file.full_path, err.to_string()),
                             }
                         }
                     })
@@ -293,13 +329,22 @@ impl FileSearchService {
         }
         drop(rx);
 
-        // Lote em formação, compartilhado pelas threads da varredura, e o envio de um lote pronto.
-        let pending = Mutex::new((Vec::<FileSearchMatch>::new(), 0u64));
-        // Quando o lote em formação recebeu o primeiro arquivo, em ms desde `walk_started`
-        // (`u64::MAX` = vazio). Lote parado há mais de `CANDIDATE_BATCH_MAX_WAIT_MS` é enviado
-        // mesmo incompleto, para poucos candidatos não esperarem o fim da varredura.
-        let walk_started = std::time::Instant::now();
-        let pending_since = AtomicU64::new(u64::MAX);
+        if query.has_contents() && reader_handles.is_empty() {
+            reader_failed = true;
+        }
+        let walk_threads = if request.search_subfolders {
+            job.budget(crate::core::parallel::available_threads().clamp(2, 16))
+        } else {
+            1
+        };
+        #[cfg(target_os = "linux")]
+        let index = if request.use_index && query.is_literal_content() {
+            super::trigram::Index::open(&root, query.literal_content(), walk_threads)
+        } else { None };
+        // Each scanner owns a batch. Never hold a batch lock during a blocking send.
+        let pending: Vec<_> = (0..walk_threads).map(|_| Mutex::new(Batch::default())).collect();
+        let names: Vec<_> = (0..walk_threads).map(|_| Mutex::new(Vec::new())).collect();
+
         let send_batch = |mut batch: Vec<FileSearchMatch>| {
             // Fila limitada: os leitores de conteúdo aplicam contrapressão e a memória fica
             // constante mesmo com milhões de candidatos.
@@ -312,15 +357,7 @@ impl FileSearchService {
             }
         };
 
-        // Varredura PARALELA (v4): N threads disputam uma pilha compartilhada de pastas, usando
-        // `d_type` (zero `statx`) para pular links/pastas e `statx` relativo à pasta só para candidatos.
-        // Em NVMe PCIe 4.0/5.0 isso multiplica a vazão de metadados frente à varredura de thread única.
-        if !cancel.is_cancelled() {
-            let walk_threads = if request.search_subfolders {
-                crate::core::parallel::recommended_io_threads()
-            } else {
-                1
-            };
+        if !cancel.is_cancelled() && !reader_failed {
             crate::core::parallel::par_walk(
                 &root,
                 walk_threads,
@@ -328,17 +365,6 @@ impl FileSearchService {
                 &cancel,
                 |we| {
                     use crate::core::parallel::WalkDecision;
-                    let since = pending_since.load(Ordering::Relaxed);
-                    if since != u64::MAX
-                        && walk_started.elapsed().as_millis() as u64
-                            > since.saturating_add(CANDIDATE_BATCH_MAX_WAIT_MS)
-                    {
-                        let stale = std::mem::take(&mut *pending.lock().unwrap()).0;
-                        pending_since.store(u64::MAX, Ordering::Relaxed);
-                        if !stale.is_empty() {
-                            send_batch(stale);
-                        }
-                    }
                     let entry = we.entry;
                     let ft = we.file_type;
                     let name_os = entry.file_name();
@@ -362,8 +388,7 @@ impl FileSearchService {
                     }
                     let entry_path = entry.path();
                     // Camada 1 do FindTextInFilesRust2: pula extensões binárias antes de `statx`/`open()`.
-                    if query.has_contents()
-                        && is_skippable_binary_extension(&entry_path, request.search_documents)
+                    if query.has_contents() && is_skippable_binary_extension(&entry_path, request.search_documents)
                     {
                         skipped_binary.fetch_add(1, Ordering::Relaxed);
                         return WalkDecision::Skip;
@@ -381,6 +406,11 @@ impl FileSearchService {
                     if !query.matches_dates(modified, created, accessed) {
                         return WalkDecision::Skip;
                     }
+                    #[cfg(target_os = "linux")]
+                    if let Some(idx) = &index && !is_document_path(&entry_path)
+                        && !idx.possible(&entry_path, &meta, we.worker_id) {
+                        return WalkDecision::Skip;
+                    }
                     let candidate = FileSearchMatch {
                         full_path: entry_path,
                         name: name.into_owned(),
@@ -390,35 +420,27 @@ impl FileSearchService {
                         content_matches: None,
                     };
                     if !query.has_contents() {
-                        if let Ok(mut cur) = current.try_lock() {
+                        let count = name_count.fetch_add(1, Ordering::Relaxed);
+                        if progress_enabled
+                            && count % 128 == 0
+                            && let Ok(mut cur) = current.try_lock()
+                        {
                             *cur = candidate.full_path.to_string_lossy().into_owned();
                         }
-                        let mut guard = found.lock().unwrap();
-                        if guard.len() < MAX_SEARCH_RESULTS {
-                            guard.push(candidate);
+                        if count < MAX_SEARCH_RESULTS as u64 {
+                            names[we.worker_id].lock().unwrap().push(candidate);
                         } else {
                             truncated.store(true, Ordering::Relaxed);
                             cancel.cancel();
                         }
                     } else {
-                        let ready = {
-                            let mut guard = pending.lock().unwrap();
-                            let (files, bytes) = &mut *guard;
-                            *bytes += candidate.length;
-                            files.push(candidate);
-                            if files.len() >= CANDIDATE_BATCH_FILES || *bytes >= CANDIDATE_BATCH_BYTES {
-                                pending_since.store(u64::MAX, Ordering::Relaxed);
-                                Some(std::mem::take(&mut *guard).0)
-                            } else {
-                                if files.len() == 1 {
-                                    pending_since.store(
-                                        walk_started.elapsed().as_millis() as u64,
-                                        Ordering::Relaxed,
-                                    );
-                                }
-                                None
-                            }
+                        // Feed idle readers early. Increase batching once the queue is busy.
+                        let limit = if tx.len() < reader_handles.len() / 2 {
+                            16
+                        } else {
+                            CANDIDATE_BATCH_FILES
                         };
+                        let ready = pending[we.worker_id].lock().unwrap().push(candidate, limit);
                         if let Some(batch) = ready {
                             send_batch(batch);
                         }
@@ -429,13 +451,27 @@ impl FileSearchService {
             );
         }
 
-        let last_batch = std::mem::take(&mut *pending.lock().unwrap()).0;
-        if !last_batch.is_empty() {
-            send_batch(last_batch);
+        for shard in pending {
+            let last = shard.into_inner().unwrap().files;
+            if !last.is_empty() {
+                send_batch(last);
+            }
         }
         drop(tx);
         for h in reader_handles {
-            let _ = h.join();
+            reader_failed |= h.join().is_err();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(idx) = index && !cancel.is_cancelled() && !reader_failed {
+            // A cache failure cannot invalidate the already verified search results.
+            let _ = idx.save(&cancel);
+        }
+        if !query.has_contents() {
+            let mut all = found.lock().unwrap();
+            all.reserve((name_count.swap(0, Ordering::Relaxed) as usize).min(MAX_SEARCH_RESULTS));
+            for shard in names {
+                all.extend(shard.into_inner().unwrap());
+            }
         }
 
         {
@@ -448,6 +484,11 @@ impl FileSearchService {
             let _ = handle.join();
         }
 
+        if reader_failed {
+            return Err(SearchQueryError(
+                t!("Falha nos leitores da pesquisa", "Search worker failure").to_owned(),
+            ));
+        }
         publish();
 
         let files = std::mem::take(&mut *found.lock().unwrap());
@@ -469,18 +510,18 @@ impl FileSearchService {
 /// Exporta resultados de pesquisa para arquivo texto (herdado do `FindTextInFilesRust2`):
 /// `include_lines = true` escreve arquivo + linhas correspondentes numeradas;
 /// `include_lines = false` escreve somente a lista de caminhos encontrados.
-pub fn export_search_results(
-    path: &Path,
-    items: &[ExplorerItem],
-    include_lines: bool,
-) -> std::io::Result<()> {
+pub fn export_search_results(path: &Path, items: &[ExplorerItem], include_lines: bool) -> std::io::Result<()> {
     let file = File::create(path)?;
     let mut writer = BufWriter::new(file);
     for item in items {
         writeln!(writer, "{}", item.full_path.display())?;
         if include_lines && let Some(ref summary) = item.content_matches {
             for line in &summary.lines {
-                writeln!(writer, "{}", tf!("\tLinha {}: {}", "\tLine {}: {}", line.line_number, line.text))?;
+                writeln!(
+                    writer,
+                    "{}",
+                    tf!("\tLinha {}: {}", "\tLine {}: {}", line.line_number, line.text)
+                )?;
             }
             if !summary.lines.is_empty() {
                 writeln!(writer)?;
@@ -571,7 +612,11 @@ pub fn export_directory_tree(
     if !root.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            tf!("Pasta inválida ou inexistente: {}", "Invalid or missing folder: {}", root.display()),
+            tf!(
+                "Pasta inválida ou inexistente: {}",
+                "Invalid or missing folder: {}",
+                root.display()
+            ),
         ));
     }
 
@@ -584,11 +629,17 @@ pub fn export_directory_tree(
 
     writeln!(writer, "{}", tf!("Pasta: {}", "Folder: {}", root.display()))?;
     let mut summary = tf!(
-        "Total: {} pasta(s) · {} arquivo(s)", "Total: {} folder(s) · {} file(s)",
-        stats.folders, stats.files
+        "Total: {} pasta(s) · {} arquivo(s)",
+        "Total: {} folder(s) · {} file(s)",
+        stats.folders,
+        stats.files
     );
     if stats.symlinks > 0 {
-        summary.push_str(&tf!(" · {} link(s) simbólico(s)", " · {} symbolic link(s)", stats.symlinks));
+        summary.push_str(&tf!(
+            " · {} link(s) simbólico(s)",
+            " · {} symbolic link(s)",
+            stats.symlinks
+        ));
     }
     if stats.errors > 0 {
         summary.push_str(&tf!(" · {} erro(s) de leitura", " · {} read error(s)", stats.errors));

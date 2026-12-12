@@ -13,7 +13,7 @@ use crate::build_info;
 use crate::core::models::{format_decimal, format_elapsed_precise, format_integer, format_size};
 use crate::core::operation_progress::OperationPhase;
 use crate::core::search_query::{ContentEncoding, ContentSearchMode, FileNameSearchMode, SearchRequest};
-use crate::core::search_results::{build_ftf_line_segments, flatten_search_result_rows, SearchResultRow};
+use crate::core::search_results::{build_ftf_line_segments, ResultRow};
 use crate::core::settings::{sidebar_groups, terminal_menu_label, ConfigLocation, Language, ThemeMode, FILE_ROW_HEIGHT_OPTIONS, PARALLEL_OPTIONS, TERMINAL_MENU};
 use crate::fluent::{self, *};
 
@@ -31,7 +31,7 @@ const FIELD_W: f32 = 320.0;
 const MODE_W: f32 = 220.0;
 const DATE_W: f32 = 128.0;
 const COMBO_W: f32 = 96.0;
-const RESULT_ROW_H: f32 = 22.0;
+const RESULT_ROW_H: f32 = 24.0;
 
 fn nearest_option(v: usize) -> usize {
     *PARALLEL_OPTIONS.iter().min_by_key(|o| o.abs_diff(v)).unwrap_or(&8)
@@ -104,6 +104,8 @@ impl GtApp {
                     checkbox(ui, &mut f.whole_word, t!("Palavra inteira", "Whole word"));
                     checkbox(ui, &mut f.hidden, t!("Ocultos", "Hidden files"));
                     checkbox(ui, &mut f.documents, "DOCX/XLSX/PPTX/PDF");
+                    #[cfg(target_os = "linux")]
+                    checkbox(ui, &mut f.use_index, t!("Índice local (texto literal)", "Local index (literal text)"));
                 });
                 ui.add_space(SP_S);
                 expander(ui, "search-advanced", t!("Datas e threads", "Dates and threads"), false, |ui| {
@@ -210,72 +212,17 @@ impl GtApp {
         });
         ui.add_space(SP_S);
         let st = &self.ctrl.state;
-        let entries: Vec<(PathBuf, Option<crate::core::models::ContentSearchSummary>)> = st
-            .visible
-            .iter()
-            .filter_map(|&i| st.all_items.get(i))
-            .map(|it| (it.full_path.clone(), it.content_matches.clone()))
-            .collect();
-        let rows = flatten_search_result_rows(&entries);
-        if rows.is_empty() {
+        if st.result_rows.is_empty() {
             ui.label(body(if searching { t!("Pesquisando…", "Searching…") } else { t!("Nenhum resultado.", "No results.") }));
             return;
         }
-        let p = pal();
-        let (hl_bg, hl_fg) = highlight_colors();
-        let mut nav: Option<PathBuf> = None;
-        let mut open_file: Option<PathBuf> = None;
-        card(ui, |ui| {
-            egui::ScrollArea::both()
-                .id_salt("search-results")
-                .auto_shrink([false, false])
-                .show_rows(ui, RESULT_ROW_H, rows.len(), |ui, range| {
-                    for row in &rows[range] {
-                        match row {
-                            SearchResultRow::FileHeader { full_path, display, match_lines, .. } => {
-                                ui.horizontal(|ui| {
-                                    ui.label(icon_text(I::FILE_TEXT, ICON).color(accent().text));
-                                    let r = ui.add(egui::Label::new(body_strong(display.as_str())).sense(egui::Sense::click()));
-                                    if *match_lines > 0 {
-                                        tag(ui, &tf!("{} linhas", "{} lines", format_integer(*match_lines)), p.caution);
-                                    }
-                                    if r.double_clicked() {
-                                        open_file = Some(full_path.clone());
-                                    }
-                                    context_menu(&r, |ui| {
-                                        if menu_item(ui, Some(icon::FILE), t!("Abrir arquivo", "Open file"), "").clicked() {
-                                            open_file = Some(full_path.clone());
-                                        }
-                                        if menu_item(ui, Some(icon::FOLDER_OPEN), t!("Abrir pasta do arquivo", "Open containing folder"), "").clicked() {
-                                            nav = Some(full_path.clone());
-                                        }
-                                        if menu_item(ui, Some(icon::COPY), t!("Copiar caminho", "Copy path"), "").clicked() {
-                                            ui.ctx().copy_text(full_path.to_string_lossy().into_owned());
-                                        }
-                                    });
-                                });
-                            }
-                            SearchResultRow::MatchLine { line_number, text, matches, .. } => {
-                                let segs = build_ftf_line_segments(*line_number, text, matches);
-                                let mut job = egui::text::LayoutJob::default();
-                                for s in segs {
-                                    let fmt = egui::TextFormat {
-                                        font_id: egui::FontId::monospace(CAPTION),
-                                        color: if s.highlighted { hl_fg } else { p.text_secondary },
-                                        background: if s.highlighted { hl_bg } else { Color32::TRANSPARENT },
-                                        ..Default::default()
-                                    };
-                                    job.append(&s.text, 0.0, fmt);
-                                }
-                                ui.add(egui::Label::new(job).extend());
-                            }
-                            SearchResultRow::Blank => {
-                                ui.add_space(RESULT_ROW_H - ui.spacing().item_spacing.y);
-                            }
-                        }
-                    }
-                });
-        });
+        let (nav, open_file, transfer) = result_list(ui, st, None);
+        match transfer {
+            Some(ResultTransfer::Copy(path)) => self.put_paths_on_clipboard(vec![path], false),
+            Some(ResultTransfer::Path(path)) => self.copy_path_text(ui.ctx(), &[path]),
+            Some(ResultTransfer::Drag(path)) => self.drag_to_app(&[path]),
+            None => {}
+        }
         if let Some(f) = open_file {
             let _ = crate::platform::desktop::open_with_default_app(&f);
         }
@@ -726,3 +673,213 @@ impl GtApp {
 
 #[allow(dead_code)]
 fn _unused(_: &fluent::Palette) {}
+
+enum ResultTransfer {
+    Copy(PathBuf),
+    Path(PathBuf),
+    Drag(PathBuf),
+}
+
+fn result_list(
+    ui: &mut egui::Ui,
+    st: &crate::app::state::AppState,
+    offset: Option<f32>,
+) -> (Option<PathBuf>, Option<PathBuf>, Option<ResultTransfer>) {
+    let p = pal();
+    let (hl_bg, hl_fg) = highlight_colors();
+    let mut nav = None;
+    let mut open_file = None;
+    let mut transfer = None;
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.style_mut().interaction.selectable_labels = true;
+        let mut scroll = egui::ScrollArea::both()
+            .id_salt(("search-results", st.load_version))
+            .auto_shrink([false, false]);
+        if let Some(y) = offset {
+            scroll = scroll.vertical_scroll_offset(y);
+        }
+        scroll.show_rows(ui, RESULT_ROW_H, st.result_rows.len(), |ui, range| {
+            let start = range.start;
+            for (i, row) in st.result_rows.window(&st.all_items, range).enumerate() {
+                // Reserve exactly one step even for blanks, long paths and small fonts.
+                let (_, rect) = ui.allocate_space(egui::vec2(0.0, RESULT_ROW_H));
+                if matches!(row, ResultRow::Blank) {
+                    continue;
+                }
+                let mut line_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(start + i)
+                        .max_rect(rect.with_max_x(ui.max_rect().right()))
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                let line_width = {
+                    let ui = &mut line_ui;
+                    match row {
+                        ResultRow::Header(item) => {
+                            let full_path = &item.full_path;
+                            let match_lines = item
+                                .content_matches
+                                .as_ref()
+                                .map_or(0, |s| s.matching_lines);
+                            ui.label(icon_text(I::FILE_TEXT, ICON).color(accent().text));
+                            let r = ui.add(
+                                egui::Label::new(body_strong(full_path.to_string_lossy()))
+                                    .extend()
+                                    .sense(egui::Sense::click()),
+                            );
+                            if match_lines > 0 {
+                                tag(
+                                    ui,
+                                    &if match_lines == 1 {
+                                        t!("1 linha", "1 line").to_owned()
+                                    } else {
+                                        tf!("{} linhas", "{} lines", format_integer(match_lines))
+                                    },
+                                    p.caution,
+                                );
+                            }
+                            if r.double_clicked() {
+                                open_file = Some(full_path.clone());
+                            }
+                            context_menu(&r, |ui| {
+                                if menu_item(
+                                    ui,
+                                    Some(icon::FILE),
+                                    t!("Abrir arquivo", "Open file"),
+                                    "",
+                                )
+                                .clicked()
+                                {
+                                    open_file = Some(full_path.clone());
+                                }
+                                if menu_item(
+                                    ui,
+                                    Some(icon::FOLDER_OPEN),
+                                    t!("Abrir pasta do arquivo", "Open containing folder"),
+                                    "",
+                                )
+                                .clicked()
+                                {
+                                    nav = Some(full_path.clone());
+                                }
+                                if menu_item(ui, Some(icon::COPY), t!("Copiar arquivo", "Copy file"), "").clicked() {
+                                    transfer = Some(ResultTransfer::Copy(full_path.clone()));
+                                }
+                                if menu_item(ui, Some(I::CLIPBOARD_TEXT), t!("Copiar caminho", "Copy path"), "").clicked() {
+                                    transfer = Some(ResultTransfer::Path(full_path.clone()));
+                                }
+                                if menu_item(ui, Some(I::ARROW_SQUARE_OUT), t!("Arrastar para outro programa…", "Drag to another program…"), "").clicked() {
+                                    transfer = Some(ResultTransfer::Drag(full_path.clone()));
+                                }
+                            });
+                        }
+                        ResultRow::Line(line) => {
+                            let mut job = egui::text::LayoutJob::default();
+                            for s in
+                                build_ftf_line_segments(line.line_number, &line.text, &line.matches)
+                            {
+                                let fmt = egui::TextFormat {
+                                    font_id: egui::FontId::monospace(CAPTION),
+                                    color: if s.highlighted {
+                                        hl_fg
+                                    } else {
+                                        p.text_secondary
+                                    },
+                                    background: if s.highlighted {
+                                        hl_bg
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    },
+                                    ..Default::default()
+                                };
+                                job.append(&s.text, 0., fmt);
+                            }
+                            ui.add(egui::Label::new(job).extend());
+                        }
+                        ResultRow::Blank => unreachable!(),
+                    }
+                    ui.min_rect().width()
+                };
+                ui.set_min_width(line_width);
+            }
+        });
+    });
+    (nav, open_file, transfer)
+}
+
+#[cfg(test)]
+mod result_tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn bench_list() {
+        use std::time::{Duration, Instant};
+        let mut ctrl = crate::controller::ExplorerController::new();
+        ctrl.state.current_path = std::env::var_os("GT_BENCH_SRC").unwrap().into();
+        ctrl.state.show_hidden = false;
+        ctrl.start_advanced_search(SearchRequest {
+            name_query: "*.*".into(),
+            contents_query: "no-undo".into(),
+            search_subfolders: true,
+            content_encoding: ContentEncoding::AutoUtf8OrLatin1,
+            ..Default::default()
+        })
+        .unwrap();
+        let start = Instant::now();
+        loop {
+            let (_, o) = ctrl.poll_events();
+            if o.search_finished {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(45));
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        let st = &ctrl.state;
+        let result = st.last_search_result.as_ref().unwrap();
+        println!(
+            "{} files {} lines {} examined, truncated {} errors {} rows {}",
+            st.all_items.len(),
+            result.matching_lines,
+            result.examined_files,
+            result.truncated,
+            result.errors,
+            st.result_rows.len()
+        );
+        assert!(!st.result_rows.is_empty());
+        let ctx = egui::Context::default();
+        crate::gui::install_theme(&ctx, crate::settings::ThemeMode::Dark);
+
+        let mut times = vec![];
+        for i in 0..12 {
+            let offset = match i % 4 {
+                0 => 0.,
+                1 => st.result_rows.len() as f32 * 12.,
+                2 => st.result_rows.len() as f32 * 24. - 500.,
+                _ => i as f32 * 432.,
+            };
+            let t = Instant::now();
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1500., 480.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    crate::fluent::begin(ui);
+                    let _ = result_list(ui, st, Some(offset));
+                },
+            );
+            assert!(out.shapes.len() > 4);
+            std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
+            if i >= 2 {
+                times.push(t.elapsed().as_secs_f64() * 1000.)
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        println!("Panel CPU time (ms) {times:?}");
+    }
+}

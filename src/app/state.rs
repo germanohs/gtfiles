@@ -1,5 +1,6 @@
 use crate::app::search_service::{FileSearchProgress, FileSearchResult};
 use crate::app::settings_store;
+use crate::core::search_results::ResultRows;
 use crate::core::matcher::FileSearchMatcher;
 use crate::core::models::{ExplorerItem, Place, SortColumn};
 use crate::core::network_models::MountedNetworkShare;
@@ -106,7 +107,11 @@ pub struct TreeNodeData {
 
 /// Messages sent from background worker threads back to any UI main thread.
 pub enum UiEvent {
+    DirectoryPreview { version: u64, items: Vec<ExplorerItem> },
     DirectoryLoaded {
+        #[cfg(target_os = "linux")]
+        watch: Option<super::dir_cache::Watch>,
+        prepared: (Vec<usize>, (SortColumn, bool), String),
         version: u64,
         items: Vec<ExplorerItem>,
         status: String,
@@ -121,6 +126,10 @@ pub enum UiEvent {
         literal: bool,
     },
     AdvancedSearchFinished {
+        result_rows: ResultRows,
+        items: Vec<ExplorerItem>,
+        visible: Vec<usize>,
+        order: (SortColumn,bool),
         version: u64,
         result: FileSearchResult,
         literal: bool,
@@ -205,6 +214,7 @@ pub struct AppState {
     pub all_items: Vec<ExplorerItem>,
     /// Índices visíveis em `all_items`, já filtrados e ordenados (sem clonar itens).
     pub visible: Vec<usize>,
+    pub result_rows: ResultRows,
     pub dir_count: usize,
     pub file_count: usize,
     pub visible_bytes: u64,
@@ -289,6 +299,7 @@ impl AppState {
             storage_volumes: Vec::new(),
             all_items: Vec::new(),
             visible: Vec::new(),
+            result_rows: ResultRows::default(),
             dir_count: 0,
             file_count: 0,
             visible_bytes: 0,
@@ -507,6 +518,10 @@ impl AppState {
             self.sort_column,
             self.sort_ascending,
         );
+        self.update_counts();
+    }
+
+    pub(super) fn update_counts(&mut self) {
         let mut dirs = 0usize;
         let mut bytes = 0u64;
         for &i in &self.visible {

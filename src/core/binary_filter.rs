@@ -40,7 +40,7 @@ pub fn is_document_path(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
-    is_ooxml_ext(ext) || is_pdf_ext(ext) || is_legacy_office_ext(ext)
+    matches!(ext.len(), 3 | 4) && (is_ooxml_ext(ext) || is_pdf_ext(ext) || is_legacy_office_ext(ext))
 }
 
 #[inline(always)]

@@ -21,6 +21,12 @@ pub struct RawPrefilter {
 enum Kind {
     Exact(Box<Finder<'static>>),
     AsciiInsensitive(regex::bytes::Regex),
+    #[cfg(target_arch = "x86_64")]
+    Pair {
+        needle: Box<[u8]>,
+        a: usize,
+        b: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,9 +47,7 @@ impl RawPrefilter {
         let unicode_folding = !match_case && !needle.is_ascii();
         let run = needle
             .as_bytes()
-            .split(|&b| {
-                !b.is_ascii() || (unicode_folding && matches!(b, b'k' | b'K' | b's' | b'S'))
-            })
+            .split(|&b| !b.is_ascii() || (unicode_folding && matches!(b, b'k' | b'K' | b's' | b'S')))
             .max_by_key(|run| run.len())?;
         let run = &run[..run.len().min(MAX_PREFILTER_BYTES)];
         if run.is_empty() {
@@ -53,6 +57,22 @@ impl RawPrefilter {
         let kind = if match_case || !run.iter().any(u8::is_ascii_alphabetic) {
             Kind::Exact(Box::new(Finder::new(run).into_owned()))
         } else {
+            #[cfg(target_arch = "x86_64")]
+            if run.len() >= 2 && std::is_x86_feature_detected!("avx2") {
+                let rank = |i: &usize| super::find_text_worker::ascii_freq_rank(run[*i]);
+                let a = (0..run.len()).min_by_key(rank)?;
+                let b = (0..run.len())
+                    .filter(|&i| i != a)
+                    .min_by_key(|&i| (run[i].eq_ignore_ascii_case(&run[a]), rank(&i)))?;
+                return Some(Self {
+                    kind: Kind::Pair {
+                        needle: run.into(),
+                        a,
+                        b,
+                    },
+                    len: run.len(),
+                });
+            }
             let pattern = regex::escape(std::str::from_utf8(run).ok()?);
             Kind::AsciiInsensitive(
                 regex::bytes::RegexBuilder::new(&pattern)
@@ -86,6 +106,9 @@ impl RawPrefilter {
         match &self.kind {
             Kind::Exact(finder) => finder.find(haystack).is_some(),
             Kind::AsciiInsensitive(re) => re.is_match(haystack),
+            #[cfg(target_arch = "x86_64")]
+            // Pair is only constructed after runtime feature detection.
+            Kind::Pair { needle, a, b } => unsafe { pair_search(haystack, needle, *a, *b) },
         }
     }
 
@@ -109,12 +132,67 @@ impl RawPrefilter {
     }
 }
 
+/// Compare two uncommon bytes at 32 possible starts. OR 0x20 may also fold
+/// punctuation, so every surviving window is checked with exact ASCII rules.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn pair_search(h: &[u8], n: &[u8], a: usize, b: usize) -> bool {
+    use std::arch::x86_64::*;
+    if h.len() < n.len() {
+        return false;
+    }
+    let count = h.len() - n.len() + 1;
+    let lower = _mm256_set1_epi8(32);
+    let first = _mm256_set1_epi8((n[a] | 32) as i8);
+    let second = _mm256_set1_epi8((n[b] | 32) as i8);
+    let mut pos = 0;
+    while count - pos >= 32 {
+        // Both offsets are within n, and all 32 complete windows fit in h.
+        let x = unsafe { _mm256_loadu_si256(h.as_ptr().add(pos + a).cast()) };
+        let y = unsafe { _mm256_loadu_si256(h.as_ptr().add(pos + b).cast()) };
+        let u = _mm256_cmpeq_epi8(_mm256_or_si256(x, lower), first);
+        let v = _mm256_cmpeq_epi8(_mm256_or_si256(y, lower), second);
+        let mut mask = _mm256_movemask_epi8(_mm256_and_si256(u, v)) as u32;
+        while mask != 0 {
+            let i = pos + mask.trailing_zeros() as usize;
+            if h[i..i + n.len()].eq_ignore_ascii_case(n) {
+                return true;
+            }
+            mask &= mask - 1;
+        }
+        pos += 32;
+    }
+    (pos..count).any(|i| h[i + a].eq_ignore_ascii_case(&n[a]) && h[i..i + n.len()].eq_ignore_ascii_case(n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn scan(needle: &str, match_case: bool, data: &[u8]) -> RawScan {
         RawPrefilter::new(needle, match_case).unwrap().scan(data, || true)
+    }
+
+    #[test]
+    fn ascii_pair_matches_reference_at_every_alignment() {
+        for word in ["xX", "0A", "a@d", "B[b", "cod-estabel", "Äbcd", "GT_files_718"] {
+            let filter = RawPrefilter::new(word, false).unwrap();
+            let run = word.trim_start_matches('Ä').as_bytes();
+            for i in 0..100 {
+                let mut data = vec![b'!'; i];
+                data.extend(run.to_ascii_uppercase());
+                data.extend(vec![b'#'; 99 - i]);
+                for j in 0..=run.len() {
+                    if j > 0 {
+                        data[i + j - 1] ^= 0x10;
+                    }
+                    assert_eq!(
+                        filter.is_match(&data),
+                        data.windows(run.len()).any(|s| s.eq_ignore_ascii_case(run))
+                    );
+                }
+            }
+        }
     }
 
     #[test]

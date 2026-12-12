@@ -330,8 +330,9 @@ impl FileOperationService {
         keep_plan: Option<&mut Option<OperationPlan>>,
         taken: HashSet<PathBuf>,
     ) -> OperationResult {
-        let scanners = scanners.clamp(1, MAX_PARALLEL);
-        let workers = workers.clamp(1, MAX_PARALLEL);
+        let job = crate::parallel::IoJob::start();
+        let scanners = job.budget(scanners);
+        let workers = job.budget(workers);
         let errors = Arc::new(Mutex::new(Vec::<String>::new()));
         let metrics = Arc::new(OperationMetrics::new());
 
@@ -790,8 +791,12 @@ impl FileOperationService {
                 }
             }
             drop(tx);
+            let mut failed = handles.is_empty();
             for h in handles {
-                let _ = h.join();
+                failed |= h.join().is_err();
+            }
+            if failed || (!cancel.is_cancelled() && pending.load(Ordering::Acquire) != 0) {
+                return Err(io::Error::other(t!("Inventário incompleto", "Incomplete inventory")));
             }
         }
 
@@ -823,7 +828,7 @@ impl FileOperationService {
         // Os grandes saem da lista sem copiar o resto (a ordem dos pequenos fica a mesma).
         let mut large: Vec<PlannedFile> = plan.files.extract_if(.., |f| f.snapshot.len >= LARGE).collect();
         large.sort_by_key(|f| std::cmp::Reverse(f.snapshot.len));
-        let first_dest = plan.files.first().and_then(|f| {
+        let first_dest = plan.files.first().or_else(|| large.first()).and_then(|f| {
             let dir = f.target.as_deref()?.parent()?;
             Some((fs::metadata(dir).ok()?, dir, f.snapshot.dev))
         });
@@ -842,7 +847,9 @@ impl FileOperationService {
         if !btrfs_dest {
             plan.files = interleave_by_parent(std::mem::take(&mut plan.files));
         }
-        plan.files.splice(0..0, large);
+        if !large.is_empty() {
+            plan.files.splice(0..0, large);
+        }
 
         // Um arquivo por vez: com a ordem por pasta, cada thread ainda pega arquivos vizinhos da mesma
         // pasta (medido: lotes de 16 ou 64 não mudaram o tempo).
@@ -852,7 +859,16 @@ impl FileOperationService {
             1,
             cancel,
             "gt-copy",
-            LinuxNativeCopier::new,
+            || {
+                #[cfg(target_os = "linux")]
+                {
+                    let mut copier = LinuxNativeCopier::new();
+                    copier.parallel_ranges = plan.files.len() == 1 && workers > 1;
+                    copier
+                }
+                #[cfg(not(target_os = "linux"))]
+                LinuxNativeCopier::new()
+            },
             |copier, file| {
                 metrics.current(&file.source.to_string_lossy());
                 let mut written: u64 = 0;

@@ -4,11 +4,21 @@
 
 **Gerenciador de arquivos multithread para Windows e Linux, escrito em Rust.**
 
-[Downloads](https://github.com/germanohs/gtfiles/releases) · [Manual](docs/MANUAL.pt-BR.md)
+Navegue em abas, copie arquivos em paralelo e pesquise dentro dos arquivos com destaque das ocorrências. A interface usa egui com DirectX 12 no Windows e OpenGL no Linux (Wayland ou X11).
 
-O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. Listar pastas, pesquisar, copiar, excluir e calcular tamanhos são tarefas divididas entre todos os núcleos do processador. A interface é feita em egui, com a aparência do Windows 11 (WinUI 3 / Fluent), para Wayland e X11, e agora também para Windows.
+## Baixar GT Files 0.0.10
 
-> **123 mil arquivos (3,6 GB) copiados em 2,09 segundos.** No mesmo teste, no mesmo disco, o `cp` levou 1,42 s, o `rm` 0,97 s, o Nautilus 3,6 s e o Dolphin 206 s para copiar. Os números, o método e os limites do teste estão em [outros programas](#outros-programas).
+[Windows x64 (ZIP)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-windows-x86_64.zip) · [Linux x64 (tar.gz)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-linux-x86_64.tar.gz) · [Código-fonte (ZIP)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/SHA256SUMS)
+
+Extraia o pacote e execute `GTFiles.exe` no Windows ou `./GTFiles` no Linux. Ambos incluem os manuais em português e inglês.
+
+### Novidades desde a 0.0.6
+
+- Navegue em listas grandes com rolagem virtual. Clique com o botão direito no cabeçalho do resultado para copiar o arquivo ou seu caminho.
+- Pesquise com leitura paralela e filtros SIMD. No Linux, ative o índice local opcional para repetir buscas literais.
+- Use `Ctrl+Shift+C` para copiar caminhos como texto. Arraste arquivos diretamente no Windows ou use `Ctrl+Shift+D` com o ripdrag no Linux.
+
+No Linux com i9-14900HX e Btrfs, a mediana da busca literal caiu de 73,27 para 68,92 ms em relação à 0.0.9. O tempo de CPU por quadro dos resultados caiu de 0,343 para 0,300 ms. A cópia de 3,61 GB passou de 1,225 para 1,266 s. Foram seis rodadas com compilações nativas locais. [Medições](docs/benchmark/v0.0.10/medicoes.csv) · [Método](docs/RELEASE-0.0.10.md)
 
 ![Explorador no tema escuro](docs/images/01_explorador_escuro.png)
 

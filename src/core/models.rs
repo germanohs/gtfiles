@@ -303,6 +303,11 @@ pub fn sort_indices(items: &[ExplorerItem], indices: &mut [usize], column: SortC
 }
 
 pub fn compare_ci(left: &str, right: &str) -> Ordering {
+    if left.is_ascii() && right.is_ascii() {
+        return left.bytes().map(|c| c.to_ascii_lowercase())
+            .cmp(right.bytes().map(|c| c.to_ascii_lowercase()))
+            .then_with(|| left.cmp(right));
+    }
     let mut l_chars = left.chars().flat_map(|c| c.to_lowercase());
     let mut r_chars = right.chars().flat_map(|c| c.to_lowercase());
     loop {

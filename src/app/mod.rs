@@ -8,3 +8,7 @@ pub mod folder_stats;
 pub mod search_service;
 pub mod settings_store;
 pub mod state;
+#[cfg(target_os = "linux")]
+mod trigram;
+pub mod dir_cache;
+mod regex_stream;

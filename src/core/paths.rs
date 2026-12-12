@@ -185,6 +185,10 @@ pub fn parse_uri_list(raw: &str) -> Vec<PathBuf> {
 
 /// Expands `~`, `$VAR` (Unix), and `%VAR%` (Windows) environment variables in an address bar path.
 pub fn expand_user_path_with_home(raw: &str, home: &Path) -> PathBuf {
+    expand_address(raw, home, Path::new(""))
+}
+
+pub fn expand_address(raw: &str, home: &Path, base: &Path) -> PathBuf {
     let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
     if trimmed == "~" {
         return home.to_path_buf();
@@ -248,7 +252,7 @@ pub fn expand_user_path_with_home(raw: &str, home: &Path) -> PathBuf {
             expanded.push(c);
         }
     }
-    normalize_lexical(Path::new(&expanded))
+    normalize_lexical(&base.join(expanded))
 }
 
 pub fn unescape_mount_path(raw: &str) -> String {

@@ -1,21 +1,18 @@
 use crate::app::archive::{ArchiveAction, CompressionOptions, SevenZipIntegration};
 use crate::app::file_operations::{
-    run_root_copy, run_root_delete, run_root_move, safe_rename, CopyConflictMode,
-    FileOperationService,
+    run_root_copy, run_root_delete, run_root_move, safe_rename, CopyConflictMode, FileOperationService,
 };
 use crate::app::search_service::{export_directory_tree, FileSearchService};
 use crate::app::state::{AppState, OperationKind, OperationTask, TreeNodeData, UiEvent};
 use crate::core::matcher::FileSearchMatcher;
 use crate::core::models::{
-    compare_ci, folder_display_name, format_elapsed_precise, format_integer, sort_places_ci,
-    ExplorerItem, Place, SortColumn,
+    compare_ci, folder_display_name, format_elapsed_precise, format_integer, sort_places_ci, ExplorerItem, Place,
+    SortColumn,
 };
-use crate::core::network_models::{
-    parse_network_uri, MountedNetworkShare, NetworkBookmark, NetworkConnectRequest,
-};
+use crate::core::network_models::{parse_network_uri, MountedNetworkShare, NetworkBookmark, NetworkConnectRequest};
 use crate::core::operation_progress::{CancelToken, OperationPhase};
 use crate::core::parallel::{par_walk, recommended_io_threads, WalkDecision};
-use crate::core::paths::{expand_user_path_with_home, normalize_lexical};
+use crate::core::paths::{expand_address, normalize_lexical};
 use crate::core::search_query::{CompiledSearchQuery, ContentSearchMode, SearchRequest};
 use jiff::Timestamp;
 use std::fs;
@@ -70,6 +67,10 @@ pub struct ExplorerController {
     pub state: AppState,
     tx: EventSender,
     rx: mpsc::Receiver<UiEvent>,
+    cache: super::dir_cache::Cache,
+    #[cfg(target_os = "linux")]
+    watch: Option<super::dir_cache::Watch>,
+    pending_nav: Option<(u64, PathBuf, Vec<PathBuf>, Vec<PathBuf>)>,
 }
 
 impl Default for ExplorerController {
@@ -100,16 +101,20 @@ impl ExplorerController {
             let v = s.spawn(crate::platform::storage::list_storage_volumes);
             let n = s.spawn(crate::platform::network::list_mounted_network_shares);
             let sig = crate::platform::storage::storage_state_signature();
-            (
-                v.join().unwrap_or_default(),
-                sig,
-                n.join().unwrap_or_default(),
-            )
+            (v.join().unwrap_or_default(), sig, n.join().unwrap_or_default())
         });
         state.storage_volumes = vols;
         state.last_storage_signature = sig;
         state.mounted_network_shares = shares;
-        let mut ctrl = Self { state, tx, rx };
+        let mut ctrl = Self {
+            state,
+            tx,
+            rx,
+            pending_nav: None,
+            cache: Default::default(),
+            #[cfg(target_os = "linux")]
+            watch: None,
+        };
         let initial = ctrl.state.current_path.clone();
         ctrl.load_directory(initial);
         ctrl
@@ -124,6 +129,13 @@ impl ExplorerController {
 
     pub fn sender(&self) -> EventSender {
         self.tx.clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn directory_changed(&mut self) -> bool {
+        !self.state.is_loading
+            && !self.state.has_running_operations()
+            && self.watch.as_mut().is_some_and(|w| w.changed())
     }
 
     pub fn poll_storage_hotplug(&mut self) -> bool {
@@ -151,16 +163,21 @@ impl ExplorerController {
             return Some(net_req);
         }
         let home = crate::platform::paths::home_dir();
-        let path = expand_user_path_with_home(trimmed, &home);
+        let path = expand_address(trimmed, &home, &self.state.current_path);
         self.navigate(path, true);
         None
     }
 
     pub fn navigate(&mut self, path: PathBuf, remember: bool) {
         let full = normalize_lexical(&path);
-        if !full.is_dir() {
-            self.state.status = tf!("Pasta não encontrada: {}", "Folder not found: {}", full.display());
-            return;
+        // read_dir on the worker is authoritative, including slow network mounts.
+        let old = self.history();
+        if !self.state.is_loading
+            && self.state.search_text.is_empty()
+            && self.state.active_search_request.is_none()
+        {
+            self.cache
+                .remember(&self.state.current_path, self.state.show_hidden, &self.state.all_items);
         }
         if remember && full != self.state.current_path {
             let prev = self.state.current_path.clone();
@@ -176,41 +193,54 @@ impl ExplorerController {
         self.state.last_search_result = None;
         self.state.search_text.clear();
         self.state.simple_matcher = FileSearchMatcher::compile(None, false);
+        let cached = self.cache.take(&full, self.state.show_hidden);
         self.load_directory(full);
+        if let Some(items) = cached {
+            self.state.all_items = items;
+            self.state.recompute_visible();
+        }
+        self.pending_nav = Some(old);
     }
 
-    /// Volta para a pasta anterior depois de uma navegação que falhou, sem empilhar
-    /// a pasta ilegível no histórico "Avançar". Retorna `true` se voltou.
+    fn history(&self) -> (u64, PathBuf, Vec<PathBuf>, Vec<PathBuf>) {
+        let s = &self.state;
+        (
+            s.load_version + 1,
+            s.current_path.clone(),
+            s.back_stack.clone(),
+            s.forward_stack.clone(),
+        )
+    }
+
     pub fn revert_failed_navigation(&mut self) -> bool {
-        let Some(prev) = self.state.back_stack.pop() else {
+        let Some((version, path, back, forward)) = self.pending_nav.take() else {
             return false;
         };
-        let msg = self.state.status.clone();
-        self.navigate(prev, false);
-        self.state.status = msg;
+        if self.state.load_version != version || self.state.current_path == path {
+            return false;
+        }
+        self.state.back_stack = back;
+        self.state.forward_stack = forward;
+        self.state.current_path = path;
+        self.reload();
         true
     }
 
     pub fn go_back(&mut self) {
-        // Pastas do histórico que deixaram de existir são puladas (e descartadas).
-        while let Some(prev) = self.state.back_stack.pop() {
-            if prev.is_dir() {
-                let cur = self.state.current_path.clone();
-                self.state.forward_stack.push(cur);
-                self.navigate(prev, false);
-                return;
-            }
+        if let Some(prev) = self.state.back_stack.pop() {
+            let old = self.history();
+            self.state.forward_stack.push(self.state.current_path.clone());
+            self.navigate(prev, false);
+            self.pending_nav = Some(old);
         }
     }
 
     pub fn go_forward(&mut self) {
-        while let Some(next) = self.state.forward_stack.pop() {
-            if next.is_dir() {
-                let cur = self.state.current_path.clone();
-                self.state.back_stack.push(cur);
-                self.navigate(next, false);
-                return;
-            }
+        if let Some(next) = self.state.forward_stack.pop() {
+            let old = self.history();
+            self.state.back_stack.push(self.state.current_path.clone());
+            self.navigate(next, false);
+            self.pending_nav = Some(old);
         }
     }
 
@@ -423,6 +453,11 @@ impl ExplorerController {
     /// v4: pastas enormes têm os metadados lidos em paralelo (todas as threads) e a pesquisa
     /// simples por nome nas subpastas usa a varredura paralela [`par_walk`].
     pub fn load_directory(&mut self, path: PathBuf) {
+        self.pending_nav = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.watch = None;
+        }
         let active_req = if let Some(mut req) = self.state.active_search_request.clone() {
             req.name_query = self.state.search_text.clone();
             req.search_subfolders = self.state.settings.search_subfolders || req.search_subfolders;
@@ -454,6 +489,7 @@ impl ExplorerController {
         self.state.is_searching = active_req.is_some();
         self.state.search_progress = None;
         self.state.load_started = Some(Instant::now());
+        self.state.result_rows = Default::default();
         self.state.all_items = Vec::new();
         self.state.visible = Vec::new();
         self.state.dir_count = 0;
@@ -464,143 +500,229 @@ impl ExplorerController {
         let search_subfolders = self.state.settings.search_subfolders;
         let search_text = self.state.search_text.clone();
 
+        let order = (self.state.sort_column, self.state.sort_ascending);
         if let Some(req) = active_req {
-            self.state.status = t!("Pesquisando arquivos com os filtros selecionados…", "Searching files with the selected filters…").to_string();
+            self.state.status = t!(
+                "Pesquisando arquivos com os filtros selecionados…",
+                "Searching files with the selected filters…"
+            )
+            .to_string();
             let tx = self.tx.clone();
-            let literal = req.contents_mode == ContentSearchMode::Literal
-                && !req.contents_query.trim().is_empty();
-            let _ = thread::Builder::new()
-                .name("gt-adv-search".to_string())
-                .spawn(move || {
-                    let tx_prog = tx.clone();
-                    let res = FileSearchService::search(
-                        &path,
-                        &req,
-                        cancel,
-                        Some(move |p| {
-                            let _ = tx_prog.send(UiEvent::AdvancedSearchProgress {
-                                version,
-                                progress: p,
-                                literal,
-                            });
-                        }),
-                    );
-                    match res {
-                        Ok(result) => {
-                            let _ = tx.send(UiEvent::AdvancedSearchFinished {
-                                version,
-                                result,
-                                literal,
-                            });
-                        }
-                        Err(err) => {
-                            let _ = tx.send(UiEvent::DirectoryLoadFailed {
-                                version,
-                                message: err.to_string(),
-                            });
-                        }
+            let literal = req.contents_mode == ContentSearchMode::Literal && !req.contents_query.trim().is_empty();
+            let spawn = thread::Builder::new().name("gt-adv-search".to_string()).spawn(move || {
+                let tx_prog = tx.clone();
+                let res = FileSearchService::search(
+                    &path,
+                    &req,
+                    cancel,
+                    Some(move |p| {
+                        let _ = tx_prog.send(UiEvent::AdvancedSearchProgress {
+                            version,
+                            progress: p,
+                            literal,
+                        });
+                    }),
+                );
+                match res {
+                    Ok(mut result) => {
+                        let files = std::mem::take(&mut result.files);
+                        let items: Vec<ExplorerItem> = files
+                            .into_iter()
+                            .map(|m| {
+                                let extension = m
+                                    .full_path
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .unwrap_or("")
+                                    .to_ascii_uppercase();
+                                ExplorerItem {
+                                    full_path: m.full_path,
+                                    name: m.name,
+                                    is_directory: false,
+                                    is_symlink: false,
+                                    created: m.created,
+                                    modified: m.modified,
+                                    accessed: None,
+                                    extension,
+                                    size: m.length,
+                                    content_matches: m.content_matches,
+                                }
+                            })
+                            .collect();
+                        let mut visible: Vec<_> = (0..items.len()).collect();
+                        crate::models::sort_indices(&items, &mut visible, order.0, order.1);
+                        let result_rows = crate::search_results::ResultRows::build(&items, &visible);
+                        let _ = tx.send(UiEvent::AdvancedSearchFinished {
+                            result_rows,
+                            items,
+                            visible,
+                            order,
+                            version,
+                            result,
+                            literal,
+                        });
                     }
+                    Err(err) => {
+                        let _ = tx.send(UiEvent::DirectoryLoadFailed {
+                            version,
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            });
+            if let Err(e) = spawn {
+                let _ = self.tx.send(UiEvent::DirectoryLoadFailed {
+                    version,
+                    message: e.to_string(),
                 });
+            }
             return;
         }
 
         let recursive = search_subfolders && !search_text.trim().is_empty();
         self.state.status = if recursive {
-            t!("Pesquisando arquivos e pastas nas subpastas…", "Searching files and folders in subfolders…").to_string()
+            t!(
+                "Pesquisando arquivos e pastas nas subpastas…",
+                "Searching files and folders in subfolders…"
+            )
+            .to_string()
         } else {
             t!("Carregando pasta…", "Loading folder…").to_string()
         };
 
         let tx = self.tx.clone();
         let matcher = FileSearchMatcher::compile(Some(&search_text), false);
-        let _ = thread::Builder::new()
-            .name("gt-dir-load".to_string())
-            .spawn(move || {
-                if recursive {
-                    let result = Mutex::new(Vec::<ExplorerItem>::new());
-                    let truncated = AtomicBool::new(false);
-                    const MAX_ITEMS: usize = crate::app::search_service::MAX_SEARCH_RESULTS;
-                    par_walk(
-                        &path,
-                        recommended_io_threads(),
-                        true,
-                        &cancel,
-                        |we| {
-                            let name_os = we.entry.file_name();
-                            let name = name_os.to_string_lossy();
-                            if !show_hidden && name.starts_with('.') {
-                                return WalkDecision::Skip;
-                            }
-                            let decision = if we.file_type.is_dir() && !we.file_type.is_symlink() {
-                                WalkDecision::Descend
-                            } else {
-                                WalkDecision::Skip
-                            };
-                            if matcher.matches(&name)
-                                && let Ok(meta) = we.entry.metadata()
-                            {
-                                let item =
-                                    ExplorerItem::from_metadata(we.path(), name.into_owned(), &meta);
-                                let mut g = result.lock().unwrap();
-                                if g.len() < MAX_ITEMS {
-                                    g.push(item);
-                                } else {
-                                    truncated.store(true, Ordering::Relaxed);
-                                    cancel.cancel();
-                                }
-                            }
-                            decision
-                        },
-                        |_, _| {},
-                    );
-                    let was_truncated = truncated.load(Ordering::Relaxed);
-                    if cancel.is_cancelled() && !was_truncated {
-                        return;
-                    }
-                    let items = result.into_inner().unwrap_or_default();
-                    let count = items.len();
-                    let _ = tx.send(UiEvent::DirectoryLoaded {
-                        version,
-                        items,
-                        status: if was_truncated {
-                            tf!(
-                                "Limite de {} itens atingido (resultado parcial) — refine a pesquisa", "Limit of {} items reached (partial result) — refine the search",
-                                format_integer(count as u64)
-                            )
+        let recursive_matcher = matcher.clone();
+        let filter = search_text.clone();
+        let prepare = move |items: &[ExplorerItem]| {
+            let mut visible: Vec<_> = (0..items.len())
+                .filter(|&i| recursive || matcher.matches(&items[i].name))
+                .collect();
+            crate::core::models::sort_indices(items, &mut visible, order.0, order.1);
+            (visible, order, filter)
+        };
+        let spawn = thread::Builder::new().name("gt-dir-load".to_string()).spawn(move || {
+            if recursive {
+                let failures = std::sync::atomic::AtomicUsize::new(0);
+                let result = Mutex::new(Vec::<ExplorerItem>::new());
+                let truncated = AtomicBool::new(false);
+                const MAX_ITEMS: usize = crate::app::search_service::MAX_SEARCH_RESULTS;
+                par_walk(
+                    &path,
+                    recommended_io_threads(),
+                    true,
+                    &cancel,
+                    |we| {
+                        let name_os = we.entry.file_name();
+                        let name = name_os.to_string_lossy();
+                        if !show_hidden && name.starts_with('.') {
+                            return WalkDecision::Skip;
+                        }
+                        let decision = if we.file_type.is_dir() && !we.file_type.is_symlink() {
+                            WalkDecision::Descend
                         } else {
-                            tf!(
-                                "{} item(ns) encontrado(s) nas subpastas", "{} item(s) found in subfolders",
-                                format_integer(count as u64)
-                            )
-                        },
-                    });
-                } else {
-                    match read_directory_parallel(&path, show_hidden, &cancel) {
-                        Ok(result) => {
-                            if cancel.is_cancelled() {
-                                return;
+                            WalkDecision::Skip
+                        };
+                        if recursive_matcher.matches(&name) {
+                            let Ok(meta) = we.entry.metadata() else {
+                                failures.fetch_add(1, Ordering::Relaxed);
+                                return decision;
+                            };
+                            let item = ExplorerItem::from_metadata(we.path(), name.into_owned(), &meta);
+                            let mut g = result.lock().unwrap();
+                            if g.len() < MAX_ITEMS {
+                                g.push(item);
+                            } else {
+                                truncated.store(true, Ordering::Relaxed);
+                                cancel.cancel();
                             }
-                            let dirs = result.iter().filter(|i| i.is_directory).count();
-                            let files = result.len() - dirs;
-                            let _ = tx.send(UiEvent::DirectoryLoaded {
-                                version,
-                                items: result,
-                                status: tf!(
-                                    "{} pastas · {} arquivos", "{} folders · {} files",
-                                    format_integer(dirs as u64),
-                                    format_integer(files as u64)
-                                ),
-                            });
                         }
-                        Err(err) => {
-                            let _ = tx.send(UiEvent::DirectoryLoadFailed {
-                                version,
-                                message: tf!("Não foi possível ler a pasta: {err}", "Could not read the folder: {err}"),
-                            });
+                        decision
+                    },
+                    |_, _| {
+                        failures.fetch_add(1, Ordering::Relaxed);
+                    },
+                );
+                let failures = failures.into_inner();
+                let was_truncated = truncated.load(Ordering::Relaxed);
+                if cancel.is_cancelled() && !was_truncated {
+                    return;
+                }
+                let items = result.into_inner().unwrap_or_default();
+                let count = items.len();
+                let _ = tx.send(UiEvent::DirectoryLoaded {
+                    version,
+                    #[cfg(target_os = "linux")]
+                    watch: None,
+                    prepared: prepare(&items),
+                    items,
+                    status: if was_truncated {
+                        tf!(
+                            "Limite de {} itens atingido (resultado parcial) — refine a pesquisa",
+                            "Limit of {} items reached (partial result) — refine the search",
+                            format_integer(count as u64)
+                        )
+                    } else if failures > 0 {
+                        tf!(
+                            "{count} itens · {failures} falhas de leitura",
+                            "{count} items · {failures} read failures"
+                        )
+                    } else {
+                        tf!(
+                            "{} item(ns) encontrado(s) nas subpastas",
+                            "{} item(s) found in subfolders",
+                            format_integer(count as u64)
+                        )
+                    },
+                });
+            } else {
+                #[cfg(target_os = "linux")]
+                let watch = super::dir_cache::Watch::start(&path);
+                match read_directory(&path, show_hidden, &cancel, |chunk| {
+                    let _ = tx.send(UiEvent::DirectoryPreview { version, items: chunk });
+                }) {
+                    Ok((result, skipped)) => {
+                        if cancel.is_cancelled() {
+                            return;
                         }
+                        let dirs = result.iter().filter(|i| i.is_directory).count();
+                        let files = result.len() - dirs;
+                        let _ = tx.send(UiEvent::DirectoryLoaded {
+                            version,
+                            #[cfg(target_os = "linux")]
+                            watch,
+                            prepared: prepare(&result),
+                            items: result,
+                            status: tf!(
+                                "{} pastas · {} arquivos",
+                                "{} folders · {} files",
+                                format_integer(dirs as u64),
+                                format_integer(files as u64)
+                            ) + &if skipped == 0 {
+                                String::new()
+                            } else {
+                                tf!(" · {skipped} falhas de leitura", " · {skipped} read failures")
+                            },
+                        });
+                    }
+                    Err(err) => {
+                        let _ = tx.send(UiEvent::DirectoryLoadFailed {
+                            version,
+                            message: tf!(
+                                "Não foi possível ler a pasta: {err}",
+                                "Could not read the folder: {err}"
+                            ),
+                        });
                     }
                 }
+            }
+        });
+        if let Err(e) = spawn {
+            let _ = self.tx.send(UiEvent::DirectoryLoadFailed {
+                version,
+                message: e.to_string(),
             });
+        }
     }
 
     pub fn load_tree_children(&self, node_id: u64, path: PathBuf) {
@@ -1238,8 +1360,17 @@ impl ExplorerController {
 
     fn apply_event(&mut self, ev: UiEvent, out: &mut EventOutcome) {
         match ev {
+            UiEvent::DirectoryPreview { version, items } => {
+                if self.state.load_version == version && self.state.is_loading {
+                    self.state.all_items = items;
+                    self.state.recompute_visible();
+                }
+            }
             UiEvent::DirectoryLoaded {
+                #[cfg(target_os = "linux")]
+                watch,
                 version,
+                prepared,
                 items,
                 status,
             } => {
@@ -1248,8 +1379,20 @@ impl ExplorerController {
                 }
                 self.state.is_loading = false;
                 self.state.is_searching = false;
+                self.pending_nav = None;
+                #[cfg(target_os = "linux")]
+                {
+                    self.watch = watch;
+                }
                 self.state.all_items = items;
-                self.state.recompute_visible();
+                let (visible, order, filter) = prepared;
+                if (self.state.sort_column, self.state.sort_ascending) == order && self.state.search_text == filter
+                {
+                    self.state.visible = visible;
+                    self.state.update_counts();
+                } else {
+                    self.state.recompute_visible();
+                }
                 self.finish_load_timing();
                 self.state.status = status;
                 out.directory_loaded = true;
@@ -1261,6 +1404,9 @@ impl ExplorerController {
                 self.state.is_loading = false;
                 self.state.is_searching = false;
                 self.finish_load_timing();
+                self.state.all_items.clear();
+                self.state.visible.clear();
+                self.state.update_counts();
                 self.state.status = message.clone();
                 out.directory_loaded = true;
                 out.load_failed = Some(message);
@@ -1279,7 +1425,8 @@ impl ExplorerController {
                     String::new()
                 };
                 self.state.status = tf!(
-                    "Pesquisando… {} examinados · {} encontrados{lines_part} · {}", "Searching… {} examined · {} found{lines_part} · {}",
+                    "Pesquisando… {} examinados · {} encontrados{lines_part} · {}",
+                    "Searching… {} examined · {} found{lines_part} · {}",
                     format_integer(progress.examined_files),
                     format_integer(progress.found_files as u64),
                     format_elapsed_precise(progress.elapsed)
@@ -1287,8 +1434,12 @@ impl ExplorerController {
                 self.state.search_progress = Some(progress);
             }
             UiEvent::AdvancedSearchFinished {
+                result_rows,
                 version,
-                mut result,
+                result,
+                items,
+                visible,
+                order,
                 literal,
             } => {
                 if version != self.state.load_version {
@@ -1297,51 +1448,42 @@ impl ExplorerController {
                 self.state.is_loading = false;
                 self.state.is_searching = false;
                 self.finish_load_timing();
-                let files = std::mem::take(&mut result.files);
-                let items: Vec<ExplorerItem> = files
-                    .into_iter()
-                    .map(|m| {
-                        let extension = m
-                            .full_path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("")
-                            .to_ascii_uppercase();
-                        ExplorerItem {
-                            full_path: m.full_path,
-                            name: m.name,
-                            is_directory: false,
-                            is_symlink: false,
-                            created: m.created,
-                            modified: m.modified,
-                            accessed: None,
-                            extension,
-                            size: m.length,
-                            content_matches: m.content_matches,
-                        }
-                    })
-                    .collect();
                 let lines_part = if literal || result.matching_lines > 0 {
                     tf!(" · {} linhas", " · {} lines", format_integer(result.matching_lines))
                 } else {
                     String::new()
                 };
                 let headline = if result.truncated {
-                    t!("Limite de resultados atingido (parcial)", "Result limit reached (partial)")
+                    t!(
+                        "Limite de resultados atingido (parcial)",
+                        "Result limit reached (partial)"
+                    )
                 } else if result.cancelled {
                     t!("Busca cancelada (parcial)", "Search canceled (partial)")
                 } else {
                     t!("Busca concluída", "Search completed")
                 };
                 self.state.status = tf!(
-                    "{headline}: {} encontrados em {} examinados{lines_part} · Tempo: {}", "{headline}: {} found in {} examined{lines_part} · Time: {}",
+                    "{headline}: {} encontrados em {} examinados{lines_part} · Tempo: {}",
+                    "{headline}: {} found in {} examined{lines_part} · Time: {}",
                     format_integer(items.len() as u64),
                     format_integer(result.examined_files),
                     format_elapsed_precise(result.elapsed)
                 );
                 self.state.all_items = items;
+                if result.errors > 0 {
+                    self.state
+                        .status
+                        .push_str(&tf!(" · {} erros", " · {} errors", result.errors));
+                }
+                self.state.result_rows = result_rows;
                 self.state.last_search_result = Some(result);
-                self.state.recompute_visible();
+                if order == (self.state.sort_column, self.state.sort_ascending) {
+                    self.state.visible = visible;
+                    self.state.update_counts();
+                } else {
+                    self.state.recompute_visible();
+                }
                 out.search_finished = true;
                 out.directory_loaded = true;
             }
@@ -1523,32 +1665,69 @@ pub fn read_directory_parallel(
     show_hidden: bool,
     cancel: &CancelToken,
 ) -> std::io::Result<Vec<ExplorerItem>> {
-    let rd = fs::read_dir(path)?;
-    let mut entries: Vec<fs::DirEntry> = Vec::with_capacity(256);
-    for entry in rd.flatten() {
+    read_directory(path, show_hidden, cancel, |_| {}).map(|r| r.0)
+}
+
+fn read_directory(
+    path: &Path,
+    show_hidden: bool,
+    cancel: &CancelToken,
+    preview: impl FnOnce(Vec<ExplorerItem>),
+) -> std::io::Result<(Vec<ExplorerItem>, usize)> {
+    use rayon::prelude::*;
+    use std::sync::atomic::AtomicUsize;
+    let skipped = AtomicUsize::new(0);
+    let build = |entry: fs::DirEntry| -> Option<ExplorerItem> {
         if cancel.is_cancelled() {
-            return Ok(Vec::new());
+            return None;
         }
-        if !show_hidden && entry.file_name().as_encoded_bytes().first() == Some(&b'.') {
-            continue;
+        let name = entry.file_name();
+        if !show_hidden && name.as_encoded_bytes().first() == Some(&b'.') {
+            return None;
         }
-        entries.push(entry);
-    }
-    let build = |entry: &fs::DirEntry| -> Option<ExplorerItem> {
-        let meta = entry.metadata().ok()?;
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let meta = entry
+            .metadata()
+            .map_err(|_| skipped.fetch_add(1, Ordering::Relaxed))
+            .ok()?;
+        let full = path.join(&name);
+        let name = name.into_string().unwrap_or_else(|s| s.to_string_lossy().into_owned());
         if !show_hidden && crate::platform::fs_ops::is_hidden_entry(&name, Some(&meta)) {
             return None;
         }
-        Some(ExplorerItem::from_metadata(entry.path(), name, &meta))
+        Some(ExplorerItem::from_metadata(full, name, &meta))
     };
-    if entries.len() <= 2048 {
-        return Ok(entries.iter().filter_map(build).collect());
+    let mut entries = Vec::with_capacity(256);
+    let mut items = Vec::new();
+    let mut preview = Some(preview);
+    let start = Instant::now();
+    for entry in fs::read_dir(path)? {
+        if cancel.is_cancelled() {
+            return Ok((Vec::new(), 0));
+        }
+        match entry {
+            Ok(e) => entries.push(e),
+            Err(_) => {
+                skipped.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+        }
+        if entries.len().is_multiple_of(256) && preview.is_some() && start.elapsed().as_millis() >= 30 {
+            items.extend(entries.drain(..).filter_map(&build));
+            if let Some(send) = preview.take() {
+                send(items.clone());
+            }
+        }
+        if entries.len() == 65536 {
+            items.par_extend(entries.par_drain(..).with_min_len(128).filter_map(&build));
+            if let Some(send) = preview.take() {
+                send(items.iter().take(512).cloned().collect());
+            }
+        }
     }
-    use rayon::prelude::*;
-    Ok(entries
-        .par_iter()
-        .with_min_len(256)
-        .filter_map(|e| if cancel.is_cancelled() { None } else { build(e) })
-        .collect())
+    if entries.len() <= 1024 {
+        items.extend(entries.into_iter().filter_map(build));
+    } else {
+        items.par_extend(entries.into_par_iter().with_min_len(128).filter_map(build));
+    }
+    Ok((items, skipped.into_inner()))
 }

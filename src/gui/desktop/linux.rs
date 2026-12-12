@@ -19,8 +19,8 @@ fn is_wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
 }
 
-/// O egui pode cuidar de Ctrl+C/X/V: aqui a lista de arquivos (`text/uri-list`) conta como texto.
-pub const EGUI_CLIPBOARD_KEYS: bool = true;
+/// Um gerenciador pode fornecer apenas URIs, sem texto. Receber Ctrl+V mesmo assim.
+pub const EGUI_CLIPBOARD_KEYS: bool = false;
 
 /// Publica os caminhos na área de transferência do sistema.
 ///
@@ -50,7 +50,11 @@ pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
             .spawn()
         {
             if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(uris.as_bytes());
+                if stdin.write_all(uris.as_bytes()).is_err() {
+                    drop(stdin);
+                    let _ = child.wait();
+                    continue;
+                }
             }
             std::thread::spawn(move || {
                 let _ = child.wait();
@@ -262,9 +266,9 @@ pub fn install_desktop_integration() {
                  GenericName=File Manager\n\
                  GenericName[pt]=Gerenciador de Arquivos\n\
                  GenericName[pt_BR]=Gerenciador de Arquivos\n\
-                 Comment=High-performance multithreaded file manager for Linux\n\
-                 Comment[pt]=Explorador de arquivos multithread de alto desempenho para Linux\n\
-                 Comment[pt_BR]=Explorador de arquivos multithread de alto desempenho para Linux\n\
+                 Comment=High-performance multithreaded file manager for Windows and Linux\n\
+                 Comment[pt]=Explorador de arquivos multithread de alto desempenho para Windows e Linux\n\
+                 Comment[pt_BR]=Explorador de arquivos multithread de alto desempenho para Windows e Linux\n\
                  Exec={exec} %U\nIcon={APP_ID}\nTerminal=false\n\
                  Categories=System;FileTools;FileManager;Utility;\nStartupNotify=true\n\
                  StartupWMClass={APP_ID}\nMimeType=inode/directory;\n\
@@ -293,7 +297,7 @@ pub fn start_external_drag(paths: &[PathBuf]) -> Result<(), String> {
         return Ok(());
     }
     let tools: [(&str, &[&str]); 3] = [
-        ("ripdrag", &["--and-exit", "--all"]),
+        ("ripdrag", &["--and-exit", "--all-compact", "--no-click", "--disable-thumbnails"]),
         ("dragon-drop", &["--and-exit", "--all"]),
         ("dragon", &["--and-exit", "--all"]),
     ];
@@ -301,11 +305,14 @@ pub fn start_external_drag(paths: &[PathBuf]) -> Result<(), String> {
         if has_cmd(cmd) {
             return Command::new(cmd)
                 .args(args)
+                .arg("--")
                 .args(paths)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .map(|_| ())
+                .map(|mut child| {
+                    std::thread::spawn(move || { let _ = child.wait(); });
+                })
                 .map_err(|e| tf!("Falha ao abrir {cmd}: {e}", "Failed to open {cmd}: {e}"));
         }
     }

@@ -688,9 +688,13 @@ fn read_plain_text_with_buf(
         };
 
     if first_count > skip {
-        chunk_text.clear();
-        decoder.decode_chunk(&read_buf[skip..first_count], false, &mut chunk_text)?;
-        process_chunk(&chunk_text, &mut out, &mut control_chars)?;
+        let first = &read_buf[skip..first_count];
+        if encoding == ResolvedEncoding::Utf8 && let Ok(valid) = simdutf8::compat::from_utf8(first) {
+            process_chunk(valid, &mut out, &mut control_chars)?;
+        } else {
+            decoder.decode_chunk(first, false, &mut chunk_text)?;
+            process_chunk(&chunk_text, &mut out, &mut control_chars)?;
+        }
     }
 
     loop {

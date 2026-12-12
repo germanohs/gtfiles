@@ -96,7 +96,7 @@ enum NeedleMatcher {
     UnicodeInsensitive(Regex),
 }
 
-fn ascii_freq_rank(b: u8) -> u16 {
+pub(super) fn ascii_freq_rank(b: u8) -> u16 {
     match b.to_ascii_lowercase() {
         b' ' | b'\t' => 1000,
         b'e' => 950,

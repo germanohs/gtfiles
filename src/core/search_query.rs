@@ -111,6 +111,8 @@ pub struct SearchRequest {
     pub contents_mode: ContentSearchMode,
     pub content_encoding: ContentEncoding,
     pub content_workers: usize,
+    /// Opt-in local cache for repeated literal searches.
+    pub use_index: bool,
     pub match_case: bool,
     pub whole_word: bool,
     pub search_subfolders: bool,
@@ -134,6 +136,7 @@ impl Default for SearchRequest {
             contents_mode: ContentSearchMode::Literal,
             content_encoding: ContentEncoding::Automatic,
             content_workers: cpus,
+            use_index: false,
             match_case: false,
             whole_word: false,
             search_subfolders: false,
@@ -183,6 +186,7 @@ enum ContentMatcher {
 pub struct CompiledSearchQuery {
     name: NameMatcher,
     content: ContentMatcher,
+    or_scan: Option<aho_corasick::AhoCorasick>,
     modified: DateRange,
     created: DateRange,
     last_accessed: DateRange,
@@ -274,7 +278,16 @@ impl CompiledSearchQuery {
             }
         };
 
+        // Case-sensitive ORs of plain substrings can be evaluated in one pass.
+        let or_scan = if let ContentMatcher::Boolean(BooleanExpr::Or(terms)) = &content
+            && terms.len() >= 3 && request.match_case && !request.whole_word {
+            terms.iter().map(|term| match term {
+                BooleanExpr::Term(TermMatcher::Substring{needle,..}) => Some(needle.as_str()),
+                _ => None,
+            }).collect::<Option<Vec<_>>>().and_then(|words| aho_corasick::AhoCorasick::new(words).ok())
+        } else { None };
         Ok(Self {
+            or_scan,
             name,
             content,
             modified,
@@ -329,7 +342,7 @@ impl CompiledSearchQuery {
                 *whole_word,
                 unicode_re.as_ref(),
             ),
-            ContentMatcher::Boolean(expr) => expr.is_match(content),
+            ContentMatcher::Boolean(expr) => self.or_scan.as_ref().map_or_else(|| expr.is_match(content), |scan| scan.is_match(content)),
             ContentMatcher::Regex(re) => re.is_match(content),
         }
     }

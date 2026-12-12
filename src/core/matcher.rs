@@ -19,6 +19,7 @@ pub struct SinglePattern {
 enum PatternKind {
     Always,
     Substring(String),
+    Suffix(String),
     Wildcard(Vec<char>),
 }
 
@@ -91,6 +92,10 @@ impl SinglePattern {
                 match_case,
             };
         }
+        if let Some(suffix) = normalized.strip_prefix('*')
+            && !suffix.contains(['*','?']) && suffix.is_ascii() {
+            return Self { kind: PatternKind::Suffix(suffix.into()), match_case };
+        }
         let chars: Vec<char> = if match_case {
             normalized.chars().collect()
         } else {
@@ -114,6 +119,12 @@ impl SinglePattern {
                 } else {
                     contains_case_insensitive(value, needle)
                 }
+            }
+            PatternKind::Suffix(suffix) => {
+                if self.match_case { value.ends_with(suffix) }
+                else if value.is_ascii() {
+                    value.as_bytes()[value.len().saturating_sub(suffix.len())..].eq_ignore_ascii_case(suffix.as_bytes())
+                } else { fold_upper(value).ends_with(&suffix.to_ascii_uppercase()) }
             }
             PatternKind::Wildcard(pattern) => wildcard_match(value, pattern, self.match_case),
         }

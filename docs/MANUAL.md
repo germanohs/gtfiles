@@ -2,9 +2,9 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-GT Files is a file manager for Linux (Wayland and X11) and Windows written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
+GT Files is a file manager for Windows and Linux (Wayland and X11) written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
-This manual describes version 0.0.6.
+This manual describes version 0.0.10.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -119,6 +119,8 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 
 **Choosing the destination.** In the context menu, **Copy to…** and **Move to…** open a folder picker.
 
+**Send to another application.** On Linux, select the files and press `Ctrl+Shift+D` or click the button next to Copy. Drag the selection from the compact ripdrag window to the destination. To copy paths as text, press `Ctrl+Shift+C`. In search results, right-click the file name for these actions and **Copy file**.
+
 **Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. Files dragged from another program into the window are copied to the current folder. To take files to another program, use **Drag to another program…** in the context menu. On Windows, just drag the items out of the GT Files window onto the other program; it receives them as if they came from File Explorer.
 
 **When an item with the same name already exists.** The program asks before starting:
@@ -171,6 +173,14 @@ In the results, the context menu of each row opens the file, opens its folder wi
 
 **Saving the listing of a folder.** In the context menu, **Save list of folders and files…** writes to a text file everything that exists in the folder and its subfolders.
 
+### Optional local index on Linux
+
+In **Advanced search**, enable **Local index (literal text)** for repeated searches in source trees. Building the index can slow down the first search. Each subsequent search checks file metadata and reads candidate files to verify matches. Keep the UTF-8 option with Windows-1252 fallback for legacy ABL sources.
+
+The index uses trigrams for ASCII terms of three bytes or more. Files over 1 MiB, documents and incompatible encodings use the normal reader. A root holds up to 150,000 entries. Identity checks use the device, inode, size and inode change time. Prefer direct scanning on network volumes or filesystems with coarse timestamps.
+
+Bitmaps can reveal content fragments. They reside in the private directory `$XDG_CACHE_HOME/gtfiles-trigrams-v1` or `~/.cache/gtfiles-trigrams-v1`. To discard the index, close the program and remove only that cache directory. Clearing the checkbox switches to direct search while keeping the cache.
+
 ## 9. Operations and performance
 
 The **Operations** page shows each operation, in progress or finished, with the percentage, the files and bytes already processed, the speed, the files per second, the estimated remaining time and the threads in use. Several operations can run at the same time, and each one can be cancelled. If there are issues (files that could not be copied or deleted), **View details…** lists each one.
@@ -190,7 +200,7 @@ There are three presets:
 - **HD/USB**: few threads, for mechanical disks and USB sticks, where too much concurrency gets in the way.
 - **NVMe max**: scanners and workers at the limit of the processor.
 
-On Btrfs disks the program caps the workers on its own (8 for copying and 4 for deleting), because on that file system more threads make the operation slower.
+Thread settings are upper bounds. New jobs share resources with active operations. Btrfs copies use up to four workers on the same volume or eight across volumes. Deletion uses up to two.
 
 The file [benchmark/README.md](benchmark/README.md) has measured copy and delete tests, compared with Dolphin, Nautilus, `cp`, `rsync` and `rm`.
 
@@ -251,6 +261,8 @@ About the window position: on Wayland, applications cannot choose their own posi
 | `Ctrl+Shift+F` | advanced search |
 | `Ctrl+T`, `Ctrl+W` | new tab, close tab |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | next tab, previous tab |
+| `Ctrl+Shift+C` | copy paths as text |
+| `Ctrl+Shift+D` | open the drag window on Linux |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copy, cut, paste |
 | `Ctrl+Z` | undo |
 | `Ctrl+A` | select all |

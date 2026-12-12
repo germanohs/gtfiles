@@ -122,7 +122,7 @@ fn translate_clipboard_events(events: &mut Vec<egui::Event>, in_text: bool) -> b
             Key::Insert if m.ctrl => Event::Copy,
             Key::Cut => Event::Cut,
             Key::X if m.command_only() => Event::Cut,
-            Key::Delete if m.shift => Event::Cut,
+            Key::Delete if m.shift && (in_text || cfg!(windows)) => Event::Cut,
             Key::Paste => Event::Paste(String::new()),
             Key::V if m.command_only() => Event::Paste(String::new()),
             Key::Insert if m.shift => Event::Paste(String::new()),
@@ -174,6 +174,15 @@ mod tests {
 
     fn key(key: Key, modifiers: Modifiers) -> Event {
         Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    #[test]
+    fn atalhos_especiais_nao_viram_copia_de_arquivo() {
+        let mods = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+        let keys = vec![key(Key::C, mods), key(Key::D, mods)];
+        let mut events = keys.clone();
+        assert!(!translate_clipboard_events(&mut events, false));
+        assert_eq!(events, keys);
     }
 
     #[test]

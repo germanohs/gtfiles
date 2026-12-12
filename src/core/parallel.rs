@@ -31,6 +31,23 @@ pub fn recommended_io_threads() -> usize {
     (available_threads() * 2).clamp(2, MAX_PARALLEL)
 }
 
+/// Concurrent searches and copies share the machine; user settings remain upper limits.
+static ACTIVE_JOBS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) struct IoJob;
+impl IoJob {
+    pub fn start() -> Self {
+        ACTIVE_JOBS.fetch_add(1,Ordering::Relaxed);
+        Self
+    }
+    pub fn budget(&self, requested:usize)->usize {
+        let jobs = ACTIVE_JOBS.load(Ordering::Relaxed).max(1);
+        requested.clamp(1,MAX_PARALLEL).div_ceil(jobs)
+    }
+}
+impl Drop for IoJob {
+    fn drop(&mut self){ ACTIVE_JOBS.fetch_sub(1,Ordering::Relaxed); }
+}
+
 /// Processa `items` com até `workers` threads em lotes de `batch` itens.
 /// `init` cria um estado por thread (ex.: buffers/copiador nativo) reutilizado em todos os itens.
 /// A cancelamento é verificado antes de cada item.
@@ -105,6 +122,7 @@ pub struct WalkEntry<'a> {
     pub entry: &'a DirEntry,
     pub file_type: FileType,
     pub depth: usize,
+    pub worker_id: usize,
 }
 
 impl WalkEntry<'_> {
@@ -155,7 +173,7 @@ pub fn par_walk<V, E>(
         1
     };
 
-    let worker = || {
+    let worker = |worker_id| {
         let mut local: Vec<(PathBuf, usize)> = Vec::new();
         loop {
             // Pega trabalho (ou termina quando a pilha está vazia e ninguém mais produz).
@@ -205,6 +223,7 @@ pub fn par_walk<V, E>(
                             entry: &entry,
                             file_type,
                             depth: depth + 1,
+                            worker_id,
                         };
                         let decision = visit(&we);
                         if recursive
@@ -213,6 +232,10 @@ pub fn par_walk<V, E>(
                             && decision == WalkDecision::Descend
                         {
                             local.push((entry.path(), depth + 1));
+                            if threads > 1 && local.len() == 16 {
+                                queue.lock().unwrap().stack.append(&mut local);
+                                cvar.notify_all();
+                            }
                         }
                     }
                 }
@@ -231,16 +254,18 @@ pub fn par_walk<V, E>(
     };
 
     if threads == 1 {
-        worker();
+        worker(0);
         return;
     }
     std::thread::scope(|scope| {
-        for idx in 0..threads {
+        for idx in 1..threads {
             let worker = &worker;
             let _ = std::thread::Builder::new()
                 .name(format!("gt-walk-{idx}"))
-                .spawn_scoped(scope, worker);
+                .spawn_scoped(scope, move || worker(idx));
         }
+        // The caller participates even if no additional thread could start.
+        worker(0);
     });
 }
 

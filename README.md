@@ -4,11 +4,21 @@
 
 **A multithreaded file manager for Windows and Linux, written in Rust.**
 
-[Downloads](https://github.com/germanohs/gtfiles/releases) · [User manual](docs/MANUAL.md)
+Browse folders in tabs, copy files in parallel and search inside files with highlighted matches. GT Files uses egui with DirectX 12 on Windows and OpenGL on Linux (Wayland or X11).
 
-GT Files does not treat a large folder as a queue of one file at a time. Listing folders, searching, copying, deleting and computing folder sizes are all split across the CPU cores. The interface is built with egui, with the Windows 11 look and feel (WinUI 3 / Fluent), for Wayland and X11, and now also for Windows.
+## Download GT Files 0.0.10
 
-> **123 thousand files (3.6 GB) copied in 2.09 seconds.** In the same test, on the same disk, `cp` took 2.96 s, Nautilus 6.6 s, rsync 13.6 s and Dolphin 327 s. Deleting the folder took 1.48 s, against 1.07 s for `rm`. On Windows, 40,000 small files copied in 4.9 s, against 9.0 s for `robocopy` and 38.9 s for File Explorer. The numbers, the method and the limits of the tests are in [other programs](#other-programs).
+[Windows x64 (ZIP)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-windows-x86_64.zip) · [Linux x64 (tar.gz)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-linux-x86_64.tar.gz) · [Source code (ZIP)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/SHA256SUMS)
+
+Extract the archive and run `GTFiles.exe` on Windows or `./GTFiles` on Linux. Both packages include the English and Portuguese manuals.
+
+### Changes since 0.0.6
+
+- Browse large search results with virtual scrolling. Right-click a file heading to copy the file or its path.
+- Search with parallel readers and SIMD filtering. On Linux, enable the optional local index for repeated literal searches.
+- Use `Ctrl+Shift+C` to copy paths as text. Drag files directly on Windows or use `Ctrl+Shift+D` with ripdrag on Linux.
+
+On Linux with an i9-14900HX and Btrfs, median literal search time fell from 73.27 to 68.92 ms versus 0.0.9. CPU time per results frame fell from 0.343 to 0.300 ms. Copy time for 3.61 GB rose from 1.225 to 1.266 s. These six-run medians use local native builds. [Measurements](docs/benchmark/v0.0.10/medicoes.csv) · [Method in Portuguese](docs/RELEASE-0.0.10.md)
 
 ![Explorer in the dark theme](docs/images/01_explorador_escuro.png)
 

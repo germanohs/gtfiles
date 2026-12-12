@@ -2,9 +2,9 @@
 
 [English](MANUAL.md) | **Português**
 
-GT Files é um gerenciador de arquivos para Linux (Wayland e X11) e Windows escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
+GT Files é um gerenciador de arquivos para Windows e Linux (Wayland e X11) escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
 
-Este manual descreve a versão 0.0.6.
+Este manual descreve a versão 0.0.10.
 
 ## Sumário
 
@@ -117,6 +117,8 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 
 **Escolhendo o destino.** No menu de contexto, **Copiar para…** e **Mover para…** abrem um seletor de pasta.
 
+**Enviar para outro aplicativo.** No Linux, selecione os arquivos e use `Ctrl+Shift+D` ou o botão ao lado de Copiar. Arraste a seleção da janela compacta do ripdrag para o destino. Para colar somente os caminhos como texto, use `Ctrl+Shift+C`. Nos resultados de pesquisa, clique com o botão direito no nome do arquivo para acessar essas ações e **Copiar arquivo**.
+
 **Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. Arquivos arrastados de outro programa para a janela são copiados para a pasta atual. Para levar arquivos a outro programa, use **Arrastar para outro programa…** no menu de contexto. No Windows, basta arrastar os itens para fora da janela do GT Files, até o outro programa; ele os recebe como se viessem do Explorador de Arquivos.
 
 **Quando já existe um item com o mesmo nome.** O programa pergunta antes de começar:
@@ -169,6 +171,14 @@ Nos resultados, o menu de contexto de cada linha abre o arquivo, abre a pasta de
 
 **Salvar a lista de uma pasta.** No menu de contexto, **Salvar lista de pastas e arquivos…** grava em um arquivo de texto tudo o que existe na pasta e nas subpastas.
 
+### Índice local opcional no Linux
+
+Em **Pesquisa avançada**, marque **Índice local (texto literal)** para repetir pesquisas em uma árvore de código. A primeira pesquisa constrói o índice e pode demorar mais. Cada nova busca confere os metadados e relê os candidatos. Para fontes ABL antigos, mantenha a opção de UTF-8 com fallback para Windows-1252.
+
+O índice usa trigramas para termos ASCII com três ou mais bytes. Arquivos acima de 1 MiB, documentos e codificações incompatíveis seguem pelo leitor habitual. O limite por raiz é de 150 mil registros. A identificação por dispositivo, inode, tamanho e data de alteração do inode depende da precisão do sistema de arquivos. Prefira a varredura direta em sistemas remotos ou com horários de baixa resolução.
+
+Os bitmaps podem revelar fragmentos do conteúdo. Ficam no diretório privado `$XDG_CACHE_HOME/gtfiles-trigrams-v1` ou `~/.cache/gtfiles-trigrams-v1`. Para descartar o índice, feche o programa e remova apenas esse diretório de cache. Desmarcar a opção faz a busca direta sem apagar o índice.
+
 ## 9. Operações e desempenho
 
 A página **Operações** mostra cada operação em andamento ou concluída, com o percentual, os arquivos e bytes já processados, a velocidade, os arquivos por segundo, o tempo restante estimado e as threads em uso. Várias operações podem rodar ao mesmo tempo, e cada uma pode ser cancelada. Se houver ocorrências (arquivos que não puderam ser copiados ou excluídos), **Ver detalhes…** lista cada uma.
@@ -188,7 +198,7 @@ Há três perfis prontos:
 - **HD/USB**: poucas threads, para discos mecânicos e pendrives, onde muita concorrência atrapalha.
 - **NVMe máximo**: scanners e workers no limite do processador.
 
-Em discos Btrfs o programa limita sozinho os workers (8 na cópia e 4 na exclusão), porque nesse sistema de arquivos mais threads deixam a operação mais lenta.
+Os valores configurados são limites. Novos trabalhos dividem os recursos com operações já em curso. No Btrfs, a cópia usa até quatro workers no mesmo volume ou oito entre volumes. A exclusão usa até dois.
 
 O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz testes medidos de cópia e de exclusão, comparados com o Dolphin, o Nautilus, o `cp`, o `rsync` e o `rm`.
 
@@ -249,6 +259,8 @@ Sobre a posição da janela: no Wayland os aplicativos não podem escolher a pr�
 | `Ctrl+Shift+F` | pesquisa avançada |
 | `Ctrl+T`, `Ctrl+W` | nova aba, fechar aba |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | próxima aba, aba anterior |
+| `Ctrl+Shift+C` | copiar caminhos como texto |
+| `Ctrl+Shift+D` | abrir janela de arraste no Linux |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copiar, recortar, colar |
 | `Ctrl+Z` | desfazer |
 | `Ctrl+A` | selecionar tudo |

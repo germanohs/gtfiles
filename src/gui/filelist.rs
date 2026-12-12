@@ -119,6 +119,10 @@ impl GtApp {
             return;
         }
 
+        // A preview is not authoritative. Selection and file actions wait for completion.
+        if self.ctrl.state.is_loading {
+            ui.disable();
+        }
         let mut action: Option<RowAction> = None;
         // Arrasto iniciado neste frame em área vazia: (x na tela, y no conteúdo).
         let mut band_start: Option<Pos2> = None;
@@ -140,6 +144,10 @@ impl GtApp {
             } else if bottom > offset + view_h {
                 scroll = scroll.vertical_scroll_offset((bottom - view_h).max(0.0));
             }
+        }
+
+        if !self.ctrl.state.is_loading && let Some(offset) = self.restore_offset.take() {
+            scroll = scroll.vertical_scroll_offset(offset);
         }
 
         // Rolagem automática pedida pelo retângulo de seleção no frame anterior.
@@ -303,6 +311,15 @@ impl GtApp {
         });
 
         // Clique no vazio limpa a seleção; botão direito no vazio abre o menu da pasta.
+        if !self.ctrl.state.is_loading && self.ctrl.state.search_text.is_empty() && self.ctrl.state.active_search_request.is_none() {
+            let path = &self.ctrl.state.current_path;
+            if self.offsets.front().is_none_or(|(p,_)| p != path) {
+                self.offsets.retain(|(p,_)| p != path);
+                self.offsets.push_front((path.clone(),0.));
+                self.offsets.truncate(64);
+            }
+            self.offsets.front_mut().unwrap().1 = out.state.clamped_offset().y;
+        }
         ui.data_mut(|d| d.insert_temp(view_id, (out.state.clamped_offset().y, out.inner_rect.height())));
         let content_bottom = out.inner_rect.top() + n as f32 * row_h - out.state.clamped_offset().y;
         let empty = Rect::from_min_max(
@@ -513,16 +530,13 @@ impl GtApp {
             self.begin_rename_selected();
             ui.close();
         }
-        if menu_item(ui, I::ARROW_SQUARE_OUT, t!("Arrastar para outro programa…", "Drag to another program…"), "", !items.is_empty()) {
+        if menu_item(ui, I::ARROW_SQUARE_OUT, t!("Arrastar para outro programa…", "Drag to another program…"), if cfg!(windows) { "" } else { "Ctrl+Shift+D" }, !items.is_empty()) {
             let paths = self.selected_paths();
-            if let Err(msg) = super::desktop::start_external_drag(&paths) {
-                self.modal = Some(Modal::Message { title: t!("Arrastar para fora", "Drag out").into(), body: msg, error: false });
-            }
+            self.drag_to_app(&paths);
             ui.close();
         }
-        if menu_item(ui, I::CLIPBOARD_TEXT, t!("Copiar caminho", "Copy path"), "", !items.is_empty()) {
-            let text = items.iter().map(|i| i.full_path.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
-            ui.ctx().copy_text(text);
+        if menu_item(ui, I::CLIPBOARD_TEXT, t!("Copiar caminho", "Copy path"), "Ctrl+Shift+C", !items.is_empty()) {
+            self.copy_path_text(ui.ctx(), &self.selected_paths());
             ui.close();
         }
         // A ação alterna: o rótulo diz o que vai acontecer com esta pasta.

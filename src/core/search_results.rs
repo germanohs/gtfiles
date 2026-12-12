@@ -1,5 +1,93 @@
-use crate::core::models::{compare_ci, format_integer, ContentSearchSummary};
+use crate::core::models::{
+    ContentMatchLine, ContentSearchSummary, ExplorerItem, compare_ci, format_integer,
+};
 use std::path::PathBuf;
+
+/// Logical rows in path order, independent of the Explorer's current sort.
+/// One offset per file, even when a file has hundreds of preview lines.
+#[derive(Default)]
+pub struct ResultRows {
+    groups: Vec<(usize, usize)>, // (first row, index into all_items)
+    len: usize,
+}
+
+pub enum ResultRow<'a> {
+    Header(&'a ExplorerItem),
+    Line(&'a ContentMatchLine),
+    Blank,
+}
+
+impl ResultRows {
+    pub fn build(items: &[ExplorerItem], visible: &[usize]) -> Self {
+        use rayon::prelude::*;
+        let mut groups: Vec<_> = visible.iter().map(|&item| (0, item)).collect();
+        let by_path = |&(_, a): &(usize, usize), &(_, b): &(usize, usize)| {
+            compare_ci(
+                &items[a].full_path.to_string_lossy(),
+                &items[b].full_path.to_string_lossy(),
+            )
+        };
+        if groups.len() > 4096 {
+            groups.par_sort_by(by_path);
+        } else {
+            groups.sort_by(by_path);
+        }
+        let mut len = 0;
+        for (start, item) in &mut groups {
+            *start = len;
+            // Header, actual preview lines (not total hits), and one separator.
+            len += 2 + items[*item]
+                .content_matches
+                .as_ref()
+                .map_or(0, |s| s.lines.len());
+        }
+        Self {
+            groups,
+            len: len.saturating_sub(1),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// One binary search per viewport. Subsequent rows just advance the cursor.
+    pub fn window<'a>(
+        &'a self,
+        items: &'a [ExplorerItem],
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = ResultRow<'a>> + 'a {
+        let mut group = self
+            .groups
+            .partition_point(|&(start, _)| start <= range.start)
+            .saturating_sub(1);
+        (range.start..range.end.min(self.len)).map(move |row| {
+            if self
+                .groups
+                .get(group + 1)
+                .is_some_and(|&(start, _)| start <= row)
+            {
+                group += 1;
+            }
+            let (start, index) = self.groups[group];
+            let item = &items[index];
+            if row == start {
+                return ResultRow::Header(item);
+            }
+            match item
+                .content_matches
+                .as_ref()
+                .and_then(|s| s.lines.get(row - start - 1))
+            {
+                Some(line) => ResultRow::Line(line),
+                None => ResultRow::Blank,
+            }
+        })
+    }
+}
 
 pub const MAX_DISPLAY_BYTES: usize = 2048;
 
@@ -45,7 +133,11 @@ pub fn build_ftf_line_segments(
     text: &str,
     matches: &[(usize, usize)],
 ) -> Vec<HighlightedSegment> {
-    let prefix = tf!("    Linha {}: ", "    Line {}: ", format_integer(line_number));
+    let prefix = tf!(
+        "    Linha {}: ",
+        "    Line {}: ",
+        format_integer(line_number)
+    );
     let mut segments = vec![HighlightedSegment {
         text: prefix,
         highlighted: false,
@@ -156,4 +248,95 @@ pub fn flatten_search_result_rows(
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod virtual_rows {
+    use super::*;
+
+    fn item(path: &str, shown: usize) -> ExplorerItem {
+        ExplorerItem {
+            name: path.into(),
+            full_path: path.into(),
+            is_directory: false,
+            is_symlink: false,
+            created: None,
+            modified: None,
+            accessed: None,
+            extension: String::new(),
+            size: 0,
+            content_matches: (shown > 0).then(|| ContentSearchSummary {
+                matching_lines: 5000,
+                preview_truncated: true,
+                lines: (0..shown)
+                    .map(|i| ContentMatchLine {
+                        line_number: (i + 1) as u64,
+                        text: format!("ação {i} no-undo"),
+                        matches: vec![(0, 6)],
+                    })
+                    .collect(),
+            }),
+        }
+    }
+
+    #[test]
+    fn every_scroll_position_matches_the_original_layout() {
+        let items = [
+            item("z.p", 0),
+            item("Alpha.p", 2),
+            item("a.p", 1),
+            item("hidden.p", 7),
+        ];
+        let visible = [0, 2, 1];
+        let entries: Vec<_> = visible
+            .iter()
+            .map(|&i: &usize| (items[i].full_path.clone(), items[i].content_matches.clone()))
+            .collect();
+        let old = flatten_search_result_rows(&entries);
+        let rows = ResultRows::build(&items, &visible);
+        assert_eq!(old.len(), rows.len());
+        for start in 0..=old.len() {
+            let view: Vec<_> = rows.window(&items, start..start + 4).collect();
+            let expected = &old[start..old.len().min(start + 4)];
+            assert_eq!(view.len(), expected.len());
+            for (row, original) in view.into_iter().zip(expected) {
+                match (row, original) {
+                    (ResultRow::Header(item), SearchResultRow::FileHeader { full_path, .. }) => {
+                        assert_eq!(&item.full_path, full_path)
+                    }
+                    (
+                        ResultRow::Line(line),
+                        SearchResultRow::MatchLine {
+                            line_number,
+                            text,
+                            matches,
+                            ..
+                        },
+                    ) => {
+                        assert_eq!(&line.line_number, line_number);
+                        assert_eq!(&line.text, text);
+                        assert_eq!(&line.matches, matches);
+                    }
+                    (ResultRow::Blank, SearchResultRow::Blank) => {}
+                    _ => panic!("wrong row at viewport {start}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_search_and_last_page() {
+        let empty = ResultRows::build(&[], &[]);
+        assert_eq!(empty.window(&[], 0..10).count(), 0);
+        let items: Vec<_> = (0..5000)
+            .rev()
+            .map(|i| item(&format!("{i:05}.p"), 2))
+            .collect();
+        let rows = ResultRows::build(&items, &(0..items.len()).collect::<Vec<_>>());
+        assert_eq!(rows.len(), 19999);
+        let mut end = rows.window(&items, 19996..20005);
+        assert!(matches!(end.next(),Some(ResultRow::Header(f)) if f.name=="04999.p"));
+        assert!(matches!(end.nth(1),Some(ResultRow::Line(l)) if l.line_number==2));
+        assert!(end.next().is_none());
+    }
 }

@@ -566,6 +566,7 @@ pub struct AdvancedSearchForm {
     pub subfolders: bool,
     pub hidden: bool,
     pub documents: bool,
+    pub use_index: bool,
     pub dates: [String; 6],
     pub error: Option<String>,
 }
@@ -585,6 +586,7 @@ impl Default for AdvancedSearchForm {
             subfolders: true,
             hidden: false,
             documents: false,
+            use_index: false,
             dates: Default::default(),
             error: None,
         }
@@ -622,6 +624,7 @@ impl AdvancedSearchForm {
             search_subfolders: self.subfolders,
             show_hidden: self.hidden,
             search_documents: self.documents,
+            use_index: self.use_index,
             modified: modified.validate(t!("de modificação", "modified")).map_err(|e| e.0)?,
             created: created.validate(t!("de criação", "created")).map_err(|e| e.0)?,
             last_accessed: accessed.validate(t!("de acesso", "accessed")).map_err(|e| e.0)?,

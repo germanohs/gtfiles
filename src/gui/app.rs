@@ -45,6 +45,9 @@ pub struct GtApp {
     /// outro programa pode copiar ou mover os itens depois de o botão ser solto.
     pub drag_out_watch: Option<(std::time::Instant, Option<std::time::SystemTime>)>,
     pub scroll_to_row: Option<usize>,
+    pub(super) offsets: std::collections::VecDeque<(PathBuf,f32)>,
+    pub(super) restore_offset: Option<f32>,
+    submitted_address: Option<(u64,String)>,
     pub seen_load_version: u64,
 
     pub address_edit: Option<String>,
@@ -187,6 +190,9 @@ impl GtApp {
             dragged_out: false,
             drag_out_watch: None,
             scroll_to_row: None,
+            offsets: Default::default(),
+            restore_offset: None,
+            submitted_address: None,
             seen_load_version: 0,
             address_edit: None,
             focus_address: false,
@@ -282,7 +288,7 @@ impl GtApp {
         self.rename = None;
     }
 
-    /// Retorna `false` (e avisa) quando a pasta não existe mais; nesse caso nada muda.
+    /// Solicita a navegação. O resultado de leitura chega em segundo plano.
     pub fn navigate(&mut self, path: PathBuf) -> bool {
         let before = self.ctrl.state.load_version;
         self.ctrl.navigate(path, true);
@@ -336,9 +342,11 @@ impl GtApp {
 
     pub fn after_navigation(&mut self) {
         self.clear_selection();
+        self.reselect.clear();
         self.search_input = self.ctrl.state.search_text.clone();
         self.address_edit = None;
         self.scroll_to_row = Some(0);
+        self.restore_offset = self.offsets.iter().find(|(p,_)| *p == self.ctrl.state.current_path).map(|x| x.1);
     }
 
     pub fn open_item(&mut self, item: &ExplorerItem) {
@@ -358,6 +366,21 @@ impl GtApp {
                 let _ = crate::platform::desktop::open_with_default_app(&it.full_path);
             }
         }
+    }
+
+    pub fn drag_to_app(&mut self, paths: &[PathBuf]) {
+        if let Err(body) = desktop::start_external_drag(paths) {
+            self.modal = Some(Modal::Message { title: t!("Arrastar para fora", "Drag out").into(), body, error: false });
+        }
+    }
+
+    pub fn copy_path_text(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
+        if paths.is_empty() { return; }
+        self.ctrl.state.clipboard_paths.clear();
+        self.clipboard_cut = false;
+        self.clipboard_on_system = false;
+        ctx.copy_text(paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n"));
+        self.toast(t!("Caminho copiado como texto", "Path copied as text"), ToastKind::Info);
     }
 
     pub fn copy_selection_to_clipboard(&mut self) {
@@ -384,12 +407,12 @@ impl GtApp {
         self.clipboard_cut = cut;
         self.clipboard_on_system = system;
         let verb = if cut { t!("recortado(s)", "cut") } else { t!("copiado(s)", "copied") };
-        let hint = if cut {
-            t!("cole aqui ou no Dolphin/Nautilus para mover", "paste here or in Dolphin/Nautilus to move")
-        } else if system {
-            t!("cole aqui ou no Dolphin/Nautilus", "paste here or in Dolphin/Nautilus")
+        let hint = if !system {
+            t!("somente no GT Files", "GT Files only")
+        } else if cut {
+            t!("cole para mover", "paste to move")
         } else {
-            t!("área interna", "internal clipboard")
+            t!("Ctrl+V aqui ou em outro programa compatível", "Ctrl+V here or in another compatible app")
         };
         self.toast(tf!("{n} item(ns) {verb} — {hint}", "{n} item(s) {verb} — {hint}"), ToastKind::Info);
     }
@@ -398,18 +421,7 @@ impl GtApp {
     /// Recortado aqui (Ctrl+X) ou no Dolphin/Nautilus → MOVE; copiado → COPIA.
     pub fn paste_into(&mut self, into: Option<PathBuf>, as_root: bool) {
         let sys = desktop::clipboard_read_files();
-        let internal = self.ctrl.state.clipboard_paths.clone();
-        let (paths, cut) = if !sys.paths.is_empty() {
-            // O próprio GT Files recortou estes caminhos → mover, mesmo sem a marca do sistema.
-            let ours = self.clipboard_cut && sys.paths == internal;
-            (sys.paths, sys.cut || ours)
-        } else if sys.readable && self.clipboard_on_system {
-            // O sistema já guarda outra coisa (ex.: texto copiado depois): a cópia antiga daqui
-            // não é mais o que o usuário tem na área de transferência.
-            (Vec::new(), false)
-        } else {
-            (internal, self.clipboard_cut)
-        };
+        let (paths, cut) = paste_source(sys, &self.ctrl.state.clipboard_paths, self.clipboard_cut, self.clipboard_on_system);
         if paths.is_empty() {
             self.toast(t!("A área de transferência não contém arquivos.", "The clipboard does not contain files."), ToastKind::Warning);
             return;
@@ -578,6 +590,7 @@ impl GtApp {
 
     /// Recarrega a pasta mantendo a seleção atual (por caminho).
     pub fn reload_keep_selection(&mut self) {
+        self.restore_offset = self.offsets.iter().find(|(p,_)|*p==self.ctrl.state.current_path).map(|x|x.1);
         self.reselect = self.selected_items().iter().take(20_000).map(|i| i.full_path.clone()).collect();
         self.selected.clear();
         self.ctrl.reload();
@@ -711,7 +724,11 @@ impl GtApp {
                     format_integer(found as u64),
                     crate::core::models::format_elapsed_precise(res.elapsed)
                 );
-                self.toast(msg, ToastKind::Success);
+                if res.truncated || res.cancelled || res.errors > 0 {
+                    self.toast(self.ctrl.state.status.clone(), ToastKind::Info);
+                } else {
+                    self.toast(msg, ToastKind::Success);
+                }
             }
         }
         for (id, children, _err) in out.tree_children_loaded {
@@ -728,6 +745,9 @@ impl GtApp {
                 self.tree_children.insert(path, std::sync::Arc::new(list));
             }
         }
+        let submitted = if out.directory_loaded {
+            self.submitted_address.take().filter(|(v,_)|*v==self.ctrl.state.load_version)
+        } else {None};
         if let Some(msg) = out.load_failed.clone() {
             // Pasta sem permissão/removida: avisa e volta para onde estava (não fica "preso" nela).
             let failed = self.ctrl.state.current_path.clone();
@@ -737,6 +757,10 @@ impl GtApp {
                 self.toast(format!("{} — {}", crate::core::models::folder_display_name(&failed), msg), ToastKind::Error);
             } else {
                 self.toast(msg, ToastKind::Error);
+            }
+            if let Some((_, text)) = submitted {
+                self.address_edit = Some(text);
+                self.focus_address = true;
             }
         }
         if let Some((title, body)) = out.dialog_error {
@@ -875,7 +899,7 @@ impl GtApp {
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // Com um diálogo aberto nenhum atalho age por trás dele (a pasta atual não muda sob o diálogo).
-        if self.modal.is_some() {
+        if self.modal.is_some() || (self.ctrl.state.is_loading && !self.ctrl.state.all_items.is_empty()) {
             return;
         }
         let typing = ctx.egui_wants_keyboard_input();
@@ -956,15 +980,25 @@ impl GtApp {
             if ctx.input(|i| i.key_pressed(Key::Escape)) && self.address_edit.is_some() {
                 self.address_edit = None;
             }
-            // Só um campo de texto fica com os atalhos de edição; com o foco num botão (Tab) eles
-            // continuam valendo para os arquivos.
-            if ctx.text_edit_focused() {
-                return;
+        }
+        if ctx.text_edit_focused() || self.rename.is_some() { return; }
+        let special = ctx.input(|i| i.events.iter().find_map(|e| match e {
+            egui::Event::Key { key, modifiers: m, pressed: true, repeat: false, .. }
+                if m.command && m.shift && !m.alt &&
+                    (*key == Key::C || (cfg!(not(windows)) && *key == Key::D)) => Some(*key),
+            _ => None,
+        }));
+        if let Some(key) = special {
+            let paths = self.nav_focus.clone().map_or_else(|| self.selected_paths(), |p| vec![p]);
+            if key == Key::C {
+                self.copy_path_text(ctx, &paths);
+            } else if !self.item_drag_active() {
+                self.drag_to_app(&paths);
             }
+            return;
         }
 
-        // O egui-winit converte Ctrl+C/X/V em eventos Copy/Cut/Paste (não chegam como teclas):
-        // trata os dois caminhos.
+        // translate_clipboard_keys já separou os atalhos de texto dos de arquivos.
         let (ev_copy, ev_cut, ev_paste) = ctx.input(|i| {
             (
                 i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
@@ -972,24 +1006,21 @@ impl GtApp {
                 i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))),
             )
         });
-        let k_copy = consume(Modifiers::COMMAND, Key::C);
-        let k_cut = consume(Modifiers::COMMAND, Key::X);
-        let k_paste = consume(Modifiers::COMMAND, Key::V);
         let k_undo = consume(Modifiers::COMMAND, Key::Z);
         let nav = self.nav_focus.clone();
-        if ev_copy || k_copy {
+        if ev_copy {
             match nav.clone() {
                 Some(p) => self.put_paths_on_clipboard(vec![p], false),
                 None => self.copy_selection_to_clipboard(),
             }
         }
-        if ev_cut || k_cut {
+        if ev_cut {
             match nav.clone() {
                 Some(p) => self.put_paths_on_clipboard(vec![p], true),
                 None => self.cut_selection_to_clipboard(),
             }
         }
-        if ev_paste || k_paste {
+        if ev_paste {
             // Com foco no painel esquerdo, cola DENTRO da pasta focada.
             self.paste_into(nav.clone(), false);
         }
@@ -1265,18 +1296,11 @@ impl GtApp {
             let enter = resp.lost_focus() && child.input(|i| i.key_pressed(Key::Enter));
             let esc = child.input(|i| i.key_pressed(Key::Escape));
             if enter {
-                let before = self.ctrl.state.current_path.clone();
-                let before_status = self.ctrl.state.status.clone();
                 if let Some(req) = self.ctrl.navigate_address(&text) {
                     self.network = Some(NetworkForm::from_request(&req));
                     self.address_edit = None;
-                } else if self.ctrl.state.current_path == before && self.ctrl.state.status != before_status {
-                    // Endereço inválido: mantém o texto para corrigir e avisa.
-                    let msg = self.ctrl.state.status.clone();
-                    self.toast(msg, ToastKind::Error);
-                    self.address_edit = Some(text);
-                    self.focus_address = true;
-                } else {
+                } else if !text.trim().is_empty() {
+                    self.submitted_address = Some((self.ctrl.state.load_version,text));
                     self.after_navigation();
                 }
             } else if esc || resp.lost_focus() {
@@ -1553,6 +1577,11 @@ impl GtApp {
             }
             if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::COPY, t!("Copiar (Ctrl+C)", "Copy (Ctrl+C)"))).clicked() {
                 self.copy_selection_to_clipboard();
+            }
+            #[cfg(not(windows))]
+            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::ARROW_SQUARE_OUT,
+                t!("Arrastar para outro programa (Ctrl+Shift+D)", "Drag to another app (Ctrl+Shift+D)"))).clicked() {
+                self.drag_to_app(&self.selected_paths());
             }
             if fluent::icon_button(ui, I::CLIPBOARD, t!("Colar (Ctrl+V)", "Paste (Ctrl+V)")).clicked() {
                 self.paste(false);
@@ -2091,9 +2120,32 @@ fn size_fitting_monitor(size: Vec2, monitor: Vec2) -> Option<Vec2> {
     ))
 }
 
+// Uma cópia posterior pode conter exatamente os mesmos caminhos de um recorte antigo.
+fn paste_source(sys: desktop::ClipboardFiles, local: &[PathBuf], cut: bool, published: bool) -> (Vec<PathBuf>, bool) {
+    if !sys.paths.is_empty() || (sys.readable && published) {
+        (sys.paths, sys.cut)
+    } else if published && cut {
+        // Não mover com base num recorte antigo quando a leitura do sistema falhar.
+        (Vec::new(), false)
+    } else {
+        (local.to_vec(), cut)
+    }
+}
+
 #[cfg(test)]
 mod window_tests {
     use super::*;
+
+    #[test]
+    fn colagem_respeita_copia_externa_depois_de_recortar() {
+        let paths = vec![PathBuf::from("/tmp/a b")];
+        let sys = |paths, cut, readable| desktop::ClipboardFiles { paths, cut, readable };
+        assert_eq!(paste_source(sys(paths.clone(), false, true), &paths, true, true), (paths.clone(), false));
+        assert_eq!(paste_source(sys(paths.clone(), true, true), &paths, false, true), (paths.clone(), true));
+        assert_eq!(paste_source(sys(vec![], false, true), &paths, false, true), (vec![], false));
+        assert_eq!(paste_source(sys(vec![], false, false), &paths, true, true), (vec![], false));
+        assert_eq!(paste_source(sys(vec![], false, false), &paths, true, false), (paths.clone(), true));
+    }
 
     #[test]
     fn guarda_tamanho_normal_e_ignora_medidas_invalidas() {
@@ -2270,6 +2322,10 @@ impl eframe::App for GtApp {
 
         if self.last_hotplug_poll.elapsed() > Duration::from_secs(2) {
             self.last_hotplug_poll = Instant::now();
+            #[cfg(target_os = "linux")]
+            if self.rename.is_none() && self.modal.is_none() && self.ctrl.directory_changed() {
+                self.reload_keep_selection();
+            }
             if self.ctrl.poll_storage_hotplug() {
                 self.toast(t!("Unidades atualizadas", "Drives refreshed"), ToastKind::Info);
             }
