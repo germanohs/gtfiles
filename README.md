@@ -2,7 +2,9 @@
 
 **English** | [Português](README.pt-BR.md)
 
-**A multithreaded file manager for Linux, written in Rust.**
+**A multithreaded file manager for Windows and Linux, written in Rust.**
+
+[Downloads](https://github.com/germanohs/gtfiles/releases) · [User manual](docs/MANUAL.md)
 
 GT Files does not treat a large folder as a queue of one file at a time. Listing folders, searching, copying, deleting and computing folder sizes are all split across the CPU cores. The interface is built with egui, with the Windows 11 look and feel (WinUI 3 / Fluent), for Wayland and X11, and now also for Windows.
 
