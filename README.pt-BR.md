@@ -2,7 +2,9 @@
 
 [English](README.md) | **Português**
 
-**Gerenciador de arquivos multithread para Linux, escrito em Rust.**
+**Gerenciador de arquivos multithread para Windows e Linux, escrito em Rust.**
+
+[Downloads](https://github.com/germanohs/gtfiles/releases) · [Manual](docs/MANUAL.pt-BR.md)
 
 O GT Files não trata uma pasta grande como uma fila de um arquivo por vez. Listar pastas, pesquisar, copiar, excluir e calcular tamanhos são tarefas divididas entre todos os núcleos do processador. A interface é feita em egui, com a aparência do Windows 11 (WinUI 3 / Fluent), para Wayland e X11, e agora também para Windows.
 
