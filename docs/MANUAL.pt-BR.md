@@ -4,7 +4,7 @@
 
 GT Files é um gerenciador de arquivos para Linux (Wayland e X11) e Windows escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
 
-Este manual descreve a versão 0.0.5.
+Este manual descreve a versão 0.0.6.
 
 ## Sumário
 
@@ -159,7 +159,7 @@ O desfazer age só sobre os itens da própria operação. Exclusões não podem 
 
 - **Nome**, em três modos: curingas (`*.rs; *.toml`, com `;` ou `,` separando alternativas), booleano (`relatorio AND 2025`, com `AND`, `OR`, `NOT`, frases entre aspas e parênteses) ou expressão regular.
 - **Conteúdo**, em três modos: texto literal, booleano ou expressão regular. A expressão regular tem tempo de execução linear e não trava com padrões maliciosos.
-- **Codificação** do texto: automática, UTF-8, ISO-8859-1, Windows-1252 ou IBM850 (DOS).
+- **Codificação** do texto: Auto (UTF-8 → ISO-8859-1), o padrão, que lê cada arquivo como UTF-8 e, se não for UTF-8 válido, como Latin-1 (lido como Windows-1252); ou automática, UTF-8, ISO-8859-1, Windows-1252 ou IBM850 (DOS).
 - **Opções**: Subpastas, Diferenciar maiúsculas, Palavra inteira, Ocultos e DOCX/XLSX/PPTX/PDF (procura também dentro desses documentos).
 - **Datas e threads**: intervalos de data de modificação, criação e acesso, e o número de threads de leitura.
 

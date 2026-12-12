@@ -4,7 +4,7 @@
 
 GT Files is a file manager for Linux (Wayland and X11) and Windows written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
-This manual describes version 0.0.5.
+This manual describes version 0.0.6.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -161,7 +161,7 @@ Undo acts only on the items of that operation. Deletions cannot be undone.
 
 - **Name**, in three modes: wildcards (`*.rs; *.toml`, with `;` or `,` separating alternatives), boolean (`report AND 2025`, with `AND`, `OR`, `NOT`, quoted phrases and parentheses) or regular expression.
 - **Content**, in three modes: literal text, boolean or regular expression. The regular expression runs in linear time and does not hang on malicious patterns.
-- **Encoding** of the text: automatic, UTF-8, ISO-8859-1, Windows-1252 or IBM850 (DOS).
+- **Encoding** of the text: Auto (UTF-8 → ISO-8859-1), the default, which reads each file as UTF-8 and falls back to Latin-1 (read as Windows-1252) when it is not valid UTF-8; or automatic, UTF-8, ISO-8859-1, Windows-1252 or IBM850 (DOS).
 - **Options**: Subfolders, Match case, Whole word, Hidden files and DOCX/XLSX/PPTX/PDF (also searches inside those documents).
 - **Dates and threads**: ranges for the modified, created and accessed dates, and the number of reading threads.
 
