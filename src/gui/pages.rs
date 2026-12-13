@@ -13,7 +13,7 @@ use crate::build_info;
 use crate::core::models::{format_decimal, format_elapsed_precise, format_integer, format_size};
 use crate::core::operation_progress::OperationPhase;
 use crate::core::search_query::{ContentEncoding, ContentSearchMode, FileNameSearchMode, SearchRequest};
-use crate::core::search_results::{build_ftf_line_segments, ResultRow};
+use crate::core::search_results::{visit_ftf_line_segments, ResultRow, MAX_DISPLAY_BYTES};
 use crate::core::settings::{sidebar_groups, terminal_menu_label, ConfigLocation, Language, ThemeMode, FILE_ROW_HEIGHT_OPTIONS, PARALLEL_OPTIONS, TERMINAL_MENU};
 use crate::fluent::{self, *};
 
@@ -791,26 +791,27 @@ fn result_list(
                             });
                         }
                         ResultRow::Line(line) => {
-                            let mut job = egui::text::LayoutJob::default();
-                            for s in
-                                build_ftf_line_segments(line.line_number, &line.text, &line.matches)
-                            {
-                                let fmt = egui::TextFormat {
-                                    font_id: egui::FontId::monospace(CAPTION),
-                                    color: if s.highlighted {
-                                        hl_fg
-                                    } else {
-                                        p.text_secondary
-                                    },
-                                    background: if s.highlighted {
-                                        hl_bg
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    },
-                                    ..Default::default()
-                                };
-                                job.append(&s.text, 0., fmt);
-                            }
+                            // A single output buffer per visible line. Never reserve for a
+                            // whole source line or all hits in a multi-megabyte record.
+                            let mut job = egui::text::LayoutJob {
+                                text: String::with_capacity(line.text.len().min(MAX_DISPLAY_BYTES) + 40),
+                                sections: Vec::with_capacity(2 + 2 * line.matches.len().min(8)),
+                                ..Default::default()
+                            };
+                            visit_ftf_line_segments(
+                                line.line_number,
+                                &line.text,
+                                &line.matches,
+                                |part, highlighted| {
+                                    let fmt = egui::TextFormat {
+                                        font_id: egui::FontId::monospace(CAPTION),
+                                        color: if highlighted { hl_fg } else { p.text_secondary },
+                                        background: if highlighted { hl_bg } else { Color32::TRANSPARENT },
+                                        ..Default::default()
+                                    };
+                                    job.append(part, 0., fmt);
+                                },
+                            );
                             ui.add(egui::Label::new(job).extend());
                         }
                         ResultRow::Blank => unreachable!(),
@@ -868,6 +869,8 @@ mod result_tests {
         crate::gui::install_theme(&ctx, crate::settings::ThemeMode::Dark);
 
         let mut times = vec![];
+        #[cfg(target_os = "linux")]
+        let mut cpus = Vec::new();
         for i in 0..12 {
             let offset = match i % 4 {
                 0 => 0.,
@@ -892,9 +895,14 @@ mod result_tests {
             assert!(out.shapes.len() > 4);
             std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
             if i >= 2 {
-                times.push(t.elapsed().as_secs_f64() * 1000.)
+                times.push(t.elapsed().as_secs_f64() * 1000.);
+                #[cfg(target_os = "linux")]
+                // SAFETY: sched_getcpu takes no arguments and accesses no caller memory.
+                cpus.push(unsafe { libc::sched_getcpu() });
             }
         }
+        #[cfg(target_os = "linux")]
+        println!("Logical CPU after each measured frame: {cpus:?}");
         times.sort_by(f64::total_cmp);
         println!("Panel CPU time (ms) {times:?}");
     }
