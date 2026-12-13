@@ -6,7 +6,11 @@
 
 **English** · [Português](README.pt-BR.md) · [v0.0.14](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
-Browse folders in tabs, copy files in parallel and search inside a source tree. Read highlighted matches in place, then drag a file straight from the results into your editor.
+GT Files browses folders in tabs, copies and deletes in parallel, and searches inside thousands of files. It looks like Windows 11, with light and dark themes, and runs on Windows and Linux (Wayland and X11).
+
+![Tabbed file browser in dark mode](docs/images/01_explorador_escuro.png)
+
+**On this page:** [Download](#download-0014) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Windows and Linux](#differences-between-windows-and-linux) · [Build](#build-from-source)
 
 ## Download 0.0.14
 
@@ -17,27 +21,13 @@ Browse folders in tabs, copy files in parallel and search inside a source tree. 
 
 [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
 
-Both archives include English and Portuguese manuals. The Windows build was cross-compiled with MinGW-w64 and awaits interactive testing on Windows.
+There is no installer: extract and run. Both archives include the manual in English and Portuguese. The Windows executable is cross-compiled on Linux with MinGW-w64. The automated tests of 0.0.14 pass in a Windows Server 2025 virtual machine; the app window was not opened on Windows for this version.
 
-![Tabbed file browser in dark mode](docs/images/01_explorador_escuro.png)
+## Performance
 
-## Working with files
+The times below are for version 0.0.14. In every chart, a shorter bar is better.
 
-| Task | How to do it |
-|---|---|
-| Jump to a folder | Click the current folder name or press `Ctrl+L` to select the full path. |
-| Search a project | Choose literal text, a regular expression or a Boolean query. Press Enter in a search field. |
-| Review matches | Scroll the virtualized list, open a file or copy its path from the file heading. |
-| Send files to another app | Drag across the window edge on Windows, Wayland or X11. Use `Ctrl+Shift+C` to copy paths as text. |
-| Track transfers | See progress, throughput and time remaining for concurrent jobs on the Operations page. |
-
-You can also search documents, manage archives with 7-Zip and connect to network shares. The [manual](docs/MANUAL.md) covers keyboard shortcuts, optional tools and platform differences.
-
-## What changed in 0.0.14
-
-On Windows, files of 1 GiB or more are now copied without the system cache, in 16 MiB blocks. **A 4.3 GB file copies in 0.93 s instead of 1.77 s**, and deleting the copy right afterwards takes about 1 ms instead of 0.27 s, because no cached data is left to throw away. Smaller files keep the previous path: with many files copied in parallel, the cache was as fast or faster.
-
-### Windows: GT Files against File Explorer, robocopy and RustyFiles
+### Windows: against File Explorer, robocopy and RustyFiles
 
 ![Copy and delete times on Windows: GT Files 0.0.14 and 0.0.13, RustyFiles, File Explorer and robocopy](docs/benchmark/v0.0.14/windows.svg)
 
@@ -48,9 +38,13 @@ On Windows, files of 1 GiB or more are now copied without the system cache, in 1
 | One 1.5 GB file | **0.33 s** | 0.47 s | **0.33 s** | 0.35 s | **0.33 s** |
 | One 4.3 GB file | **0.93 s** | 1.77 s | 1.35 s | 1.38 s | 1.39 s |
 
-GT Files copied the small files 7.9 times faster than File Explorer and 1.3 times faster than `robocopy` with 128 threads. On the media files and the 1.5 GB file, GT Files, RustyFiles and `robocopy` are within 0.02 s of each other. Windows Server 2025 virtual machine, copying within the same virtual disk and then deleting the copy for good. Each program ran without a window, in alternating order; File Explorer ran through its own copy engine (`IFileOperation`, which Copy and Paste call), with no prompts. Median of 5 runs, 9 for the two large files. RustyFiles was built from its source at commit c1114dd with the same MinGW-w64 target. Real disks, hard drives and USB sticks were not tested. [Delete times and raw data](docs/benchmark/README.md#windows--0014)
+- **Small files:** 7.9 times faster than File Explorer and 1.3 times faster than `robocopy` with 128 threads.
+- **4.3 GB file:** about 1.5 times faster than File Explorer, `robocopy` and RustyFiles. Deleting that copy right afterwards takes about 1 ms, against 0.27 s to 0.30 s for the others.
+- **Where it ties:** on the media files and the 1.5 GB file, GT Files, RustyFiles and `robocopy` are within 0.02 s of each other.
 
-### Linux: GT Files against cp, rsync, Nautilus and Dolphin
+Windows Server 2025 virtual machine, copying within the same virtual disk and then deleting the copy for good. Each program ran without a window, in alternating order. File Explorer ran through its own copy engine (`IFileOperation`, which Copy and Paste call), with no prompts. Median of 5 runs, 9 for the two large files. RustyFiles was built from its source at commit c1114dd with the same MinGW-w64 target. Real disks, hard drives and USB sticks were not tested. [Delete times and raw data](docs/benchmark/README.md#windows--0014)
+
+### Linux: against cp, rsync, Nautilus and Dolphin
 
 ![Copy and delete times for the Fontes folder on Linux: GT Files, cp, rsync, rm, Nautilus and Dolphin](docs/benchmark/v0.0.14/linux.svg)
 
@@ -62,27 +56,154 @@ GT Files copied the small files 7.9 times faster than File Explorer and 1.3 time
 | `rsync -a` | 8.77 s | |
 | Dolphin | 247.95 s | 1.34 s |
 
-Same NVMe drive with Btrfs, so every program except `rsync` cloned the blocks instead of writing 3.6 GB. Warm read cache, median of 3 runs with the order changing every run, in a private session with a virtual KWin screen. Every copy was checked: byte by byte in the first run, by file count and size in the others. The delete times are close: GT Files, Dolphin and `rm` are within 0.1 s. [Raw data](docs/benchmark/README.md#linux--0014)
+- **Copy:** 1.3 times faster than `cp`, 2.9 times faster than Nautilus and 7.3 times faster than `rsync`. Dolphin took more than 4 minutes.
+- **Delete:** 4.9 times faster than Nautilus. GT Files, Dolphin and `rm` are within 0.1 s of each other.
 
-## What changed in 0.0.13
+Intel Core i9-14900HX, Samsung 9100 PRO with Btrfs. Every program except `rsync` cloned the blocks instead of writing 3.6 GB. Warm read cache, median of 3 runs with the order changing every run, in a private session with a virtual KWin screen. Every copy was checked: byte by byte in the first run, by file count and size in the others. [Raw data](docs/benchmark/README.md#linux--0014)
 
-Search readers collect matches independently and reuse the first match to build short previews. On supported hybrid Linux processors, large copies within one Btrfs volume prefer performance cores.
+The [benchmarks page](docs/benchmark/README.md) also has search times, the effect of the thread count, SSD tests and the series from earlier versions.
 
-**104,545 files per second** in the local copy test. Median time fell from 1.402 s to 1.186 s for 123,966 files totaling 3.61 GB. Version 0.0.13 finished first in seven of eight paired runs.
+## Features
 
-![Copy and search times on Linux](docs/benchmark/v0.0.13/times.png)
+### Browse
 
-Linux on an Intel Core i9-14900HX with a Samsung 9100 PRO. Eight runs per version after warm-up, with alternating order. Copying within Btrfs can use reflinks. Search used 32 readers without an index. The small search differences varied across runs.
+- **Tabs.** Each tab is a folder. Open tabs are remembered when you close the app.
+- **Address bar** with the path in clickable parts. `Ctrl+L` edits the full path. The field also accepts `smb://`, `\\server\folder`, `sftp://`, `nfs://`, `ftp://` and `dav://`.
+- **Left pane** with the folder tree, favorites, the computer's drives and the network.
+- **File list** with the columns Name, Date modified, Type and Size. Click a heading to sort. Folders come before files.
+- **Details pane** on the right, with information about the selected item and a preview of text files.
+- **Status bar** with the item count, total size, the selection and the time taken to read the folder.
+- **History:** back, forward and up, also with the mouse side buttons.
+- **Jump to an item by name:** type the start of the name while the list has focus.
+- **Favorites:** pin any folder to the left pane.
+- **Hidden files:** `Ctrl+H` shows or hides them.
 
-For mixed encodings, use **Auto (UTF-8 → ISO-8859-1)**. It found 176,824 lines for `cod-estabel` versus 9,902 in strict mode. Compare times within the same mode.
+### Copy, move and paste
 
-[Full results, thread scaling, SSD tests and historical comparisons](docs/benchmark/README.md)
+- **System clipboard.** What you copy in Windows File Explorer, Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way round.
+- **Copy to… and Move to…** open a folder picker. **Paste into this folder** pastes into a folder without opening it.
+- **Drag inside the window** onto a folder in the list, the left pane or the address bar. On the same drive a drag moves; between drives it copies. `Ctrl` forces a copy and `Shift` forces a move.
+- **Drag to another app.** Drag a file out of the window and drop it on an editor, a browser or another folder. It works on Windows, Wayland and X11, including from the search results.
+- **Receive files** dragged from another program.
+- **Name conflicts.** Before starting, the app asks: replace, keep both or cancel.
+- **Parallel copy.** First a full inventory of the source, then the copy with several files at once. A file only appears at the destination when it is complete.
+- **What is preserved:** dates, permissions, extended attributes and sparse files on Linux; dates, attributes and alternate data streams on Windows.
+- **Block cloning** on Btrfs, XFS and bcachefs: a copy on the same drive does not duplicate the data.
+- **Large files on Windows:** from 1 GiB up, the copy skips the system cache.
+- **Move between drives:** the source is only deleted after everything was copied without error.
+- **As administrator:** copy, move, paste and delete in protected folders, with the permission requested by the system.
 
-## Inside the app
+### Create, rename, delete and undo
 
-| Advanced search | Performance settings |
+- **New folder** (`Ctrl+Shift+N`) and **new empty file**.
+- **Rename** with `F2`.
+- **Delete** with `Delete`. Deleting is permanent, with no recycle bin, and always asks for confirmation.
+- **Undo** with `Ctrl+Z`: rename, create, move and copy. Deletions cannot be undone.
+
+### Find and search
+
+![Advanced search with the matching text highlighted](docs/images/04_pesquisa_escuro.png)
+
+- **Quick find** (`Ctrl+F`): filters the current folder by name as you type, with the option to include subfolders.
+- **Advanced search** (`Ctrl+Shift+F`) by name, content and dates.
+- **Name** in three modes: wildcards (`*.rs; *.toml`), Boolean (`report AND 2025`) or regular expression.
+- **Content** in three modes: literal text, Boolean or regular expression. The regular expression runs in linear time and does not hang on malicious patterns.
+- **Encoding:** Auto (UTF-8 → ISO-8859-1), UTF-8, ISO-8859-1, Windows-1252 or IBM850. Useful in projects that mix old and new files.
+- **Inside documents:** DOCX, XLSX, PPTX and PDF.
+- **Filters:** subfolders, match case, whole word, hidden files, and ranges for the modified, created and accessed dates.
+- **Results** with the matching text highlighted. On each row you can open the file, open its folder with the file selected, copy the path or drag the file to your editor.
+- **Export** the results, with the matching lines or only the list of paths.
+- **Save a folder listing** as text, with everything in the folder and its subfolders.
+- **Optional local index** (Linux): speeds up repeated literal-text searches in the same source tree.
+
+### Track operations
+
+- **Operations page** with every copy, move, delete and compression: percentage, files and bytes processed, speed, files per second and time remaining.
+- **Several operations at once**, each with its own cancel button.
+- **Issue list** with the files that could not be copied or deleted.
+- **Adjustable threads** from 1 to 64 for the inventory and for the work, with three ready-made profiles: Default, HDD/USB and NVMe maximum.
+
+![Performance settings with the thread profiles](docs/images/08_desempenho_threads.png)
+
+### Drives, network and sharing
+
+- **This computer:** disks, partitions and USB drives, with used and free space.
+- **Safely eject** a removable drive.
+- **Mount and unmount** (Linux), including LUKS encrypted volumes. The password is never written to disk. On Windows the system mounts drives itself.
+- **Network:** computers found on the local network and saved shortcuts.
+- **Connect to a server** over SMB on both systems and, on Linux, also SFTP, NFS, FTP and WebDAV. Passwords are not saved.
+- **Share a folder** on the local network through Samba (Linux), with guest access and per-user permission.
+
+### Compress and extract
+
+- **Extract here** and **Extract to a folder named after the archive**.
+- **Compress** to 7z, zip, tar, gz or xz, with a level from Store to Ultra, an optional password and encrypted file names. It uses 7-Zip, with all cores.
+
+### Properties
+
+- **File or folder:** location, size, size on disk, dates, permissions and owner. A folder's size is calculated in parallel and can be stopped.
+- **Several items:** the totals of the selection.
+- **Drive:** capacity, used and free space, file system and encryption.
+
+### Terminal and Rust projects
+
+- **Open the terminal** in the current folder with `Shift+F4`.
+- **Cargo commands** in the context menu of folders with a `Cargo.toml`: build, run, check, test, clippy, clean and update, with live output in the terminal. You choose which ones appear.
+
+### Appearance and settings
+
+- **Theme:** light, dark or the system's.
+- **Language:** English, Portuguese or the system's.
+- **Adaptive window:** the navigation collapses in medium and narrow windows.
+- **Columns, row height and details pane** are configurable.
+- **Window position and size** are remembered.
+- **No Save button:** every option applies immediately.
+
+| Light theme | Narrow window |
 |---|---|
-| ![Search](docs/images/04_pesquisa_escuro.png) | ![Settings](docs/images/08_desempenho_threads.png) |
+| ![File browser in the light theme](docs/images/02_explorador_claro.png) | ![Narrow window with the navigation collapsed](docs/images/05_janela_estreita_claro.png) |
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Enter` | open the selected item |
+| `Backspace`, `Alt+↑` | parent folder |
+| `Alt+←`, `Alt+→` | back and forward |
+| `F5` | refresh |
+| `Ctrl+L` | edit the address |
+| `Ctrl+F`, `Ctrl+Shift+F` | quick find, advanced search |
+| `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab` | new tab, close tab, next tab |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copy, cut, paste |
+| `Ctrl+Shift+C` | copy the paths as text |
+| `Ctrl+Z` | undo |
+| `Ctrl+A` | select all |
+| `Ctrl+Shift+N`, `F2`, `Delete` | new folder, rename, delete |
+| `Alt+Enter` | properties |
+| `Ctrl+H` | show or hide hidden files |
+| `Shift+F4` | open the terminal in the current folder |
+| `Ctrl+,` | settings |
+
+The [manual](docs/MANUAL.md) explains each feature in detail, the optional tools and the known limits.
+
+## Differences between Windows and Linux
+
+| | Windows | Linux |
+|---|---|---|
+| Browse, copy, move, delete, search, compress | yes | yes |
+| Drag to another app | yes | yes (Wayland and X11) |
+| Large-file copy without the system cache | yes | not applicable |
+| Block cloning (Btrfs, XFS, bcachefs) | no | yes |
+| Mount drives and open LUKS volumes | the system mounts them | yes |
+| Connect to a server | SMB | SMB, SFTP, NFS, FTP and WebDAV |
+| Share a folder through Samba | no | yes |
+| Local search index | no | yes |
+
+On Linux, some features use optional tools: `udisks2` to mount drives, `avahi` and `smbclient` for the network, `samba` to share, `7zip` to compress and `poppler` to search in PDF files. The [full list](docs/MANUAL.md#1-install-and-run) is in the manual.
+
+## What changed in 0.0.14
+
+On Windows, files of 1 GiB or more are now copied without the system cache, in 16 MiB blocks. A 4.3 GB file copies in 0.93 s instead of 1.77 s, and deleting the copy right afterwards takes about 1 ms instead of 0.27 s. Smaller files keep the previous path. The [release notes](https://github.com/germanohs/gtfiles/releases) have the full history.
 
 ## Build from source
 

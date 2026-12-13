@@ -6,7 +6,11 @@
 
 [English](README.md) · **Português** · [v0.0.14](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
-Navegue por pastas em abas, copie arquivos em paralelo e pesquise dentro de milhares de fontes. Confira os trechos destacados e arraste o arquivo diretamente dos resultados para o editor.
+O GT Files navega por pastas em abas, copia e exclui em paralelo e pesquisa dentro de milhares de arquivos. Ele tem a aparência do Windows 11, com tema claro e escuro, e roda no Windows e no Linux (Wayland e X11).
+
+![Explorador com abas no tema escuro](docs/images/01_explorador_escuro.png)
+
+**Nesta página:** [Baixar](#baixar-0014) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Windows e Linux](#diferenças-entre-windows-e-linux) · [Compilar](#compilar-a-partir-do-código-fonte)
 
 ## Baixar 0.0.14
 
@@ -17,27 +21,13 @@ Navegue por pastas em abas, copie arquivos em paralelo e pesquise dentro de milh
 
 [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
 
-Os dois pacotes incluem manuais em português e inglês. O executável Windows foi compilado com MinGW-w64 e ainda precisa de teste interativo no Windows.
+Não há instalador: extraia e abra. Os dois pacotes incluem o manual em português e em inglês. O executável do Windows é compilado no Linux com MinGW-w64. Os testes automáticos da 0.0.14 passam numa máquina virtual com Windows Server 2025; a janela não foi aberta no Windows nesta versão.
 
-![Explorador com abas no tema escuro](docs/images/01_explorador_escuro.png)
+## Desempenho
 
-## No dia a dia
+Os tempos abaixo são da versão 0.0.14. Em todos os gráficos, barra menor é melhor.
 
-| Tarefa | Como fazer |
-|---|---|
-| Ir para uma pasta | Clique no nome da pasta atual ou pressione `Ctrl+L` para selecionar o caminho completo. |
-| Pesquisar em um projeto | Escolha texto literal, expressão regular ou consulta booleana. Pressione Enter em um campo de pesquisa. |
-| Conferir ocorrências | Percorra a lista virtualizada, abra o arquivo ou copie o caminho pelo cabeçalho do resultado. |
-| Enviar para outro aplicativo | Arraste para fora da janela no Windows, Wayland ou X11. Use `Ctrl+Shift+C` para copiar caminhos como texto. |
-| Acompanhar transferências | Veja progresso, velocidade e tempo restante de operações simultâneas na página Operações. |
-
-Também é possível pesquisar em documentos, compactar com 7-Zip e acessar compartilhamentos de rede. O [manual](docs/MANUAL.pt-BR.md) explica os atalhos, programas opcionais e diferenças entre plataformas.
-
-## Novidades da 0.0.14
-
-No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do sistema, em blocos de 16 MiB. **Um arquivo de 4,3 GB copia em 0,93 s em vez de 1,77 s**, e excluir a cópia logo depois leva cerca de 1 ms em vez de 0,27 s, porque não sobra cache para descartar. Os arquivos menores seguem pelo caminho de antes: com muitos arquivos copiados em paralelo, o cache empatou ou ganhou.
-
-### Windows: GT Files contra o Explorador, o robocopy e o RustyFiles
+### Windows: contra o Explorador, o robocopy e o RustyFiles
 
 ![Tempos de cópia e exclusão no Windows: GT Files 0.0.14 e 0.0.13, RustyFiles, Explorador de Arquivos e robocopy](docs/benchmark/v0.0.14/windows-pt.svg)
 
@@ -48,9 +38,13 @@ No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do siste
 | Um arquivo de 1,5 GB | **0,33 s** | 0,47 s | **0,33 s** | 0,35 s | **0,33 s** |
 | Um arquivo de 4,3 GB | **0,93 s** | 1,77 s | 1,35 s | 1,38 s | 1,39 s |
 
-O GT Files copiou os arquivos pequenos 7,9 vezes mais rápido que o Explorador e 1,3 vez mais rápido que o `robocopy` com 128 threads. Nas mídias e no arquivo de 1,5 GB, GT Files, RustyFiles e `robocopy` ficam a até 0,02 s um do outro. Máquina virtual com Windows Server 2025, cópia dentro do mesmo disco virtual e depois exclusão definitiva da cópia. Cada programa rodou sem janela, em ordem alternada; o Explorador rodou pelo próprio motor de cópia (`IFileOperation`, que o Copiar e Colar chamam), sem perguntas. Mediana de 5 rodadas, 9 nos dois arquivos grandes. O RustyFiles foi compilado do código-fonte, no commit c1114dd, com o mesmo alvo MinGW-w64. Discos reais, HDs e pen drives não foram testados. [Tempos de exclusão e dados brutos](docs/benchmark/README.pt-BR.md#windows--0014)
+- **Arquivos pequenos:** 7,9 vezes mais rápido que o Explorador e 1,3 vez mais rápido que o `robocopy` com 128 threads.
+- **Arquivo de 4,3 GB:** cerca de 1,5 vez mais rápido que o Explorador, o `robocopy` e o RustyFiles. Excluir essa cópia logo depois leva cerca de 1 ms, contra 0,27 s a 0,30 s nos outros.
+- **Onde empata:** nas mídias e no arquivo de 1,5 GB, GT Files, RustyFiles e `robocopy` ficam a até 0,02 s um do outro.
 
-### Linux: GT Files contra cp, rsync, Nautilus e Dolphin
+Máquina virtual com Windows Server 2025, cópia dentro do mesmo disco virtual e depois exclusão definitiva da cópia. Cada programa rodou sem janela, em ordem alternada. O Explorador rodou pelo próprio motor de cópia (`IFileOperation`, que o Copiar e Colar chamam), sem perguntas. Mediana de 5 rodadas, 9 nos dois arquivos grandes. O RustyFiles foi compilado do código-fonte, no commit c1114dd, com o mesmo alvo MinGW-w64. Discos reais, HDs e pen drives não foram testados. [Tempos de exclusão e dados brutos](docs/benchmark/README.pt-BR.md#windows--0014)
+
+### Linux: contra cp, rsync, Nautilus e Dolphin
 
 ![Tempos de cópia e exclusão da pasta Fontes no Linux: GT Files, cp, rsync, rm, Nautilus e Dolphin](docs/benchmark/v0.0.14/linux-pt.svg)
 
@@ -62,29 +56,156 @@ O GT Files copiou os arquivos pequenos 7,9 vezes mais rápido que o Explorador e
 | `rsync -a` | 8,77 s | |
 | Dolphin | 247,95 s | 1,34 s |
 
-Mesmo NVMe com Btrfs, então todos os programas, menos o `rsync`, clonaram os blocos em vez de gravar 3,6 GB. Cache de leitura quente, mediana de 3 rodadas com a ordem trocando a cada rodada, numa sessão privada com tela virtual do KWin. Toda cópia foi conferida: byte a byte na primeira rodada e por contagem e tamanho nas outras. Na exclusão os tempos ficam próximos: GT Files, Dolphin e `rm` ficam a até 0,1 s um do outro. [Dados brutos](docs/benchmark/README.pt-BR.md#linux--0014)
+- **Cópia:** 1,3 vez mais rápido que o `cp`, 2,9 vezes mais rápido que o Nautilus e 7,3 vezes mais rápido que o `rsync`. O Dolphin levou mais de 4 minutos.
+- **Exclusão:** 4,9 vezes mais rápido que o Nautilus. GT Files, Dolphin e `rm` ficam a até 0,1 s um do outro.
 
-## Novidades da 0.0.13
+Intel Core i9-14900HX, Samsung 9100 PRO com Btrfs. Todos os programas, menos o `rsync`, clonaram os blocos em vez de gravar 3,6 GB. Cache de leitura quente, mediana de 3 rodadas com a ordem trocando a cada rodada, numa sessão privada com tela virtual do KWin. Toda cópia foi conferida: byte a byte na primeira rodada e por contagem e tamanho nas outras. [Dados brutos](docs/benchmark/README.pt-BR.md#linux--0014)
 
-Cada leitor reúne seus resultados em paralelo e reaproveita a primeira ocorrência para montar prévias curtas. Em processadores híbridos compatíveis no Linux, cópias grandes no mesmo volume Btrfs dão preferência aos núcleos de desempenho.
+A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos de pesquisa, o efeito do número de threads, os testes do SSD e as séries das versões anteriores.
 
-**104.545 arquivos por segundo** no teste de cópia local. A mediana caiu de 1,402 s para 1,186 s em 123.966 arquivos que somam 3,61 GB. A 0.0.13 terminou primeiro em sete dos oito pares de rodadas.
+## Funções
 
-![Tempos de cópia e pesquisa no Linux](docs/benchmark/v0.0.13/tempos.png)
+### Navegar
 
-Linux com Intel Core i9-14900HX e Samsung 9100 PRO. Oito rodadas por versão após aquecimento, em ordem alternada. A cópia no mesmo volume Btrfs pode usar reflink. A pesquisa usou 32 leitores, sem índice. As pequenas diferenças de busca variaram entre rodadas.
+- **Abas.** Cada aba é uma pasta. As abas abertas são lembradas ao fechar o programa.
+- **Barra de endereço** com o caminho em partes clicáveis. `Ctrl+L` edita o caminho inteiro. O campo aceita também `smb://`, `\\servidor\pasta`, `sftp://`, `nfs://`, `ftp://` e `dav://`.
+- **Painel esquerdo** com a árvore de pastas, os favoritos, os discos do computador e a rede.
+- **Lista de arquivos** com as colunas Nome, Modificado em, Tipo e Tamanho. Clique no título para ordenar. As pastas ficam antes dos arquivos.
+- **Painel de detalhes** à direita, com as informações do item selecionado e uma prévia de arquivos de texto.
+- **Barra de status** com a quantidade de itens, o tamanho total, a seleção e o tempo de leitura da pasta.
+- **Histórico:** voltar, avançar e pasta acima, também pelos botões laterais do mouse.
+- **Ir até um item pelo nome:** digite o começo do nome com a lista em foco.
+- **Favoritos:** fixe qualquer pasta no painel esquerdo.
+- **Arquivos ocultos:** `Ctrl+H` mostra ou esconde.
 
-Em projetos com codificações mistas, prefira **Auto (UTF-8 → ISO-8859-1)**. A busca por `cod-estabel` encontrou 176.824 linhas nesse modo e 9.902 no estrito. Compare os tempos dentro do mesmo modo.
+### Copiar, mover e colar
 
-[Tabelas, gráficos por número de threads, testes do SSD e histórico](docs/benchmark/README.pt-BR.md)
+- **Área de transferência do sistema.** O que você copia no Explorador do Windows, no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
+- **Copiar para… e Mover para…** abrem um seletor de pasta. **Colar dentro desta pasta** cola numa pasta sem abri-la.
+- **Arrastar dentro da janela** para uma pasta da lista, do painel esquerdo ou da barra de endereço. No mesmo disco o arrasto move; entre discos ele copia. `Ctrl` força copiar e `Shift` força mover.
+- **Arrastar para outro aplicativo.** Arraste um arquivo para fora da janela e solte no editor, no navegador ou em outra pasta. Funciona no Windows, no Wayland e no X11, inclusive a partir dos resultados da pesquisa.
+- **Receber arquivos** arrastados de outro programa.
+- **Nomes repetidos.** Antes de começar, o programa pergunta: substituir, manter os dois ou cancelar.
+- **Cópia em paralelo.** Primeiro o inventário completo da origem, depois a execução com vários arquivos ao mesmo tempo. Um arquivo só aparece no destino quando está completo.
+- **O que é preservado:** datas, permissões, atributos estendidos e arquivos esparsos no Linux; datas, atributos e fluxos alternativos de dados no Windows.
+- **Clonagem de blocos** em Btrfs, XFS e bcachefs: a cópia no mesmo disco não duplica os dados.
+- **Arquivos grandes no Windows:** a partir de 1 GiB, a cópia não passa pelo cache do sistema.
+- **Mover entre discos:** a origem só é apagada depois que tudo foi copiado sem erro.
+- **Como administrador:** copiar, mover, colar e excluir em pastas protegidas, com a permissão pedida pelo sistema.
 
-## Interface
+### Criar, renomear, excluir e desfazer
 
-| Pesquisa avançada | Configurações de desempenho |
+- **Nova pasta** (`Ctrl+Shift+N`) e **novo arquivo vazio**.
+- **Renomear** com `F2`.
+- **Excluir** com `Delete`. A exclusão é permanente, sem lixeira, e sempre pede confirmação.
+- **Desfazer** com `Ctrl+Z`: renomear, criar, mover e copiar. Exclusões não podem ser desfeitas.
+
+### Buscar e pesquisar
+
+![Pesquisa avançada com os trechos encontrados em destaque](docs/images/04_pesquisa_escuro.png)
+
+- **Busca rápida** (`Ctrl+F`): filtra a pasta atual pelo nome enquanto você digita, com a opção de incluir as subpastas.
+- **Pesquisa avançada** (`Ctrl+Shift+F`) por nome, conteúdo e datas.
+- **Nome** em três modos: curingas (`*.rs; *.toml`), booleano (`relatorio AND 2025`) ou expressão regular.
+- **Conteúdo** em três modos: texto literal, booleano ou expressão regular. A expressão regular tem tempo linear e não trava com padrões maliciosos.
+- **Codificação:** Auto (UTF-8 → ISO-8859-1), UTF-8, ISO-8859-1, Windows-1252 ou IBM850. Útil em projetos que misturam arquivos antigos e novos.
+- **Dentro de documentos:** DOCX, XLSX, PPTX e PDF.
+- **Filtros:** subpastas, maiúsculas e minúsculas, palavra inteira, arquivos ocultos e intervalos de data de modificação, criação e acesso.
+- **Resultados** com o trecho encontrado em destaque. Em cada linha você abre o arquivo, abre a pasta já com o arquivo selecionado, copia o caminho ou arrasta o arquivo para o editor.
+- **Exportar** os resultados, com as linhas encontradas ou só a lista de caminhos.
+- **Salvar a lista de uma pasta** em texto, com tudo o que existe nela e nas subpastas.
+- **Índice local opcional** (Linux): acelera pesquisas repetidas de texto literal na mesma árvore de código.
+
+### Acompanhar as operações
+
+- **Página Operações** com cada cópia, movimentação, exclusão e compactação: percentual, arquivos e bytes processados, velocidade, arquivos por segundo e tempo restante.
+- **Várias operações ao mesmo tempo**, cada uma com o próprio botão de cancelar.
+- **Lista de ocorrências** com os arquivos que não puderam ser copiados ou excluídos.
+- **Threads ajustáveis** de 1 a 64 para o inventário e para a execução, com três perfis prontos: Padrão, HD/USB e NVMe máximo.
+
+![Ajustes de desempenho com os perfis de threads](docs/images/08_desempenho_threads.png)
+
+### Unidades, rede e compartilhamento
+
+- **Este computador:** discos, partições e unidades USB, com espaço usado e livre.
+- **Ejetar com segurança** uma unidade removível.
+- **Montar e desmontar** (Linux), inclusive volumes criptografados com LUKS. A senha nunca é gravada em disco. No Windows o próprio sistema monta as unidades.
+- **Rede:** computadores encontrados na rede local e atalhos salvos.
+- **Conectar a servidor** por SMB nos dois sistemas e, no Linux, também por SFTP, NFS, FTP e WebDAV. As senhas não são gravadas.
+- **Compartilhar uma pasta** na rede local pelo Samba (Linux), com acesso de convidados e permissão por usuário.
+
+### Compactar e extrair
+
+- **Extrair aqui** e **Extrair para pasta com o nome do arquivo**.
+- **Compactar** em 7z, zip, tar, gz ou xz, com nível de Armazenar a Ultra, senha opcional e nomes de arquivos criptografados. Usa o 7-Zip, com todos os núcleos.
+
+### Propriedades
+
+- **Arquivo ou pasta:** local, tamanho, espaço ocupado, datas, permissões e dono. O tamanho de uma pasta é calculado em paralelo e pode ser interrompido.
+- **Vários itens:** os totais da seleção.
+- **Unidade:** capacidade, espaço usado e livre, sistema de arquivos e criptografia.
+
+### Terminal e projetos Rust
+
+- **Abrir o terminal** na pasta atual com `Shift+F4`.
+- **Comandos do cargo** no menu de contexto de pastas com `Cargo.toml`: build, run, check, test, clippy, clean e update, com a saída ao vivo no terminal. Você escolhe quais aparecem.
+
+### Aparência e configurações
+
+- **Tema** claro, escuro ou o do sistema.
+- **Idioma** português, inglês ou o do sistema.
+- **Janela adaptável:** a navegação se recolhe em janelas médias e estreitas.
+- **Colunas, altura das linhas e painel de detalhes** configuráveis.
+- **Posição e tamanho da janela** lembrados.
+- **Sem botão Salvar:** toda opção vale na hora.
+
+| Tema claro | Janela estreita |
 |---|---|
-| ![Pesquisa](docs/images/04_pesquisa_escuro.png) | ![Configurações](docs/images/08_desempenho_threads.png) |
+| ![Explorador no tema claro](docs/images/02_explorador_claro.png) | ![Janela estreita com a navegação recolhida](docs/images/05_janela_estreita_claro.png) |
 
-## Compilar a partir dos fontes
+## Atalhos de teclado
+
+| Atalho | Ação |
+|---|---|
+| `Enter` | abrir o item selecionado |
+| `Backspace`, `Alt+↑` | pasta acima |
+| `Alt+←`, `Alt+→` | voltar e avançar |
+| `F5` | atualizar |
+| `Ctrl+L` | editar o endereço |
+| `Ctrl+F`, `Ctrl+Shift+F` | busca rápida, pesquisa avançada |
+| `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab` | nova aba, fechar aba, próxima aba |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copiar, recortar, colar |
+| `Ctrl+Shift+C` | copiar os caminhos como texto |
+| `Ctrl+Z` | desfazer |
+| `Ctrl+A` | selecionar tudo |
+| `Ctrl+Shift+N`, `F2`, `Delete` | nova pasta, renomear, excluir |
+| `Alt+Enter` | propriedades |
+| `Ctrl+H` | mostrar ou esconder arquivos ocultos |
+| `Shift+F4` | abrir o terminal na pasta atual |
+| `Ctrl+,` | configurações |
+
+O [manual](docs/MANUAL.pt-BR.md) explica cada função em detalhe, os programas opcionais e os limites conhecidos.
+
+## Diferenças entre Windows e Linux
+
+| | Windows | Linux |
+|---|---|---|
+| Navegar, copiar, mover, excluir, pesquisar, compactar | sim | sim |
+| Arrastar para outro aplicativo | sim | sim (Wayland e X11) |
+| Cópia de arquivos grandes sem o cache do sistema | sim | não se aplica |
+| Clonagem de blocos (Btrfs, XFS, bcachefs) | não | sim |
+| Montar unidades e abrir volumes LUKS | o sistema monta sozinho | sim |
+| Conectar a servidor | SMB | SMB, SFTP, NFS, FTP e WebDAV |
+| Compartilhar pasta pelo Samba | não | sim |
+| Índice local de pesquisa | não | sim |
+
+No Linux, alguns recursos usam programas opcionais: `udisks2` para montar unidades, `avahi` e `smbclient` para a rede, `samba` para compartilhar, `7zip` para compactar e `poppler` para pesquisar em PDF. A [lista completa](docs/MANUAL.pt-BR.md#1-instalar-e-abrir) está no manual.
+
+## Novidades da 0.0.14
+
+No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do sistema, em blocos de 16 MiB. Um arquivo de 4,3 GB copia em 0,93 s em vez de 1,77 s, e excluir a cópia logo depois leva cerca de 1 ms em vez de 0,27 s. Os arquivos menores seguem pelo caminho de antes. As [notas de cada versão](https://github.com/germanohs/gtfiles/releases) têm o histórico completo.
+
+## Compilar a partir do código-fonte
 
 No Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Os comandos abaixo preservam o número da versão.
 
@@ -96,7 +217,7 @@ GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-A compilação local Linux é otimizada para a CPU da máquina. Para gerar o Windows x64 a partir do Linux, instale o MinGW-w64 e execute os comandos abaixo.
+No Linux, a compilação local usa a CPU do próprio computador. Para gerar o executável Windows x64 a partir do Linux, instale o MinGW-w64 e execute os comandos abaixo.
 
 ```bash
 rustup target add x86_64-pc-windows-gnu
