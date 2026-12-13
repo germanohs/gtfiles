@@ -6,19 +6,27 @@
 
 Browse folders in tabs, copy files in parallel and search inside files with highlighted matches. GT Files uses egui with DirectX 12 on Windows and OpenGL on Linux (Wayland or X11).
 
-## Download GT Files 0.0.10
+## GT Files 0.0.11
 
-[Windows x64 (ZIP)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-windows-x86_64.zip) · [Linux x64 (tar.gz)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-linux-x86_64.tar.gz) · [Source code (ZIP)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/SHA256SUMS)
+[Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.11/GTFiles-0.0.11-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.11/GTFiles-0.0.11-linux-x86_64.tar.gz) · [Source](https://github.com/germanohs/gtfiles/releases/download/v0.0.11/GTFiles-0.0.11-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.11/SHA256SUMS) · [Manual](docs/MANUAL.md)
 
-Extract the archive and run `GTFiles.exe` on Windows or `./GTFiles` on Linux. Both packages include the English and Portuguese manuals.
+- Click the current folder name or empty address bar space, or press `Ctrl+L`, to select the full path.
+- Press Enter in any advanced search field to run the search with the same validation as the Search button.
+- Drag files from the list or a search result heading into another app. Cross the window edge to start a native transfer on Windows, Wayland or X11. No extra key or helper app is required.
 
-### Changes since 0.0.6
+## Linux performance · 0.0.10 vs 0.0.11
 
-- Browse large search results with virtual scrolling. Right-click a file heading to copy the file or its path.
-- Search with parallel readers and SIMD filtering. On Linux, enable the optional local index for repeated literal searches.
-- Use `Ctrl+Shift+C` to copy paths as text. Drag files directly on Windows or use `Ctrl+Shift+D` with ripdrag on Linux.
+Six runs per version after warm-up. Search time changed little. Median copy time and CPU time per frame increased. The ranges overlap for all three operations, so these measurements do not establish a consistent speedup.
 
-On Linux with an i9-14900HX and Btrfs, median literal search time fell from 73.27 to 68.92 ms versus 0.0.9. CPU time per results frame fell from 0.343 to 0.300 ms. Copy time for 3.61 GB rose from 1.225 to 1.266 s. These six-run medians use local native builds. [Measurements](docs/benchmark/v0.0.10/medicoes.csv) · [Method in Portuguese](docs/RELEASE-0.0.10.md)
+![Linux performance · 0.0.10 vs 0.0.11](docs/benchmark/v0.0.11/times.png)
+
+| Operation | 0.0.10 | 0.0.11 | Time change |
+|---|---:|---:|---:|
+| Literal search | 70.54 ms | 70.85 ms | +0.4% |
+| Results panel · CPU/frame | 0.310 ms | 0.510 ms | +64.4% |
+| Copy · 3.61 GB | 1494.6 ms | 1752.1 ms | +17.2% |
+
+[CSV](docs/benchmark/v0.0.11/medicoes.csv) · [Method](docs/benchmark/README.md)
 
 ![Explorer in the dark theme](docs/images/01_explorador_escuro.png)
 
