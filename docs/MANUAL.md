@@ -4,7 +4,7 @@
 
 GT Files is a file manager for Windows and Linux (Wayland and X11) written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
-This manual describes version 0.0.13.
+This manual describes version 0.0.14.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 

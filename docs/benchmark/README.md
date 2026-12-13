@@ -17,6 +17,19 @@ For mixed encodings, use **Auto (UTF-8 → ISO-8859-1)**. It found 176,824 lines
 
 [CSV](v0.0.13/medicoes.csv) · [Latin-1](v0.0.13/flex.csv)
 
+## Windows · 0.0.14
+
+![Copy and delete times on Windows](v0.0.14/windows.svg)
+
+| Windows, same virtual disk | Copy 0.0.14 | Copy 0.0.13 | Copy RustyFiles | Delete 0.0.14 | Delete 0.0.13 | Delete RustyFiles |
+|---|---:|---:|---:|---:|---:|---:|
+| 10,000 small files (40 MB) | 1.24 s | 1.22 s | 1.71 s | 0.26 s | 0.24 s | 0.28 s |
+| 150 media files (3.3 GB) | 0.32 s | 0.32 s | 0.49 s | 0.26 s | 0.26 s | 0.26 s |
+| One 1.5 GB file | **0.33 s** | 0.54 s | 0.34 s | **0.001 s** | 0.11 s | 0.11 s |
+| One 4.3 GB file | **0.93 s** | 1.76 s | 1.37 s | **0.001 s** | 0.28 s | 0.29 s |
+
+Windows Server 2025 virtual machine (10 cores, 8 GB), copying within the virtual disk C: and then deleting the copy for good. Each program ran its own engine without the window: GT Files through `tests/bench_engine.rs` with the app's default threads, RustyFiles through a small harness that calls its `fastcopy::transfer` and `fastdelete::delete_permanent` (source at commit c1114dd, built with the same `x86_64-pc-windows-gnu` target). The three took turns in every run; median of 5 runs, 9 for the two large files. The 1.5 GB file varied between series (0.33 s here, 0.46 s in a five-run series). Files of 1 GiB or more skip the Windows cache in 0.0.14, which is also why their copy is deleted in about 1 ms. [CSV](v0.0.14/windows.csv)
+
 ## Same-volume copy
 
 ![GT Files × GNU cp](v0.0.13/copy.png)

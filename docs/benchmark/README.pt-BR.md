@@ -17,6 +17,19 @@ Em projetos com codificações mistas, prefira **Auto (UTF-8 → ISO-8859-1)**. 
 
 [CSV](v0.0.13/medicoes.csv) · [Latin-1](v0.0.13/flex.csv)
 
+## Windows · 0.0.14
+
+![Tempos de cópia e exclusão no Windows](v0.0.14/windows-pt.svg)
+
+| Windows, mesmo disco virtual | Cópia 0.0.14 | Cópia 0.0.13 | Cópia RustyFiles | Exclusão 0.0.14 | Exclusão 0.0.13 | Exclusão RustyFiles |
+|---|---:|---:|---:|---:|---:|---:|
+| 10.000 arquivos pequenos (40 MB) | 1,24 s | 1,22 s | 1,71 s | 0,26 s | 0,24 s | 0,28 s |
+| 150 mídias (3,3 GB) | 0,32 s | 0,32 s | 0,49 s | 0,26 s | 0,26 s | 0,26 s |
+| Um arquivo de 1,5 GB | **0,33 s** | 0,54 s | 0,34 s | **0,001 s** | 0,11 s | 0,11 s |
+| Um arquivo de 4,3 GB | **0,93 s** | 1,76 s | 1,37 s | **0,001 s** | 0,28 s | 0,29 s |
+
+Máquina virtual com Windows Server 2025 (10 núcleos, 8 GB), copiando dentro do disco virtual C: e depois excluindo a cópia de vez. Cada programa usou o próprio motor, sem a janela: o GT Files pelo `tests/bench_engine.rs`, com as threads padrão do app, e o RustyFiles por um programa pequeno que chama `fastcopy::transfer` e `fastdelete::delete_permanent` dele (código do commit c1114dd, compilado com o mesmo alvo `x86_64-pc-windows-gnu`). Os três se revezaram em cada rodada; mediana de 5 rodadas, 9 nos dois arquivos grandes. O arquivo de 1,5 GB variou entre séries (0,33 s aqui, 0,46 s numa série de cinco rodadas). Na 0.0.14 os arquivos de 1 GiB ou mais não passam pelo cache do Windows, e é por isso também que a cópia deles é excluída em cerca de 1 ms. [CSV](v0.0.14/windows.csv)
+
 ## Cópia no mesmo volume
 
 ![GT Files × GNU cp](v0.0.13/copia.png)

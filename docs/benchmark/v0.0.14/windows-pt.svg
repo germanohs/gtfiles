@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500" viewBox="0 0 1000 500" font-family="Segoe UI, Inter, Noto Sans, sans-serif">
+<rect width="1000" height="500" fill="#ffffff"/>
+<text x="24" y="36" font-size="20" font-weight="600" fill="#1a1a1a">Copiar e excluir no Windows (menor é melhor)</text>
+<text x="24" y="60" font-size="13" fill="#555">Motor de cada programa, mesmo disco virtual (C:), Windows Server 2025. Mediana de rodadas alternadas, em segundos.</text>
+<rect x="24" y="76" width="14" height="14" rx="2" fill="#0078D4"/>
+<text x="44" y="88" font-size="13" fill="#1a1a1a">GT Files 0.0.14</text>
+<rect x="224" y="76" width="14" height="14" rx="2" fill="#8AB8E6"/>
+<text x="244" y="88" font-size="13" fill="#1a1a1a">GT Files 0.0.13</text>
+<rect x="424" y="76" width="14" height="14" rx="2" fill="#E3732C"/>
+<text x="444" y="88" font-size="13" fill="#1a1a1a">RustyFiles (c1114dd)</text>
+<text x="24" y="118" font-size="15" font-weight="600" fill="#1a1a1a">Copiar</text>
+<line x1="64" x2="490" y1="430.0" y2="430.0" stroke="#e6e6e6"/>
+<text x="58" y="434.0" font-size="11" fill="#777" text-anchor="end">0,0</text>
+<line x1="64" x2="490" y1="355.0" y2="355.0" stroke="#e6e6e6"/>
+<text x="58" y="359.0" font-size="11" fill="#777" text-anchor="end">0,5</text>
+<line x1="64" x2="490" y1="280.0" y2="280.0" stroke="#e6e6e6"/>
+<text x="58" y="284.0" font-size="11" fill="#777" text-anchor="end">1,0</text>
+<line x1="64" x2="490" y1="205.0" y2="205.0" stroke="#e6e6e6"/>
+<text x="58" y="209.0" font-size="11" fill="#777" text-anchor="end">1,5</text>
+<line x1="64" x2="490" y1="130.0" y2="130.0" stroke="#e6e6e6"/>
+<text x="58" y="134.0" font-size="11" fill="#777" text-anchor="end">2,0</text>
+<rect x="81.0" y="244.8" width="28" height="185.2" rx="2" fill="#0078D4"/>
+<text x="95.0" y="239.8" font-size="10" fill="#1a1a1a" text-anchor="middle">1,24</text>
+<rect x="112.0" y="247.0" width="28" height="183.0" rx="2" fill="#8AB8E6"/>
+<text x="126.0" y="242.0" font-size="10" fill="#1a1a1a" text-anchor="middle">1,22</text>
+<rect x="143.0" y="174.1" width="28" height="255.9" rx="2" fill="#E3732C"/>
+<text x="157.0" y="169.1" font-size="10" fill="#1a1a1a" text-anchor="middle">1,71</text>
+<text x="126.0" y="448" font-size="11" fill="#333" text-anchor="middle">10.000 arquivos pequenos</text>
+<text x="126.0" y="462" font-size="11" fill="#777" text-anchor="middle">(40 MB)</text>
+<rect x="185.0" y="382.8" width="28" height="47.2" rx="2" fill="#0078D4"/>
+<text x="199.0" y="377.8" font-size="10" fill="#1a1a1a" text-anchor="middle">0,32</text>
+<rect x="216.0" y="381.6" width="28" height="48.5" rx="2" fill="#8AB8E6"/>
+<text x="230.0" y="376.6" font-size="10" fill="#1a1a1a" text-anchor="middle">0,32</text>
+<rect x="247.0" y="356.6" width="28" height="73.3" rx="2" fill="#E3732C"/>
+<text x="261.0" y="351.6" font-size="10" fill="#1a1a1a" text-anchor="middle">0,49</text>
+<text x="230.0" y="448" font-size="11" fill="#333" text-anchor="middle">150 mídias</text>
+<text x="230.0" y="462" font-size="11" fill="#777" text-anchor="middle">(3,3 GB)</text>
+<rect x="289.0" y="380.8" width="28" height="49.2" rx="2" fill="#0078D4"/>
+<text x="303.0" y="375.8" font-size="10" fill="#1a1a1a" text-anchor="middle">0,33</text>
+<rect x="320.0" y="348.6" width="28" height="81.5" rx="2" fill="#8AB8E6"/>
+<text x="334.0" y="343.6" font-size="10" fill="#1a1a1a" text-anchor="middle">0,54</text>
+<rect x="351.0" y="378.2" width="28" height="51.8" rx="2" fill="#E3732C"/>
+<text x="365.0" y="373.2" font-size="10" fill="#1a1a1a" text-anchor="middle">0,34</text>
+<text x="334.0" y="448" font-size="11" fill="#333" text-anchor="middle">1 arquivo</text>
+<text x="334.0" y="462" font-size="11" fill="#777" text-anchor="middle">de 1,5 GB</text>
+<rect x="393.0" y="290.1" width="28" height="139.9" rx="2" fill="#0078D4"/>
+<text x="407.0" y="285.1" font-size="10" fill="#1a1a1a" text-anchor="middle">0,93</text>
+<rect x="424.0" y="165.7" width="28" height="264.3" rx="2" fill="#8AB8E6"/>
+<text x="438.0" y="160.7" font-size="10" fill="#1a1a1a" text-anchor="middle">1,76</text>
+<rect x="455.0" y="224.1" width="28" height="205.9" rx="2" fill="#E3732C"/>
+<text x="469.0" y="219.1" font-size="10" fill="#1a1a1a" text-anchor="middle">1,37</text>
+<text x="438.0" y="448" font-size="11" fill="#333" text-anchor="middle">1 arquivo</text>
+<text x="438.0" y="462" font-size="11" fill="#777" text-anchor="middle">de 4,3 GB</text>
+<text x="510" y="118" font-size="15" font-weight="600" fill="#1a1a1a">Excluir (permanente)</text>
+<line x1="550" x2="976" y1="430.0" y2="430.0" stroke="#e6e6e6"/>
+<text x="544" y="434.0" font-size="11" fill="#777" text-anchor="end">0,0</text>
+<line x1="550" x2="976" y1="330.0" y2="330.0" stroke="#e6e6e6"/>
+<text x="544" y="334.0" font-size="11" fill="#777" text-anchor="end">0,1</text>
+<line x1="550" x2="976" y1="230.0" y2="230.0" stroke="#e6e6e6"/>
+<text x="544" y="234.0" font-size="11" fill="#777" text-anchor="end">0,2</text>
+<line x1="550" x2="976" y1="130.0" y2="130.0" stroke="#e6e6e6"/>
+<text x="544" y="134.0" font-size="11" fill="#777" text-anchor="end">0,3</text>
+<rect x="567.0" y="166.0" width="28" height="264.0" rx="2" fill="#0078D4"/>
+<text x="581.0" y="161.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,26</text>
+<rect x="598.0" y="193.0" width="28" height="237.0" rx="2" fill="#8AB8E6"/>
+<text x="612.0" y="188.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,24</text>
+<rect x="629.0" y="147.0" width="28" height="283.0" rx="2" fill="#E3732C"/>
+<text x="643.0" y="142.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,28</text>
+<text x="612.0" y="448" font-size="11" fill="#333" text-anchor="middle">10.000 arquivos pequenos</text>
+<text x="612.0" y="462" font-size="11" fill="#777" text-anchor="middle">(40 MB)</text>
+<rect x="671.0" y="175.0" width="28" height="255.0" rx="2" fill="#0078D4"/>
+<text x="685.0" y="170.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,26</text>
+<rect x="702.0" y="175.0" width="28" height="255.0" rx="2" fill="#8AB8E6"/>
+<text x="716.0" y="170.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,26</text>
+<rect x="733.0" y="170.0" width="28" height="260.0" rx="2" fill="#E3732C"/>
+<text x="747.0" y="165.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,26</text>
+<text x="716.0" y="448" font-size="11" fill="#333" text-anchor="middle">150 mídias</text>
+<text x="716.0" y="462" font-size="11" fill="#777" text-anchor="middle">(3,3 GB)</text>
+<rect x="775.0" y="429.0" width="28" height="1.0" rx="2" fill="#0078D4"/>
+<text x="789.0" y="424.0" font-size="10" fill="#1a1a1a" text-anchor="middle">&lt;0,01</text>
+<rect x="806.0" y="322.0" width="28" height="108.0" rx="2" fill="#8AB8E6"/>
+<text x="820.0" y="317.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,11</text>
+<rect x="837.0" y="323.0" width="28" height="107.0" rx="2" fill="#E3732C"/>
+<text x="851.0" y="318.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,11</text>
+<text x="820.0" y="448" font-size="11" fill="#333" text-anchor="middle">1 arquivo</text>
+<text x="820.0" y="462" font-size="11" fill="#777" text-anchor="middle">de 1,5 GB</text>
+<rect x="879.0" y="429.0" width="28" height="1.0" rx="2" fill="#0078D4"/>
+<text x="893.0" y="424.0" font-size="10" fill="#1a1a1a" text-anchor="middle">&lt;0,01</text>
+<rect x="910.0" y="153.0" width="28" height="277.0" rx="2" fill="#8AB8E6"/>
+<text x="924.0" y="148.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,28</text>
+<rect x="941.0" y="143.0" width="28" height="287.0" rx="2" fill="#E3732C"/>
+<text x="955.0" y="138.0" font-size="10" fill="#1a1a1a" text-anchor="middle">0,29</text>
+<text x="924.0" y="448" font-size="11" fill="#333" text-anchor="middle">1 arquivo</text>
+<text x="924.0" y="462" font-size="11" fill="#777" text-anchor="middle">de 4,3 GB</text>
+</svg>

@@ -4,18 +4,18 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Windows e Linux</strong></p>
 
-[English](README.md) · **Português** · [v0.0.13](https://github.com/germanohs/gtfiles/releases/tag/v0.0.13) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v0.0.14](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 Navegue por pastas em abas, copie arquivos em paralelo e pesquise dentro de milhares de fontes. Confira os trechos destacados e arraste o arquivo diretamente dos resultados para o editor.
 
-## Baixar 0.0.13
+## Baixar 0.0.14
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.13/GTFiles-0.0.13-windows-x86_64.zip) | Abra `GTFiles.exe` |
-| Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.13/GTFiles-0.0.13-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) | Abra `GTFiles.exe` |
+| Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 
-[Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.13/GTFiles-0.0.13-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.13/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.13)
+[Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
 
 Os dois pacotes incluem manuais em português e inglês. O executável Windows foi compilado com MinGW-w64 e ainda precisa de teste interativo no Windows.
 
@@ -32,6 +32,21 @@ Os dois pacotes incluem manuais em português e inglês. O executável Windows f
 | Acompanhar transferências | Veja progresso, velocidade e tempo restante de operações simultâneas na página Operações. |
 
 Também é possível pesquisar em documentos, compactar com 7-Zip e acessar compartilhamentos de rede. O [manual](docs/MANUAL.pt-BR.md) explica os atalhos, programas opcionais e diferenças entre plataformas.
+
+## Novidades da 0.0.14
+
+No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do sistema, em blocos de 16 MiB. **Um arquivo de 4,3 GB copia em 0,93 s em vez de 1,76 s**, e excluir a cópia logo depois leva cerca de 1 ms em vez de 0,28 s, porque não sobra cache para descartar. Os arquivos menores seguem pelo caminho de antes: com muitos arquivos copiados em paralelo, o cache empatou ou ganhou.
+
+![Tempos de cópia e exclusão no Windows: GT Files 0.0.14, GT Files 0.0.13 e RustyFiles](docs/benchmark/v0.0.14/windows-pt.svg)
+
+| Cópia no Windows | 0.0.14 | 0.0.13 | [RustyFiles](https://github.com/gelenmedya/rustyfiles) |
+|---|---:|---:|---:|
+| 10.000 arquivos pequenos (40 MB) | 1,24 s | 1,22 s | 1,71 s |
+| 150 mídias (3,3 GB) | 0,32 s | 0,32 s | 0,49 s |
+| Um arquivo de 1,5 GB | **0,33 s** | 0,54 s | 0,34 s |
+| Um arquivo de 4,3 GB | **0,93 s** | 1,76 s | 1,37 s |
+
+Máquina virtual com Windows Server 2025, cópia dentro do mesmo disco virtual. Cada programa usou o próprio motor de cópia e de exclusão, sem a janela, em ordem alternada; mediana de 5 rodadas (9 nos dois arquivos grandes). As linhas de arquivos pequenos e de mídias não mudaram entre as versões; as diferenças estão dentro da variação entre rodadas. O RustyFiles foi compilado do código-fonte, no commit c1114dd, com o mesmo alvo MinGW-w64. Discos reais, HDs e pen drives não foram testados. [Dados brutos](docs/benchmark/v0.0.14/windows.csv)
 
 ## Novidades da 0.0.13
 
@@ -58,7 +73,7 @@ Em projetos com codificações mistas, prefira **Auto (UTF-8 → ISO-8859-1)**. 
 No Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Os comandos abaixo preservam o número da versão.
 
 ```bash
-git clone --branch v0.0.13 https://github.com/germanohs/gtfiles.git
+git clone --branch v0.0.14 https://github.com/germanohs/gtfiles.git
 cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
