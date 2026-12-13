@@ -133,15 +133,30 @@ pub fn build_ftf_line_segments(
     text: &str,
     matches: &[(usize, usize)],
 ) -> Vec<HighlightedSegment> {
+    let mut segments = Vec::new();
+    visit_ftf_line_segments(line_number, text, matches, |part, highlighted| {
+        segments.push(HighlightedSegment {
+            text: part.to_owned(),
+            highlighted,
+        });
+    });
+    segments
+}
+
+/// Emit borrowed slices directly to the renderer. Keep the same UTF-8 boundaries,
+/// clipping and match ordering as the owned API used by other callers.
+pub(crate) fn visit_ftf_line_segments(
+    line_number: u64,
+    text: &str,
+    matches: &[(usize, usize)],
+    mut emit: impl FnMut(&str, bool),
+) {
     let prefix = tf!(
         "    Linha {}: ",
         "    Line {}: ",
         format_integer(line_number)
     );
-    let mut segments = vec![HighlightedSegment {
-        text: prefix,
-        highlighted: false,
-    }];
+    emit(&prefix, false);
 
     let (win_start, win_end) = if text.len() <= MAX_DISPLAY_BYTES {
         (0, text.len())
@@ -156,10 +171,7 @@ pub fn build_ftf_line_segments(
     };
 
     if win_start > 0 {
-        segments.push(HighlightedSegment {
-            text: "…".to_string(),
-            highlighted: false,
-        });
+        emit("…", false);
     }
 
     let mut cursor = win_start;
@@ -180,16 +192,10 @@ pub fn build_ftf_line_segments(
         if seg_start > cursor
             && let Some(slice) = text.get(cursor..seg_start)
         {
-            segments.push(HighlightedSegment {
-                text: slice.to_string(),
-                highlighted: false,
-            });
+            emit(slice, false);
         }
         if let Some(slice) = text.get(seg_start..seg_end) {
-            segments.push(HighlightedSegment {
-                text: slice.to_string(),
-                highlighted: true,
-            });
+            emit(slice, true);
         }
         cursor = seg_end;
     }
@@ -197,20 +203,12 @@ pub fn build_ftf_line_segments(
     if cursor < win_end
         && let Some(slice) = text.get(cursor..win_end)
     {
-        segments.push(HighlightedSegment {
-            text: slice.to_string(),
-            highlighted: false,
-        });
+        emit(slice, false);
     }
 
     if win_end < text.len() {
-        segments.push(HighlightedSegment {
-            text: "…".to_string(),
-            highlighted: false,
-        });
+        emit("…", false);
     }
-
-    segments
 }
 
 /// Flattens a slice of `(full_path, content_matches)` entries into virtualizable `SearchResultRow`s.
@@ -253,6 +251,26 @@ pub fn flatten_search_result_rows(
 #[cfg(test)]
 mod virtual_rows {
     use super::*;
+
+    #[test]
+    fn borrowed_segments_clip_utf8_and_overlapping_matches() {
+        let prefix = "á".repeat(MAX_DISPLAY_BYTES);
+        let start = prefix.len();
+        let text = format!("{prefix}ação{prefix}");
+        let mut shown = String::new();
+        let mut marked = String::new();
+        visit_ftf_line_segments(12, &text, &[(start, start + 4), (start + 3, start + 6)],
+            |part, highlighted| {
+                shown.push_str(part);
+                if highlighted {
+                    marked.push_str(part);
+                }
+            },
+        );
+        assert_eq!(marked, "ação");
+        assert_eq!(shown.matches('…').count(), 2);
+        assert!(shown.ends_with('…'));
+    }
 
     fn item(path: &str, shown: usize) -> ExplorerItem {
         ExplorerItem {
