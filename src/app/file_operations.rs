@@ -851,6 +851,11 @@ impl FileOperationService {
             plan.files.splice(0..0, large);
         }
 
+        #[cfg(target_os = "linux")]
+        let preferred = (btrfs_dest && same_volume && workers > 1 && plan.files.len() >= 4096)
+            .then(crate::platform::linux::copy_affinity::performance_cpus)
+            .flatten();
+
         // Um arquivo por vez: com a ordem por pasta, cada thread ainda pega arquivos vizinhos da mesma
         // pasta (medido: lotes de 16 ou 64 não mudaram o tempo).
         for_each_batched(
@@ -862,14 +867,17 @@ impl FileOperationService {
             || {
                 #[cfg(target_os = "linux")]
                 {
+                    let affinity = preferred.as_deref().and_then(|cpus| {
+                        crate::platform::linux::copy_affinity::prefer(cpus, workers)
+                    });
                     let mut copier = LinuxNativeCopier::new();
                     copier.parallel_ranges = plan.files.len() == 1 && workers > 1;
-                    copier
+                    (copier, affinity)
                 }
                 #[cfg(not(target_os = "linux"))]
-                LinuxNativeCopier::new()
+                (LinuxNativeCopier::new(), ())
             },
-            |copier, file| {
+            |(copier, _affinity), file| {
                 metrics.current(&file.source.to_string_lossy());
                 let mut written: u64 = 0;
                 let copy_res = copy_planned_file(file, copier, cancel, &mut |delta| {

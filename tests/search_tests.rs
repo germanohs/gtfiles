@@ -232,3 +232,51 @@ fn mapped_file_survives_truncation() {
     assert_eq!(map.bytes().len(), 4 * KIB);
     assert!(!map.faulted());
 }
+
+#[test]
+fn quick_preview_reuses_first_span_without_losing_other_words() {
+    let cancel = CancelToken::new();
+    let mut worker = FindTextContentWorker::with_options(
+        "ação", false, true, ContentEncoding::Automatic,
+    ).unwrap();
+    let hits = worker.search_text(
+        "antes\r\nreação AÇÃO ação!\r\nsem\nação\naçãoX\nação ação\n", &cancel,
+    ).unwrap();
+    assert_eq!(hits.matching_lines, 3);
+    assert_eq!(hits.lines.iter().map(|l| l.line_number).collect::<Vec<_>>(), [2, 4, 6]);
+    for (line, expected) in hits.lines.iter().zip([2, 1, 2]) {
+        assert_eq!(line.matches.len(), expected);
+        for &(s, e) in &line.matches {
+            assert_eq!(line.text[s..e].to_lowercase(), "ação");
+        }
+    }
+}
+
+#[test]
+fn parallel_hit_shards_preserve_names_counts_and_progress() {
+    use std::sync::{Arc, Mutex};
+    let tmp = TempDir::new().unwrap();
+    for n in 0..512 {
+        fs::write(tmp.path().join(format!("ação-{n}.p")), "no-undo no-undo\nNO-UNDO\n").unwrap();
+    }
+    let latest = Arc::new(Mutex::new(None));
+    let sink = latest.clone();
+    let req = SearchRequest {
+        contents_query: "no-undo".into(),
+        content_workers: 32,
+        ..Default::default()
+    };
+    let result = FileSearchService::search(tmp.path(), &req, CancelToken::new(),
+        Some(move |p| *sink.lock().unwrap() = Some(p))).unwrap();
+    let progress = latest.lock().unwrap().take().unwrap();
+    assert_eq!(progress.found_files, 512);
+    assert_eq!(progress.matching_lines, 1024);
+    assert_eq!(result.matching_lines, 1024);
+    let mut names = std::collections::HashSet::new();
+    for file in result.files {
+        assert_eq!(file.full_path.file_name().unwrap().to_str().unwrap(), file.name);
+        assert!(names.insert(file.name));
+        assert_eq!(file.content_matches.unwrap().lines[0].matches, [(0, 7), (8, 15)]);
+    }
+    assert_eq!(names.len(), 512);
+}

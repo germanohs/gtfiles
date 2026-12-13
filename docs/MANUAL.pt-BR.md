@@ -4,7 +4,7 @@
 
 GT Files é um gerenciador de arquivos para Windows e Linux (Wayland e X11) escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
 
-Este manual descreve a versão 0.0.11.
+Este manual descreve a versão 0.0.13.
 
 ## Sumário
 
@@ -198,6 +198,8 @@ Há três perfis prontos:
 - **NVMe máximo**: scanners e workers no limite do processador.
 
 Os valores configurados são limites. Novos trabalhos dividem os recursos com operações já em curso. No Btrfs, a cópia usa até quatro workers no mesmo volume ou oito entre volumes. A exclusão usa até dois.
+
+Em processadores híbridos que o Linux identifica por `cpu_core`, a partir de 4.096 arquivos no mesmo volume Btrfs, o GT Files tenta usar os núcleos de desempenho para os trabalhadores da cópia em paralelo. A varredura e as outras operações continuam com a afinidade normal. Se o sistema não expõe a topologia ou restringe os núcleos disponíveis, a cópia continua com a afinidade permitida. Para comparar o comportamento sem essa preferência, inicie com `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
 
 O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz testes medidos de cópia e de exclusão, comparados com o Dolphin, o Nautilus, o `cp`, o `rsync` e o `rm`.
 

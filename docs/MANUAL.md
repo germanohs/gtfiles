@@ -4,7 +4,7 @@
 
 GT Files is a file manager for Windows and Linux (Wayland and X11) written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
-This manual describes version 0.0.11.
+This manual describes version 0.0.13.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -200,6 +200,8 @@ There are three presets:
 - **NVMe max**: scanners and workers at the limit of the processor.
 
 Thread settings are upper bounds. New jobs share resources with active operations. Btrfs copies use up to four workers on the same volume or eight across volumes. Deletion uses up to two.
+
+For parallel copies of at least 4,096 files on the same Btrfs volume, GT Files prefers performance cores on hybrid Linux systems that expose `cpu_core`. This applies only to copy workers. Scanning and other operations keep their normal CPU affinity. If the topology is unavailable or the allowed CPU set is too small, workers keep their inherited affinity. To disable this preference run `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
 
 The file [benchmark/README.md](benchmark/README.md) has measured copy and delete tests, compared with Dolphin, Nautilus, `cp`, `rsync` and `rm`.
 

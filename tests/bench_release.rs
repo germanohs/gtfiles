@@ -29,7 +29,16 @@ fn release_comparison() {
         show_hidden: true,
         ..Default::default()
     };
+    if let Ok(workers) = env::var("GT_BENCH_WORKERS") {
+        req.content_workers = workers.parse().unwrap();
+    }
     match mode.as_str() {
+        "frequent" => {
+            req.name_query = "*.*".into();
+            req.contents_query = "no-undo".into();
+            req.show_hidden = false;
+            req.content_encoding = gt_files::search_query::ContentEncoding::AutoUtf8OrLatin1;
+        }
         "literal" => req.contents_query = "cod-estabel".into(),
         "flex" => {
             req.contents_query = "cod-estabel".into();

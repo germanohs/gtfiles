@@ -1,6 +1,59 @@
-# Teste de desempenho: GT Files × outros programas
+# GT Files 0.0.13 · Desempenho
 
-[English](README.md) | **Português**
+[English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório técnico](../RELEASE-0.0.13.md)
+
+Linux com Intel Core i9-14900HX e Samsung 9100 PRO. Oito rodadas por versão após aquecimento, em ordem alternada. A cópia no mesmo volume Btrfs pode usar reflink. A pesquisa usou 32 leitores, sem índice. As pequenas diferenças de busca variaram entre rodadas.
+
+![Tempos de cópia e pesquisa no Linux](v0.0.13/tempos.png)
+
+| Operação | 0.0.12 | 0.0.13 | Variação de tempo | Vitórias da 0.0.13 |
+|---|---:|---:|---:|---:|
+| Cópia de 123.966 arquivos | 1.401,61 ms | 1.185,77 ms | -15,4% | 7/8 |
+| Busca por “no-undo” | 267,62 ms | 260,67 ms | -2,6% | 4/8 |
+| “cod-estabel” · UTF-8 ou Latin-1 | 222,80 ms | 203,06 ms | -8,9% | 5/8 |
+| “cod-estabel” · modo automático estrito | 73,93 ms | 72,89 ms | -1,4% | 5/8 |
+
+Em projetos com codificações mistas, prefira **Auto (UTF-8 → ISO-8859-1)**. A busca por `cod-estabel` encontrou 176.824 linhas nesse modo e 9.902 no estrito. Compare os tempos dentro do mesmo modo.
+
+[CSV](v0.0.13/medicoes.csv) · [Latin-1](v0.0.13/flex.csv)
+
+## Cópia no mesmo volume
+
+![GT Files × GNU cp](v0.0.13/copia.png)
+
+O teste de 3,61 GB inclui 123.966 arquivos. Conferimos as cópias de aquecimento com SHA-256. A taxa mede cópias lógicas e exclui gravações posteriores do sistema.
+
+[GNU cp · ripgrep](v0.0.13/references.csv) · [CPU](v0.0.13/tune.csv) · [Threads](v0.0.13/sweep.csv)
+
+## Busca de conteúdo
+
+![Escalonamento da busca](v0.0.13/leitores.png)
+
+Esta série independente usou o modo estrito para `cod-estabel` e o flexível para `no-undo`. A segunda busca retornou 1.997.187 linhas em 94.766 arquivos, com prévias. Ajuste o número de leitores em Datas e threads. [CSV](v0.0.13/readers.csv)
+
+## Medições do SSD
+
+![Samsung 9100 PRO · fio](v0.0.13/iops.png)
+
+As leituras aleatórias sintéticas de 4 KiB medem o SSD separadamente do GT Files. Com fila de 16 por leitor, passar de 16 para 32 leitores elevou os IOPS em 1,2% e a média do p99 de 650 para 5.833 microssegundos. [CSV](v0.0.13/iops.csv)
+
+## Testes históricos
+
+[0.0.12 · Linux](../RELEASE-0.0.12.md) · [0.0.11 · Linux](../RELEASE-0.0.11.md)
+
+<details>
+<summary>Windows · GT Files 0.0.11 × RustyFiles</summary>
+
+GT Files 0.0.11 e RustyFiles c1114dd em uma VM Windows Server 2025. Cada motor executou três rodadas no mesmo disco virtual. A exclusão removeu a cópia de teste de forma permanente.
+
+![Windows · GT Files 0.0.11 × RustyFiles](windows-contra-rustyfiles.svg)
+
+[CSV](dados/windows-0.0.11-rustyfiles.csv) · [RustyFiles](https://github.com/gelenmedya/rustyfiles)
+
+</details>
+
+<details>
+<summary>Gráficos anteriores de Linux e Windows, scripts e dados brutos</summary>
 
 ## Desempenho no Linux · 0.0.10 × 0.0.11
 
@@ -390,3 +443,5 @@ Série de exclusão (cada rodada exclui uma cópia nova feita em `target/bench/c
 ```bash
 MODO=exclusao dbus-run-session -- scripts/benchmark-outros.sh /caminho/da/pasta . 3
 ```
+
+</details>

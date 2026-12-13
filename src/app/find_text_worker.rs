@@ -242,7 +242,17 @@ impl NeedleMatcher {
     /// Retorna todas as ocorrências não sobrepostas `(start, end)` em `haystack`.
     fn find_all(&self, haystack: &str, whole_word: bool) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
-        let mut offset = 0usize;
+        self.append_matches(haystack, whole_word, 0, &mut out);
+        out
+    }
+
+    fn append_matches(
+        &self,
+        haystack: &str,
+        whole_word: bool,
+        mut offset: usize,
+        out: &mut Vec<(usize, usize)>,
+    ) {
         while offset < haystack.len() {
             let sub = &haystack[offset..];
             let Some((rel_s, rel_e)) = self.find_first_bounded(sub, false, false) else {
@@ -258,7 +268,6 @@ impl NeedleMatcher {
                 offset = abs_s + step;
             }
         }
-        out
     }
 }
 
@@ -753,27 +762,24 @@ impl FindTextContentWorker {
                         }
                         break;
                     }
-                    Some((hit_start, _)) => {
+                    Some((hit_start, hit_end)) => {
+                        let mut line_start = 0;
                         if let Some(prev_nl) =
                             memchr::memrchr2(b'\r', b'\n', &bytes[..hit_start])
                         {
                             self.line_number += count_line_breaks(&bytes[..=prev_nl]);
-                            slice = &slice[prev_nl + 1..];
+                            line_start = prev_nl + 1;
+                            slice = &slice[line_start..];
                             bytes = &bytes[prev_nl + 1..];
                         }
                         match memchr::memchr2(b'\r', b'\n', bytes) {
                             Some(term) => {
                                 let line_slice = &slice[..term];
-                                if !self.whole_word
-                                    || self
-                                        .matcher
-                                        .find_first_bounded(line_slice, true, false)
-                                        .is_some()
-                                {
-                                    self.record_complete_fast_line(line_slice);
-                                } else {
-                                    self.line_number += 1;
-                                }
+                                // Literal needles cannot contain CR/LF. The match and its
+                                // word boundaries were already verified on the full block.
+                                self.record_complete_fast_line(
+                                    line_slice, hit_start - line_start, hit_end - line_start,
+                                );
                                 let sep = bytes[term];
                                 let mut next = term + 1;
                                 if sep == b'\r' {
@@ -848,17 +854,25 @@ impl FindTextContentWorker {
         }
     }
 
-    fn record_complete_fast_line(&mut self, line: &str) {
+    fn record_complete_fast_line(&mut self, line: &str, hit_start: usize, hit_end: usize) {
         self.matching_lines += 1;
         self.line_number += 1;
         if self.lines.len() >= MAX_PREVIEW_LINES {
             self.truncated = true;
             return;
         }
-        let Some((hit_start, _)) = self.matcher.find_first_bounded(line, self.whole_word, false)
-        else {
+        // Bytes upper-bound the character count. Common short lines need
+        // neither a character walk nor a temporary preview or second scan.
+        if hit_start <= PREVIEW_CONTEXT && line.len() <= MAX_PREVIEW_CHARACTERS {
+            let mut matches = vec![(hit_start, hit_end)];
+            self.matcher.append_matches(line, self.whole_word, hit_end, &mut matches);
+            self.lines.push(ContentMatchLine {
+                line_number: self.line_number - 1,
+                text: line.to_owned(),
+                matches,
+            });
             return;
-        };
+        }
         let prefix = &line[..hit_start];
         let prefix_chars = count_utf8_chars(prefix);
         let skip_chars = prefix_chars.saturating_sub(PREVIEW_CONTEXT);

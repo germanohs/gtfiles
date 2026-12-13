@@ -1,6 +1,59 @@
-# Benchmark: GT Files against other programs
+# GT Files 0.0.13 · Benchmarks
 
-**English** | [Português](README.pt-BR.md)
+**English** · [Português](README.pt-BR.md) · [GT Files](../../README.md) · [Technical report in Portuguese](../RELEASE-0.0.13.md)
+
+Linux on an Intel Core i9-14900HX with a Samsung 9100 PRO. Eight runs per version after warm-up, with alternating order. Copying within Btrfs can use reflinks. Search used 32 readers without an index. The small search differences varied across runs.
+
+![Copy and search times on Linux](v0.0.13/times.png)
+
+| Operation | 0.0.12 | 0.0.13 | Time change | Faster runs in 0.0.13 |
+|---|---:|---:|---:|---:|
+| Copy 123,966 files | 1,401.61 ms | 1,185.77 ms | -15.4% | 7/8 |
+| Search for “no-undo” | 267.62 ms | 260.67 ms | -2.6% | 4/8 |
+| “cod-estabel” · UTF-8 or Latin-1 | 222.80 ms | 203.06 ms | -8.9% | 5/8 |
+| “cod-estabel” · strict auto detection | 73.93 ms | 72.89 ms | -1.4% | 5/8 |
+
+For mixed encodings, use **Auto (UTF-8 → ISO-8859-1)**. It found 176,824 lines for `cod-estabel` versus 9,902 in strict mode. Compare times within the same mode.
+
+[CSV](v0.0.13/medicoes.csv) · [Latin-1](v0.0.13/flex.csv)
+
+## Same-volume copy
+
+![GT Files × GNU cp](v0.0.13/copy.png)
+
+The 3.61 GB test includes 123,966 files. The warm-up copies were verified with SHA-256. File rates measure logical copies and exclude background disk flushes.
+
+[GNU cp · ripgrep](v0.0.13/references.csv) · [CPU](v0.0.13/tune.csv) · [Threads](v0.0.13/sweep.csv)
+
+## Content search
+
+![Search scaling](v0.0.13/readers.png)
+
+This separate test used strict mode for `cod-estabel` and flexible encoding for `no-undo`. The latter returned 1,997,187 matching lines in 94,766 files. Results include previews. The reader count can be changed under Dates and threads. [CSV](v0.0.13/readers.csv)
+
+## SSD measurements
+
+![Samsung 9100 PRO · fio](v0.0.13/iops-en.png)
+
+These synthetic 4 KiB random reads measure the SSD separately from GT Files. At queue depth 16 per reader, moving from 16 to 32 readers increased IOPS by 1.2% and raised mean p99 latency from 650 to 5,833 microseconds. [CSV](v0.0.13/iops.csv)
+
+## Historical tests
+
+[0.0.12 · Linux](../RELEASE-0.0.12.md) · [0.0.11 · Linux](../RELEASE-0.0.11.md)
+
+<details>
+<summary>Windows · GT Files 0.0.11 × RustyFiles</summary>
+
+Windows Server 2025 VM, GT Files 0.0.11 and RustyFiles c1114dd. Each engine ran three times on the same virtual disk. The delete test permanently removed the test copy.
+
+![Windows · GT Files 0.0.11 × RustyFiles](windows-vs-rustyfiles.svg)
+
+[CSV](dados/windows-0.0.11-rustyfiles.csv) · [RustyFiles](https://github.com/gelenmedya/rustyfiles)
+
+</details>
+
+<details>
+<summary>Earlier Linux and Windows charts, scripts and raw data</summary>
 
 ## Linux performance · 0.0.10 vs 0.0.11
 
@@ -390,3 +443,5 @@ Delete series (each run deletes a fresh copy made in `target/bench/copia/`):
 ```bash
 MODO=exclusao dbus-run-session -- scripts/benchmark-outros.sh /path/to/folder . 3
 ```
+
+</details>
