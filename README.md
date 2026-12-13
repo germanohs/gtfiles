@@ -139,6 +139,20 @@ The Windows version (0.0.4) was measured on December 9, 2026 in a Windows Server
 
 On the virtual disk GT Files copied 7.9 times faster than File Explorer and 1.8 times faster than the fastest `robocopy`. In the shared folder the folder itself sets the pace (every file goes through the VM sharing layer), so the programs end up close: File Explorer copied 6% faster than GT Files, GT Files and `rd` tied on delete, and File Explorer took 8.6 minutes to delete, 13.6 times longer. With four 2 GiB files all programs finish within 1.75 to 2.5 s on either disk. The numbers, the method and the limits are in the [benchmark record](docs/benchmark/README.md#gt-files-004-on-windows-december-9-2026).
 
+#### Against RustyFiles (0.0.11, December 13, 2026)
+
+[RustyFiles](https://github.com/gelenmedya/rustyfiles) is another file manager written in Rust, for Windows and macOS (its Linux version does not run yet). GT Files 0.0.11 and RustyFiles were measured on the three sets of files that RustyFiles' own README uses, in the same Windows Server 2025 virtual machine, copying within the virtual disk (C:) and then deleting the copy for good. Each program ran its own copy and delete engine, without the window, and the two took turns in each of the 3 runs:
+
+![Time to copy and delete on Windows, GT Files 0.0.11 against RustyFiles: 10,000 small files copied in 1.24 s against 1.84 s, 150 media files in 1.08 s against 1.13 s, one 4.3 GB file in 2.13 s against 1.94 s](docs/benchmark/windows-vs-rustyfiles.svg)
+
+| Files | Copy, GT Files | Copy, RustyFiles | Delete, GT Files | Delete, RustyFiles |
+|---|---:|---:|---:|---:|
+| 10,000 small files (40 MB) | **1.24 s** | 1.84 s | 0.34 s | **0.33 s** |
+| 150 media files (3.3 GB) | **1.08 s** | 1.13 s | 0.21 s | **0.19 s** |
+| One 4.3 GB file | 2.13 s | **1.94 s** | 0.30 s | **0.26 s** |
+
+GT Files copied the small files 1.5 times faster, the two tied on the media files, and RustyFiles was 9% faster on the single large file and 10 to 40 ms faster on every delete. These numbers compare the two programs with each other, not with the ones in RustyFiles' README: there the copy went from one SSD to another and the delete sent the files to the Recycle Bin, which GT Files does not have. RustyFiles was built from its source code at commit c1114dd with the `x86_64-pc-windows-gnu` target, like GT Files; its official package is built with MSVC. Opening folders was not compared. The raw numbers are in [`docs/benchmark/dados/windows-0.0.11-rustyfiles.csv`](docs/benchmark/dados/windows-0.0.11-rustyfiles.csv).
+
 ### The December 8 series (version 0.0.3, Linux)
 
 

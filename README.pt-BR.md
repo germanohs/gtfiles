@@ -139,6 +139,20 @@ A versão para Windows (0.0.4) foi medida em 09/12/2026 numa máquina virtual co
 
 No disco virtual o GT Files copiou 7,9 vezes mais rápido que o Explorador e 1,8 vez mais rápido que o `robocopy` mais rápido. Na pasta compartilhada é a própria pasta que dita o ritmo (cada arquivo passa pela camada de compartilhamento da VM), então os programas ficam próximos: o Explorador copiou 6% mais rápido que o GT Files, o GT Files e o `rd` empataram na exclusão, e o Explorador levou 8,6 minutos para excluir, 13,6 vezes mais. Com quatro arquivos de 2 GiB todos terminam entre 1,75 e 2,5 s nos dois discos. Os números, o método e os limites estão no [registro do teste](docs/benchmark/README.pt-BR.md#gt-files-004-no-windows-09122026).
 
+#### Contra o RustyFiles (0.0.11, 13/12/2026)
+
+O [RustyFiles](https://github.com/gelenmedya/rustyfiles) é outro gerenciador de arquivos escrito em Rust, para Windows e macOS (a versão para Linux ainda não roda). O GT Files 0.0.11 e o RustyFiles foram medidos com as três massas de arquivos que o próprio README do RustyFiles usa, na mesma máquina virtual com Windows Server 2025, copiando dentro do disco virtual (C:) e depois excluindo a cópia de vez. Cada programa usou o próprio motor de cópia e de exclusão, sem a janela, e os dois se revezaram em cada uma das 3 rodadas:
+
+![Tempo para copiar e excluir no Windows, GT Files 0.0.11 contra RustyFiles: 10.000 arquivos pequenos copiados em 1,24 s contra 1,84 s, 150 mídias em 1,08 s contra 1,13 s, um arquivo de 4,3 GB em 2,13 s contra 1,94 s](docs/benchmark/windows-contra-rustyfiles.svg)
+
+| Arquivos | Cópia, GT Files | Cópia, RustyFiles | Exclusão, GT Files | Exclusão, RustyFiles |
+|---|---:|---:|---:|---:|
+| 10.000 arquivos pequenos (40 MB) | **1,24 s** | 1,84 s | 0,34 s | **0,33 s** |
+| 150 mídias (3,3 GB) | **1,08 s** | 1,13 s | 0,21 s | **0,19 s** |
+| Um arquivo de 4,3 GB | 2,13 s | **1,94 s** | 0,30 s | **0,26 s** |
+
+O GT Files copiou os arquivos pequenos 1,5 vez mais rápido, os dois empataram nas mídias, e o RustyFiles foi 9% mais rápido no arquivo único grande e de 10 a 40 ms mais rápido em todas as exclusões. Os números comparam os dois programas entre si, não com os do README do RustyFiles: lá a cópia foi de um SSD para outro e a exclusão mandou os arquivos para a Lixeira, que o GT Files não tem. O RustyFiles foi compilado do código-fonte, no commit c1114dd, com o alvo `x86_64-pc-windows-gnu`, como o GT Files; o pacote oficial dele é compilado com MSVC. A abertura de pastas não foi comparada. Os números brutos estão em [`docs/benchmark/dados/windows-0.0.11-rustyfiles.csv`](docs/benchmark/dados/windows-0.0.11-rustyfiles.csv).
+
 ### A série de 08/12 (versão 0.0.3, Linux)
 
 A mesma pasta, copiada e depois excluída em 08/12/2026 com o GT Files 0.0.3 e outros programas (mesmo disco, com clonagem, mediana de 3 rodadas, toda cópia conferida):
