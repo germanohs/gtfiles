@@ -19,25 +19,36 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use uuid::Uuid;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-    FILE_OPEN_REPARSE_POINT, FILE_SEQUENTIAL_ONLY,
+    FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE,
+    FILE_NO_INTERMEDIATE_BUFFERING, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SEQUENTIAL_ONLY,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FileStreamInfo, GetDriveTypeW, GetFileInformationByHandleEx, MoveFileExW, DELETE,
     FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAG_SEQUENTIAL_SCAN, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO, FILE_TRAVERSE,
-    FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, SYNCHRONIZE,
+    FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
+    FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO,
+    FILE_TRAVERSE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, ReOpenFile, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE};
 
 const BUF_SIZE: usize = 1024 * 1024; // 1 MiB, reaproveitado por thread
+/// A partir deste tamanho o arquivo é lido e gravado sem passar pelo cache do Windows, em blocos
+/// grandes. Num arquivo enorme a cópia fica numa thread só, e o cache passa a atrasar: copia cada
+/// byte duas vezes na memória e, quando enche, segura a gravação. Medido na VM com um arquivo de
+/// 4,3 GB no mesmo disco: 0,94 s sem cache contra 1,82 s com cache e 1,31 s do `CopyFile2`.
+/// Com muitos arquivos de 100 MiB copiados em paralelo o cache absorve a gravação, e sem ele a
+/// cópia não ganhou nada e às vezes perdeu (40 arquivos: 0,65 a 0,93 s com cache, 0,89 s sem).
+/// Por isso o limite fica alto: 1,5 GB copiou em 0,32 s contra 0,58 s.
+const UNBUFFERED_MIN: u64 = 1024 * 1024 * 1024;
+const UNBUFFERED_BLOCK: usize = 16 * 1024 * 1024;
+/// Sem cache, endereço, posição e tamanho de cada leitura e gravação são múltiplos do setor.
+const SECTOR: usize = 4096;
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 const DIR_ACCESS: u32 = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES;
 /// Atributos que a cópia leva da origem.
@@ -67,6 +78,8 @@ pub struct WindowsNativeCopier {
     direct: Option<bool>,
     /// Bloco da listagem de fluxos alternativos, reaproveitado de um arquivo para o outro.
     streams: Vec<u64>,
+    /// Bloco da cópia sem cache; só existe depois do primeiro arquivo grande.
+    big: Vec<u8>,
 }
 
 /// Arquivo novo e completo que ainda não vale: se não for publicado (`publish_tmpfile`), some ao
@@ -106,7 +119,7 @@ fn create_in(dir: &File, name: &[u16], len: u64, share: u32, options: u32) -> io
 
 impl WindowsNativeCopier {
     pub fn new() -> Self {
-        Self { buffer: vec![0u8; BUF_SIZE], dest_dir: None, dest_dir_path: PathBuf::new(), direct: None, streams: vec![0u64; 128] }
+        Self { buffer: vec![0u8; BUF_SIZE], dest_dir: None, dest_dir_path: PathBuf::new(), direct: None, streams: vec![0u64; 128], big: Vec::new() }
     }
 
     pub fn tmpfile_enabled(&self) -> bool {
@@ -178,6 +191,14 @@ impl WindowsNativeCopier {
             self.direct = Some(nt::set_delete_on_close(&file, false).is_ok());
             drop(UnnamedFile { file, direct: true, published: Cell::new(false) });
         }
+        if self.direct == Some(true) && src_meta.len >= UNBUFFERED_MIN {
+            match self.copy_unbuffered(src_file, src_meta, dir, name, cancel, on_written) {
+                Ok(Some(file)) => return Ok(Some(file)),
+                // Aqui não dá para copiar sem cache: segue o caminho de sempre, do começo.
+                Ok(None) => {}
+                Err(err) => return Err(err),
+            }
+        }
         let mut unnamed = None;
         if self.direct == Some(true) {
             // Sem compartilhamento: até a cópia terminar, nenhum outro programa abre o arquivo.
@@ -236,6 +257,91 @@ impl WindowsNativeCopier {
             total += read as u64;
             on_written(read as u64)?;
         }
+        self.finish(src_file, src_meta, dst_file, cancel)
+    }
+
+    /// Cópia sem cache de um arquivo grande para dentro de `dir`. `Ok(None)`: este disco ou esta
+    /// origem não aceita (setor maior que 4 KiB, sistema de arquivos sem suporte); nada ficou para
+    /// trás e nenhum progresso foi contado, então o caminho com cache pode começar do zero.
+    fn copy_unbuffered<F>(
+        &mut self,
+        src_file: &File,
+        src_meta: &FileSnapshot,
+        dir: &File,
+        name: &OsStr,
+        cancel: &CancelToken,
+        on_written: &mut F,
+    ) -> io::Result<Option<UnnamedFile>>
+    where
+        F: FnMut(u64) -> Result<(), io::Error>,
+    {
+        // O mesmo arquivo já aberto e conferido, por um segundo identificador sem cache.
+        let raw = unsafe { ReOpenFile(src_file.as_raw_handle(), FILE_READ_DATA | SYNCHRONIZE, FILE_SHARE_READ, FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN) };
+        if raw.is_null() || raw as isize == -1 {
+            return Ok(None);
+        }
+        let mut src = unsafe { File::from_raw_handle(raw) };
+        let options = FILE_DELETE_ON_CLOSE | FILE_NO_INTERMEDIATE_BUFFERING;
+        let unnamed = match create_in(dir, &simple_name(name)?, src_meta.len, 0, options) {
+            Ok(file) => UnnamedFile { file, direct: true, published: Cell::new(false) },
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Err(err),
+            Err(_) => return Ok(None),
+        };
+        if self.big.is_empty() {
+            self.big = vec![0u8; UNBUFFERED_BLOCK + SECTOR];
+        }
+        let start = self.big.as_ptr().align_offset(SECTOR);
+        let block = &mut self.big[start..start + UNBUFFERED_BLOCK];
+        let mut dst = &unnamed.file;
+        let mut total = 0u64;
+        while total < src_meta.len {
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
+            let expected = (src_meta.len - total).min(UNBUFFERED_BLOCK as u64) as usize;
+            let padded = expected.next_multiple_of(SECTOR);
+            let io = (|| {
+                let mut read = 0;
+                // Sem cache, só a leitura que chega ao fim do arquivo vem menor que o pedido.
+                while read < expected {
+                    match src.read(&mut block[read..padded]) {
+                        Ok(0) => break,
+                        Ok(n) => read += n,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                        Err(e) => return Err(e),
+                    }
+                    if !read.is_multiple_of(SECTOR) {
+                        break;
+                    }
+                }
+                if read < expected {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        t!("O arquivo foi truncado durante a cópia.", "The file was truncated during the copy."),
+                    ));
+                }
+                // O último bloco vai arredondado até o setor; o tamanho certo é acertado no fim.
+                block[expected..padded].fill(0);
+                dst.write_all(&block[..padded])
+            })();
+            match io {
+                Ok(()) => {}
+                // Falhou logo no primeiro bloco (disco que quer outro alinhamento, pasta compactada):
+                // ainda dá para recomeçar pelo caminho com cache, que dá a mensagem certa se o
+                // problema for outro.
+                Err(_) if total == 0 => return Ok(None),
+                Err(err) => return Err(err),
+            }
+            total += expected as u64;
+            on_written(expected as u64)?;
+        }
+        unnamed.file.set_len(src_meta.len)?;
+        self.finish(src_file, src_meta, &unnamed.file, cancel)?;
+        Ok(Some(unnamed))
+    }
+
+    /// Fluxos alternativos, datas e atributos de `src_file` para `dst_file`, já com o conteúdo.
+    fn finish(&mut self, src_file: &File, src_meta: &FileSnapshot, dst_file: &File, cancel: &CancelToken) -> io::Result<()> {
         // Um arquivo que cresceu no meio é pego por quem chama, que confere o tamanho de novo no
         // identificador da origem depois da cópia (`validate_open_source`).
         if cancel.is_cancelled() {
@@ -633,6 +739,38 @@ mod tests {
         // Uma data anterior a 1970 não vira 1970.
         let old = unix_to_filetime(-150_000_000, 123_456_700);
         assert_eq!(windows_filetime_to_unix(old as u64), (-150_000_000, 123_456_700));
+    }
+
+    #[test]
+    fn large_files_are_copied_without_the_cache() {
+        let base = std::env::temp_dir().join(format!("gt-copier-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(base.join("dest")).unwrap();
+        let src = base.join("grande.bin");
+        // Dois blocos, e o último não fecha um setor.
+        let data: Vec<u8> = (0..UNBUFFERED_BLOCK + 5000).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&src, &data).unwrap();
+        std::fs::write(format!("{}:marca", src.display()), b"veio de fora").unwrap();
+        let snapshot = FileSnapshot::from_metadata(&std::fs::symlink_metadata(&src).unwrap());
+        let dest = open_dir_no_symlinks(&base.join("dest")).unwrap().unwrap();
+        let src_file = open_source_guarded(&src, &snapshot).unwrap();
+        let mut written = 0u64;
+        let file = WindowsNativeCopier::new()
+            .copy_unbuffered(&src_file, &snapshot, &dest, OsStr::new("copia.bin"), &CancelToken::default(), &mut |n| {
+                written += n;
+                Ok(())
+            })
+            .unwrap()
+            .expect("NTFS aceita a cópia sem cache");
+        publish_tmpfile(&file, &dest, OsStr::new("copia.bin")).unwrap();
+        drop(file);
+        let copy = base.join("dest").join("copia.bin");
+        assert_eq!(written, data.len() as u64);
+        assert!(std::fs::read(&copy).unwrap() == data, "conteúdo diferente");
+        assert_eq!(std::fs::read(format!("{}:marca", copy.display())).unwrap(), b"veio de fora");
+        let modified = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
+        assert_eq!(modified(&copy), modified(&src));
+        drop((src_file, dest));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
