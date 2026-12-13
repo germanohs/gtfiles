@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+pub(crate) mod copy_affinity;
 pub mod copier;
 pub mod desktop;
 pub mod elevation;
