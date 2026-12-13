@@ -6,6 +6,8 @@ mod dragdrop;
 mod filelist;
 pub(crate) mod icons;
 mod modals;
+#[cfg(target_os = "linux")]
+mod native_drag;
 mod pages;
 mod share;
 mod sidebar;

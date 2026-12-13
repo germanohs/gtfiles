@@ -47,6 +47,18 @@ impl GtApp {
     pub fn search_page(&mut self, ui: &mut egui::Ui) {
         page_fixed(ui, t!("Pesquisa", "Search"), |ui| {
             let mut start: Option<SearchRequest> = None;
+            // O TextEdit devolve o foco ao processar Enter. Capture antes e
+            // limite o atalho aos critérios, evitando os botões e os resultados.
+            let enter = self.modal.is_none()
+                && !egui::Popup::is_any_open(ui.ctx())
+                && ui.input(|i| i.events.iter().any(|e| matches!(e,
+                    egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, .. }
+                )));
+            let focused = if enter {
+                ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id))
+            } else {
+                None
+            };
             let cur = self.ctrl.state.current_path.clone();
             ui.label(caption(tf!("Em {}", "In {}", cur.display())));
             ui.add_space(SP_S);
@@ -127,9 +139,12 @@ impl GtApp {
                         ui.label(body(tf!("{} threads de leitura", "{} reader threads", f.workers)));
                     });
                 });
+                let submit = focused.is_some_and(|field| {
+                    field.layer_id == ui.layer_id() && ui.min_rect().contains(field.rect.center())
+                });
                 ui.add_space(SP_M);
                 ui.horizontal_wrapped(|ui| {
-                    if button(ui, BtnKind::Accent, Some(icon::MAGNIFYING_GLASS), t!("Pesquisar", "Search")).clicked() {
+                    if button(ui, BtnKind::Accent, Some(icon::MAGNIFYING_GLASS), t!("Pesquisar", "Search")).clicked() || submit {
                         match f.to_request() {
                             Ok(req) if req.has_criteria() => start = Some(req),
                             Ok(_) => f.error = Some(t!("Informe um nome, um conteúdo ou uma data.", "Enter a name, a content or a date.").into()),
@@ -220,7 +235,7 @@ impl GtApp {
         match transfer {
             Some(ResultTransfer::Copy(path)) => self.put_paths_on_clipboard(vec![path], false),
             Some(ResultTransfer::Path(path)) => self.copy_path_text(ui.ctx(), &[path]),
-            Some(ResultTransfer::Drag(path)) => self.drag_to_app(&[path]),
+            Some(ResultTransfer::Drag(path)) => self.begin_path_drag(vec![path]),
             None => {}
         }
         if let Some(f) = open_file {
@@ -726,7 +741,8 @@ fn result_list(
                             let r = ui.add(
                                 egui::Label::new(body_strong(full_path.to_string_lossy()))
                                     .extend()
-                                    .sense(egui::Sense::click()),
+                                    .selectable(false)
+                                    .sense(egui::Sense::click_and_drag()),
                             );
                             if match_lines > 0 {
                                 tag(
@@ -738,6 +754,9 @@ fn result_list(
                                     },
                                     p.caution,
                                 );
+                            }
+                            if r.drag_started_by(egui::PointerButton::Primary) {
+                                transfer = Some(ResultTransfer::Drag(full_path.clone()));
                             }
                             if r.double_clicked() {
                                 open_file = Some(full_path.clone());
@@ -768,9 +787,6 @@ fn result_list(
                                 }
                                 if menu_item(ui, Some(I::CLIPBOARD_TEXT), t!("Copiar caminho", "Copy path"), "").clicked() {
                                     transfer = Some(ResultTransfer::Path(full_path.clone()));
-                                }
-                                if menu_item(ui, Some(I::ARROW_SQUARE_OUT), t!("Arrastar para outro programa…", "Drag to another program…"), "").clicked() {
-                                    transfer = Some(ResultTransfer::Drag(full_path.clone()));
                                 }
                             });
                         }

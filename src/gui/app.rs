@@ -40,6 +40,8 @@ pub struct GtApp {
     /// Itens da lista sendo arrastados para outra pasta.
     pub drag: Option<super::dragdrop::ItemDrag>,
     /// O arrasto saiu da janela e está com o sistema; ao terminar, a lista é lida de novo.
+    #[cfg(target_os = "linux")]
+    pub native_drag: super::native_drag::NativeDrag,
     pub dragged_out: bool,
     /// Depois do arrasto para fora: até quando vigiar a data da pasta atual e a última vista. O
     /// outro programa pode copiar ou mover os itens depois de o botão ser solto.
@@ -187,6 +189,8 @@ impl GtApp {
             cursor_row: None,
             band: None,
             drag: None,
+            #[cfg(target_os = "linux")]
+            native_drag: super::native_drag::NativeDrag::new(cc),
             dragged_out: false,
             drag_out_watch: None,
             scroll_to_row: None,
@@ -365,12 +369,6 @@ impl GtApp {
             for it in items.iter().filter(|i| !i.is_directory).take(16) {
                 let _ = crate::platform::desktop::open_with_default_app(&it.full_path);
             }
-        }
-    }
-
-    pub fn drag_to_app(&mut self, paths: &[PathBuf]) {
-        if let Err(body) = desktop::start_external_drag(paths) {
-            self.modal = Some(Modal::Message { title: t!("Arrastar para fora", "Drag out").into(), body, error: false });
         }
     }
 
@@ -902,6 +900,10 @@ impl GtApp {
         if self.modal.is_some() || (self.ctrl.state.is_loading && !self.ctrl.state.all_items.is_empty()) {
             return;
         }
+        if self.item_drag_active() && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.cancel_item_drag();
+            return;
+        }
         let typing = ctx.egui_wants_keyboard_input();
         let consume = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
 
@@ -982,19 +984,12 @@ impl GtApp {
             }
         }
         if ctx.text_edit_focused() || self.rename.is_some() { return; }
-        let special = ctx.input(|i| i.events.iter().find_map(|e| match e {
-            egui::Event::Key { key, modifiers: m, pressed: true, repeat: false, .. }
-                if m.command && m.shift && !m.alt &&
-                    (*key == Key::C || (cfg!(not(windows)) && *key == Key::D)) => Some(*key),
-            _ => None,
-        }));
-        if let Some(key) = special {
+        if ctx.input(|i| i.events.iter().any(|event| matches!(event,
+            egui::Event::Key { key: Key::C, modifiers, pressed: true, repeat: false, .. }
+                if modifiers.command && modifiers.shift && !modifiers.alt
+        ))) {
             let paths = self.nav_focus.clone().map_or_else(|| self.selected_paths(), |p| vec![p]);
-            if key == Key::C {
-                self.copy_path_text(ctx, &paths);
-            } else if !self.item_drag_active() {
-                self.drag_to_app(&paths);
-            }
+            self.copy_path_text(ctx, &paths);
             return;
         }
 
@@ -1047,9 +1042,7 @@ impl GtApp {
             self.open_selected();
         }
         if consume(Modifiers::NONE, Key::Escape) {
-            if self.cancel_item_drag() {
-                // Esc durante o arrasto só cancela o arrasto.
-            } else if self.ctrl.state.is_searching {
+            if self.ctrl.state.is_searching {
                 self.ctrl.cancel_search();
             } else {
                 self.clear_selection();
@@ -1290,7 +1283,15 @@ impl GtApp {
                     .hint_text(t!("Caminho, ~/pasta, smb://servidor/pasta, sftp://…", "Path, ~/folder, smb://server/folder, sftp://…")),
             );
             if self.focus_address {
+                use egui::text::{CCursor, CCursorRange};
                 resp.request_focus();
+                let mut state = egui::TextEdit::load_state(child.ctx(), resp.id).unwrap_or_default();
+                state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(0),
+                    CCursor::new(text.chars().count()),
+                )));
+                egui::TextEdit::store_state(child.ctx(), resp.id, state);
+                child.ctx().request_repaint();
                 self.focus_address = false;
             }
             let enter = resp.lost_focus() && child.input(|i| i.key_pressed(Key::Enter));
@@ -1342,8 +1343,13 @@ impl GtApp {
                     .frame(false)
                     .min_size(Vec2::new(0.0, 22.0)),
             );
-            if r.clicked() && !is_last {
-                nav = Some(c.path.clone());
+            if r.clicked() {
+                if is_last {
+                    self.address_edit = Some(self.ctrl.state.current_path.to_string_lossy().into_owned());
+                    self.focus_address = true;
+                } else {
+                    nav = Some(c.path.clone());
+                }
             }
             self.drop_target(&child, r.rect, &c.path);
             fluent::context_menu(&r, |ui| {
@@ -1577,11 +1583,6 @@ impl GtApp {
             }
             if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::COPY, t!("Copiar (Ctrl+C)", "Copy (Ctrl+C)"))).clicked() {
                 self.copy_selection_to_clipboard();
-            }
-            #[cfg(not(windows))]
-            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::ARROW_SQUARE_OUT,
-                t!("Arrastar para outro programa (Ctrl+Shift+D)", "Drag to another app (Ctrl+Shift+D)"))).clicked() {
-                self.drag_to_app(&self.selected_paths());
             }
             if fluent::icon_button(ui, I::CLIPBOARD, t!("Colar (Ctrl+V)", "Paste (Ctrl+V)")).clicked() {
                 self.paste(false);
@@ -2137,6 +2138,49 @@ mod window_tests {
     use super::*;
 
     #[test]
+    fn endereco_seleciona_caminho_e_enter_envia_pesquisa() {
+        let ctx = egui::Context::default();
+        let mut app = GtApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let dir = tempfile::tempdir().unwrap();
+        app.ctrl.state.current_path = dir.path().join("Ação 🗂");
+        let frame = |app: &mut GtApp, events| {
+            let mut output = ctx.run_ui(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 800.0))),
+                events,
+                ..Default::default()
+            }, |ui| {
+                fluent::begin(ui);
+                if app.page == Page::Search {
+                    app.search_page(ui);
+                } else {
+                    app.address_bar(ui);
+                }
+            });
+            output.textures_delta.clear();
+        };
+        let click = |pos| vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+        ];
+        frame(&mut app, vec![]);
+        frame(&mut app, click(egui::pos2(1180.0, 400.0)));
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![egui::Event::Text("novo".into())]);
+        assert_eq!(app.address_edit.as_deref(), Some("novo"));
+        app.page = Page::Search;
+        app.ctrl.state.current_path = dir.path().to_path_buf();
+        frame(&mut app, vec![]);
+        frame(&mut app, click(egui::pos2(130.0, 155.0)));
+        assert!(ctx.text_edit_focused());
+        app.adv_search.name = "*.rs".into();
+        frame(&mut app, vec![egui::Event::Key {
+            key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+        }]);
+        assert!(app.ctrl.state.is_searching);
+    }
+
+    #[test]
     fn colagem_respeita_copia_externa_depois_de_recortar() {
         let paths = vec![PathBuf::from("/tmp/a b")];
         let sys = |paths, cut, readable| desktop::ClipboardFiles { paths, cut, readable };
@@ -2298,6 +2342,22 @@ impl GtApp {
 }
 
 impl eframe::App for GtApp {
+    #[cfg(target_os = "linux")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        // O compositor passa a receber o botão no Wayland. Encerra o gesto do
+        // egui fora da janela para que o próximo clique não herde o arrasto.
+        if self.dragged_out && matches!(self.native_drag, super::native_drag::NativeDrag::Wayland(_)) {
+            self.dragged_out = false;
+            input.events.insert(0, egui::Event::PointerButton {
+                pos: egui::pos2(-1.0, -1.0),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            });
+            input.events.insert(1, egui::Event::PointerGone);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         crate::fluent::begin(ui); // kit WinUI 3: sincroniza o tema e pinta a camada base
         let t0 = Instant::now();
@@ -2422,6 +2482,11 @@ impl eframe::App for GtApp {
 impl GtApp {
     /// Ao fechar: cancela o que estiver em andamento e guarda a sessão.
     fn shutdown(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            // Libera os proxies antes de o eframe destruir o display.
+            self.native_drag = super::native_drag::NativeDrag::Unavailable;
+        }
         self.ctrl.state.cancel_all_operations();
         if let Some(c) = self.ctrl.state.nav_cancel.take() {
             c.cancel();

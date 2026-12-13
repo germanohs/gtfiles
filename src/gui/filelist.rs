@@ -530,11 +530,6 @@ impl GtApp {
             self.begin_rename_selected();
             ui.close();
         }
-        if menu_item(ui, I::ARROW_SQUARE_OUT, t!("Arrastar para outro programa…", "Drag to another program…"), if cfg!(windows) { "" } else { "Ctrl+Shift+D" }, !items.is_empty()) {
-            let paths = self.selected_paths();
-            self.drag_to_app(&paths);
-            ui.close();
-        }
         if menu_item(ui, I::CLIPBOARD_TEXT, t!("Copiar caminho", "Copy path"), "Ctrl+Shift+C", !items.is_empty()) {
             self.copy_path_text(ui.ctx(), &self.selected_paths());
             ui.close();
