@@ -4,7 +4,7 @@
 
 GT Files é um gerenciador de arquivos para Windows e Linux (Wayland e X11) escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
 
-Este manual descreve a versão 0.0.10.
+Este manual descreve a versão 0.0.11.
 
 ## Sumário
 
@@ -57,7 +57,6 @@ Programas opcionais, usados só pelos recursos indicados:
 | Compactar e extrair | `7zip` ou `p7zip` |
 | Pesquisar dentro de PDF | `poppler` (`pdftotext`) |
 | Escolher pasta ou arquivo em um diálogo do sistema | `kdialog` ou `zenity` |
-| Arrastar arquivos para outro programa | `ripdrag` ou `dragon-drop` |
 
 Copiar e colar arquivos entre o GT Files e outros gerenciadores (Dolphin, Nautilus, Thunar) funciona sem instalar nada no Wayland. No X11, instale o `xclip`.
 
@@ -89,7 +88,7 @@ A página Explorador tem estas partes:
 - **Voltar** e **avançar**: `Alt+←` e `Alt+→`, os botões da barra ou os botões laterais do mouse.
 - **Pasta acima**: `Alt+↑` ou `Backspace`.
 - **Atualizar**: `F5`. A seleção é mantida.
-- **Digitar um endereço**: `Ctrl+L`. Além de caminhos locais, o campo aceita `smb://servidor/pasta`, `\\servidor\pasta`, `sftp://`, `nfs://`, `ftp://` e `dav://`.
+- **Digitar um endereço**: clique no nome da pasta atual ou no espaço livre da barra, ou pressione `Ctrl+L`. O caminho inteiro fica selecionado. Além de caminhos locais, o campo aceita `smb://servidor/pasta`, `\\servidor\pasta`, `sftp://`, `nfs://`, `ftp://` e `dav://`.
 - **Ir até um item pelo nome**: com a lista em foco, digite o começo do nome. Repetir a mesma letra percorre os itens que começam com ela.
 - **Abas**: `Ctrl+T` abre uma aba na pasta atual, `Ctrl+W` fecha a aba e `Ctrl+Tab` troca de aba. No menu de contexto de uma pasta há **Abrir em nova aba**.
 - **Favoritos**: o botão `+` do grupo Favoritos fixa a pasta atual. No menu de contexto de uma pasta, use **Favoritar pasta** ou **Remover dos favoritos**.
@@ -117,9 +116,9 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 
 **Escolhendo o destino.** No menu de contexto, **Copiar para…** e **Mover para…** abrem um seletor de pasta.
 
-**Enviar para outro aplicativo.** No Linux, selecione os arquivos e use `Ctrl+Shift+D` ou o botão ao lado de Copiar. Arraste a seleção da janela compacta do ripdrag para o destino. Para colar somente os caminhos como texto, use `Ctrl+Shift+C`. Nos resultados de pesquisa, clique com o botão direito no nome do arquivo para acessar essas ações e **Copiar arquivo**.
+**Enviar para outro aplicativo.** Selecione os arquivos e arraste pelo nome ou ícone para fora da janela. Na pesquisa, arraste pelo caminho do arquivo. O GT Files passa o gesto ao sistema ao cruzar a borda da janela. No Linux, o destino pode receber a seleção como cópia via Wayland ou X11. No Windows, o destino negocia a ação com o sistema. Use `Ctrl+Shift+C` para copiar apenas os caminhos como texto.
 
-**Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. Arquivos arrastados de outro programa para a janela são copiados para a pasta atual. Para levar arquivos a outro programa, use **Arrastar para outro programa…** no menu de contexto. No Windows, basta arrastar os itens para fora da janela do GT Files, até o outro programa; ele os recebe como se viessem do Explorador de Arquivos.
+**Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. Arquivos arrastados de outro programa para a janela são copiados para a pasta atual.
 
 **Quando já existe um item com o mesmo nome.** O programa pergunta antes de começar:
 
@@ -157,7 +156,7 @@ O desfazer age só sobre os itens da própria operação. Exclusões não podem 
 
 **Busca rápida.** `Ctrl+F` leva à caixa de busca. Ela filtra a pasta atual pelo nome enquanto você digita. Com **Pesquisar também nas subpastas** ligado, a busca varre as subpastas em paralelo. `Esc` cancela uma busca em andamento.
 
-**Pesquisa avançada.** `Ctrl+Shift+F` ou a página Pesquisa. Os critérios podem ser combinados:
+**Pesquisa avançada.** `Ctrl+Shift+F` ou a página Pesquisa. Pressione `Enter` em qualquer campo dos critérios para pesquisar.
 
 - **Nome**, em três modos: curingas (`*.rs; *.toml`, com `;` ou `,` separando alternativas), booleano (`relatorio AND 2025`, com `AND`, `OR`, `NOT`, frases entre aspas e parênteses) ou expressão regular.
 - **Conteúdo**, em três modos: texto literal, booleano ou expressão regular. A expressão regular tem tempo de execução linear e não trava com padrões maliciosos.
@@ -260,7 +259,6 @@ Sobre a posição da janela: no Wayland os aplicativos não podem escolher a pr�
 | `Ctrl+T`, `Ctrl+W` | nova aba, fechar aba |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | próxima aba, aba anterior |
 | `Ctrl+Shift+C` | copiar caminhos como texto |
-| `Ctrl+Shift+D` | abrir janela de arraste no Linux |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copiar, recortar, colar |
 | `Ctrl+Z` | desfazer |
 | `Ctrl+A` | selecionar tudo |

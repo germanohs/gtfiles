@@ -4,7 +4,7 @@
 
 GT Files is a file manager for Windows and Linux (Wayland and X11) written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
 
-This manual describes version 0.0.10.
+This manual describes version 0.0.11.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -59,7 +59,6 @@ Optional programs, used only by the features listed:
 | Compress and extract | `7zip` or `p7zip` |
 | Search inside PDF files | `poppler` (`pdftotext`) |
 | Pick a folder or a file in a system dialog | `kdialog` or `zenity` |
-| Drag files to another program | `ripdrag` or `dragon-drop` |
 
 Copying and pasting files between GT Files and other file managers (Dolphin, Nautilus, Thunar) works on Wayland with nothing extra installed. On X11, install `xclip`.
 
@@ -91,7 +90,7 @@ The Explorer page has these parts:
 - **Back** and **forward**: `Alt+←` and `Alt+→`, the toolbar buttons or the side buttons of the mouse.
 - **Parent folder**: `Alt+↑` or `Backspace`.
 - **Refresh**: `F5`. The selection is kept.
-- **Type an address**: `Ctrl+L`. Besides local paths, the field accepts `smb://server/folder`, `\\server\folder`, `sftp://`, `nfs://`, `ftp://` and `dav://`.
+- **Type an address**: click the current folder name or the empty space in the address bar, or press `Ctrl+L`. The entire path is selected. Besides local paths, the field accepts `smb://server/folder`, `\\server\folder`, `sftp://`, `nfs://`, `ftp://` and `dav://`.
 - **Jump to an item by name**: with the list focused, type the beginning of the name. Repeating the same letter cycles through the items that start with it.
 - **Tabs**: `Ctrl+T` opens a tab on the current folder, `Ctrl+W` closes the tab and `Ctrl+Tab` switches tabs. The context menu of a folder has **Open in new tab**.
 - **Favorites**: the `+` button of the Favorites group pins the current folder. In the context menu of a folder, use **Add folder to favorites** or **Remove from favorites**.
@@ -119,9 +118,9 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 
 **Choosing the destination.** In the context menu, **Copy to…** and **Move to…** open a folder picker.
 
-**Send to another application.** On Linux, select the files and press `Ctrl+Shift+D` or click the button next to Copy. Drag the selection from the compact ripdrag window to the destination. To copy paths as text, press `Ctrl+Shift+C`. In search results, right-click the file name for these actions and **Copy file**.
+**Send to another application.** Drag selected files by their names or icons across the window edge. In search results, drag the file path. On Linux, GT Files offers a copy through Wayland or X11. On Windows, the destination negotiates the action with the system. Use `Ctrl+Shift+C` to copy paths as text.
 
-**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. Files dragged from another program into the window are copied to the current folder. To take files to another program, use **Drag to another program…** in the context menu. On Windows, just drag the items out of the GT Files window onto the other program; it receives them as if they came from File Explorer.
+**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. Files dragged from another program into the window are copied to the current folder.
 
 **When an item with the same name already exists.** The program asks before starting:
 
@@ -159,7 +158,7 @@ Undo acts only on the items of that operation. Deletions cannot be undone.
 
 **Quick search.** `Ctrl+F` goes to the search box. It filters the current folder by name as you type. With **Also search in subfolders** turned on, the search walks the subfolders in parallel. `Esc` cancels a search in progress.
 
-**Advanced search.** `Ctrl+Shift+F` or the Search page. The criteria can be combined:
+**Advanced search.** `Ctrl+Shift+F` or the Search page. Press `Enter` in any criteria field to search.
 
 - **Name**, in three modes: wildcards (`*.rs; *.toml`, with `;` or `,` separating alternatives), boolean (`report AND 2025`, with `AND`, `OR`, `NOT`, quoted phrases and parentheses) or regular expression.
 - **Content**, in three modes: literal text, boolean or regular expression. The regular expression runs in linear time and does not hang on malicious patterns.
@@ -262,7 +261,6 @@ About the window position: on Wayland, applications cannot choose their own posi
 | `Ctrl+T`, `Ctrl+W` | new tab, close tab |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | next tab, previous tab |
 | `Ctrl+Shift+C` | copy paths as text |
-| `Ctrl+Shift+D` | open the drag window on Linux |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copy, cut, paste |
 | `Ctrl+Z` | undo |
 | `Ctrl+A` | select all |
