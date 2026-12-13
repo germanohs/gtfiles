@@ -297,16 +297,6 @@ pub fn install_desktop_integration() {
     });
 }
 
-/// No Windows não existe janelinha de arraste: o próprio arrasto da lista continua fora da janela
-/// (`drag_out_of_window`). O item do menu só explica isso.
-pub fn start_external_drag(_paths: &[PathBuf]) -> Result<(), String> {
-    Err(t!(
-        "Arraste os itens selecionados para fora da janela do GT Files, até o outro programa.",
-        "Drag the selected items out of the GT Files window, onto the other program."
-    )
-    .to_string())
-}
-
 /// Mensagem particular da janela: "comece agora o arrasto do sistema".
 const WM_GT_DRAG_OUT: u32 = WM_APP + 0x47;
 /// Os itens do arrasto pedido, até a mensagem chegar.
