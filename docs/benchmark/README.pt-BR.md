@@ -2,7 +2,27 @@
 
 [English](README.md) | **Português**
 
-A série mais recente, com a versão 0.0.4, vem logo abaixo: primeiro no Linux, depois no Windows. Depois delas vem a série de 08/12 com a versão 0.0.3. Depois dela fica o registro do primeiro teste, medido em 07/12/2026: copiar a mesma pasta, no mesmo disco, com o Dolphin (o gerenciador de arquivos do KDE) e com o GT Files. Os números abaixo são os medidos, sem arredondar a favor de ninguém, e o script que fez o teste está no repositório para qualquer pessoa repetir.
+## Desempenho no Linux · 0.0.10 × 0.0.11
+
+Seis rodadas por versão após aquecimento. O tempo de busca mudou pouco. A mediana da cópia e o tempo de CPU por quadro aumentaram. Os intervalos se sobrepõem nas três operações, por isso as medições não demonstram ganho consistente.
+
+![Desempenho no Linux · 0.0.10 × 0.0.11](v0.0.11/tempos.png)
+
+| Operação | 0.0.10 | 0.0.11 | Variação do tempo |
+|---|---:|---:|---:|
+| Busca literal | 70,54 ms | 70,85 ms | +0,4% |
+| Resultados · CPU/quadro | 0,310 ms | 0,510 ms | +64,4% |
+| Cópia · 3,61 GB | 1494,6 ms | 1752,1 ms | +17,2% |
+
+[CSV](v0.0.11/medicoes.csv)
+
+Em 13/12/2026 alternamos a ordem das compilações nativas em um Intel Core i9-14900HX com Btrfs. A rodada 0 aqueceu o cache e ficou fora das medianas. A variação percentual é a razão entre a mediana nova e a anterior menos um, multiplicada por 100.
+
+- A busca literal por `cod-estabel` sem índice examinou 123.966 arquivos. As versões retornaram a mesma assinatura dos resultados e 9.902 linhas correspondentes.
+- A pesquisa por `no-undo` retornou 94.766 arquivos e 1.997.187 linhas. Cada rodada usa a mediana de dez tempos de CPU do painel egui de 1500 × 480 em quatro posições de rolagem. A medição exclui a apresentação pela GPU e a latência de entrada.
+- A cópia de 3.612.101.379 bytes no mesmo volume pode se beneficiar de reflinks do Btrfs. Verificamos os 123.966 arquivos das duas cópias de aquecimento com SHA-256. A lista de arquivos, os tamanhos, os modos e as datas de modificação da origem permaneceram iguais.
+
+## Testes anteriores
 
 > **Sobre o nome e a versão.** O teste foi feito em 07/12/2026 com a versão 4.0.42, quando o programa ainda se chamava GHS Explorer. O GT Files 0.0.1 é o mesmo código com o nome novo, e o teste não foi repetido depois da troca. As capturas da página Operações são do dia do teste.
 

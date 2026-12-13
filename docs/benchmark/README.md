@@ -2,7 +2,27 @@
 
 **English** | [Português](README.pt-BR.md)
 
-The latest series, with version 0.0.4, is right below: first on Linux, then on Windows. After them comes the series of December 8 with version 0.0.3. After it comes the record of the first test, measured on December 7, 2026: copying the same folder, on the same disk, with Dolphin (the KDE file manager) and with GT Files. The numbers below are the measured ones, not rounded in anyone's favor, and the script that ran the test is in the repository for anyone to repeat.
+## Linux performance · 0.0.10 vs 0.0.11
+
+Six runs per version after warm-up. Search time changed little. Median copy time and CPU time per frame increased. The ranges overlap for all three operations, so these measurements do not establish a consistent speedup.
+
+![Linux performance · 0.0.10 vs 0.0.11](v0.0.11/times.png)
+
+| Operation | 0.0.10 | 0.0.11 | Time change |
+|---|---:|---:|---:|
+| Literal search | 70.54 ms | 70.85 ms | +0.4% |
+| Results panel · CPU/frame | 0.310 ms | 0.510 ms | +64.4% |
+| Copy · 3.61 GB | 1494.6 ms | 1752.1 ms | +17.2% |
+
+[CSV](v0.0.11/medicoes.csv)
+
+On December 13, 2026 we alternated native builds on an Intel Core i9-14900HX with Btrfs. Round 0 warmed the cache and was excluded. Time change is the ratio of the medians minus one, expressed as a percentage.
+
+- Literal search for `cod-estabel` without an index examined 123,966 files. Both versions returned the same fingerprint and 9,902 matching lines.
+- The `no-undo` result set contained 94,766 files and 1,997,187 matching lines. Each run used the median of ten CPU timings for the 1500 × 480 egui panel across four scroll positions. This excludes GPU presentation and input latency.
+- Copying 3,612,101,379 bytes on the same volume can benefit from Btrfs reflinks. SHA-256 checks covered all 123,966 files in both warm-up copies. The source file list, sizes, modes and modification times remained unchanged.
+
+## Earlier benchmarks
 
 > **About the name and the version.** The test was run on December 7, 2026 with version 4.0.42, when the program was still called GHS Explorer. GT Files 0.0.1 is the same code under the new name, and the test was not repeated after the rename. The screenshots of the Operations page are from the day of the test.
 

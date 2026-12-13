@@ -282,47 +282,6 @@ pub fn install_desktop_integration() {
     });
 }
 
-/// O arrasto de itens saiu da janela com o botão apertado: o sistema assume o arrasto? Aqui não
-/// (ver `start_external_drag`); o arrasto interno segue como estava.
-pub fn drag_out_of_window(_paths: &[PathBuf]) -> bool {
-    false
-}
-
-/// Arrastar para fora: o egui/winit não sabe ser ORIGEM de arrastar-e-soltar no Wayland,
-/// então abrimos uma pequena janela de arraste (ripdrag ou dragon-drop) com os arquivos;
-/// dela o usuário arrasta para o Dolphin, navegador, e-mail etc.
-/// Retorna `Err` com instruções quando nenhuma ferramenta está instalada.
-pub fn start_external_drag(paths: &[PathBuf]) -> Result<(), String> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let tools: [(&str, &[&str]); 3] = [
-        ("ripdrag", &["--and-exit", "--all-compact", "--no-click", "--disable-thumbnails"]),
-        ("dragon-drop", &["--and-exit", "--all"]),
-        ("dragon", &["--and-exit", "--all"]),
-    ];
-    for (cmd, args) in tools {
-        if has_cmd(cmd) {
-            return Command::new(cmd)
-                .args(args)
-                .arg("--")
-                .args(paths)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map(|mut child| {
-                    std::thread::spawn(move || { let _ = child.wait(); });
-                })
-                .map_err(|e| tf!("Falha ao abrir {cmd}: {e}", "Failed to open {cmd}: {e}"));
-        }
-    }
-    Err(t!("Para arrastar arquivos do GT Files para outros programas, instale o pequeno utilitário \
-         ripdrag (AUR):\n\n    yay -S ripdrag\n\nDepois disso, use \"Arrastar para outro programa…\" \
-         no menu do arquivo: abre uma janelinha de onde você arrasta para o Dolphin, navegador, e-mail etc.\n\n\
-         Arrastar PARA DENTRO do GT Files já funciona sem nada extra.", "To drag files from GT Files to other programs, install the small ripdrag utility (AUR):\n\n    yay -S ripdrag\n\nAfter that, use \"Drag to another program…\" in the file menu: it opens a small window from which you drag to Dolphin, the browser, e-mail etc.\n\nDragging INTO GT Files already works with nothing extra.")
-        .to_string())
-}
-
 /// No Wayland nativo o compositor (KWin, Mutter…) NÃO permite ao aplicativo ler nem definir a
 /// posição da própria janela — só o tamanho. Para lembrar X/Y, a janela abre via X11 (XWayland)
 /// sempre que houver um display X. `GT_WAYLAND=1` (ou a opção em Preferências) força Wayland nativo.

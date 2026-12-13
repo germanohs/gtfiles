@@ -14,10 +14,12 @@ mod windows;
 use windows as os;
 
 pub use os::{
-    clipboard_copy_paths, clipboard_read_files, create_kwin_rule, drag_out_of_window, event_loop_hook,
-    EGUI_CLIPBOARD_KEYS, install_desktop_integration, is_kde, kwin_rule_state, running_on_x11, start_external_drag,
+    clipboard_copy_paths, clipboard_read_files, create_kwin_rule, event_loop_hook,
+    EGUI_CLIPBOARD_KEYS, install_desktop_integration, is_kde, kwin_rule_state, running_on_x11,
 };
 
+#[cfg(windows)]
+pub use os::drag_out_of_window;
 pub(crate) use os::on_exit_hook;
 
 pub const APP_ID: &str = "br.gt.Files";

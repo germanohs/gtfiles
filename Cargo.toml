@@ -1,6 +1,6 @@
 [package]
 name = "GTFiles"
-version = "0.0.10"
+version = "0.0.11"
 edition = "2024"
 license = "MIT"
 default-run = "GTFiles"
@@ -17,17 +17,20 @@ path = "src/main.rs"
 
 [features]
 default = ["gui"]
-gui = ["dep:eframe", "dep:png", "dep:wl-clipboard-rs", "dep:winit", "dep:wgpu", "dep:windows"]
+gui = [
+    "dep:eframe", "dep:png", "dep:wl-clipboard-rs", "dep:winit", "dep:wgpu", "dep:windows",
+    "dep:wayland-client", "dep:wayland-backend", "dep:raw-window-handle", "dep:x11rb",
+]
 
 [dependencies]
 # Só o que é comum; o desenho da janela é escolhido por sistema, mais abaixo
 # (OpenGL no Linux, DirectX 12 no Windows).
-eframe = { version = "0.37", optional = true, default-features = false, features = [
+eframe = { version = "0.37.0", optional = true, default-features = false, features = [
     "default_fonts",
     "clipboard",
 ] }
-png = { version = "0.18", optional = true }
-rayon = "1.12"
+png = { version = "0.18.1", optional = true }
+rayon = "1.12.0"
 crossbeam-channel = "0.5.17"
 encoding_rs = { version = "0.8.44", features = ["std"] }
 flate2 = { version = "1.1.11", default-features = false, features = [
@@ -63,28 +66,32 @@ libc = "0.2.191"
 memmap2 = "0.9.12"
 
 [target.'cfg(not(windows))'.dependencies]
-eframe = { version = "0.37", optional = true, default-features = false, features = [
+eframe = { version = "0.37.0", optional = true, default-features = false, features = [
     "glow",
     "x11",
     "wayland",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = { version = "0.6.2", optional = true }
+wayland-client = { version = "0.31.15", optional = true }
+wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"], optional = true }
+x11rb = { version = "0.14.0", optional = true }
 tikv-jemallocator = "0.7.0"
 inotify = { version = "0.11.5", default-features = false }
-wl-clipboard-rs = { version = "0.9", optional = true }
-winit = { version = "0.30", default-features = false, features = ["x11", "wayland"], optional = true }
+wl-clipboard-rs = { version = "0.9.5", optional = true }
+winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # DirectX 12 e mais nenhum motor gráfico: abre em qualquer Windows, inclusive sem driver de vídeo
 # (lá o próprio sistema desenha pelo processador), e o OpenGL não entra no executável.
-eframe = { version = "0.37", optional = true, default-features = false, features = [
+eframe = { version = "0.37.0", optional = true, default-features = false, features = [
     "wgpu_no_default_features",
 ] }
-wgpu = { version = "30.0", optional = true, default-features = false, features = ["dx12"] }
+wgpu = { version = "30.0.2", optional = true, default-features = false, features = ["dx12"] }
 # Interfaces COM do sistema (diálogo de escolher pasta e de salvar, atalho do Menu Iniciar). O
 # pacote já entra com o DirectX; aqui só se ligam mais partes dele.
-windows = { version = "0.62", optional = true, features = [
+windows = { version = "0.62.2", optional = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",

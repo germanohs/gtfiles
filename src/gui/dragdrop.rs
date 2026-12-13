@@ -56,7 +56,10 @@ impl GtApp {
         if !self.selected.contains(&idx) {
             self.select_row(row, false, false);
         }
-        let paths = self.selected_paths();
+        self.begin_path_drag(self.selected_paths());
+    }
+
+    pub fn begin_path_drag(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
         }
@@ -99,6 +102,8 @@ impl GtApp {
 
     /// Fim do frame: cursor e etiqueta do arrasto e, ao soltar o botão, a cópia ou movimentação.
     pub fn finish_item_drag(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "linux")]
+        self.native_drag.pump(ctx);
         // O arrasto entregue ao sistema terminou (o botão foi solto): o outro programa pode ter
         // movido os itens, então a lista é lida de novo.
         let folder_time = |app: &Self| std::fs::metadata(&app.ctrl.state.current_path).and_then(|m| m.modified()).ok();
@@ -132,9 +137,19 @@ impl GtApp {
         });
         // Saiu da janela com o botão apertado: onde o sistema sabe continuar o arrasto até outro
         // programa, ele assume e o arrasto interno acaba aqui.
-        if down && pos.is_none_or(|p| !ctx.content_rect().contains(p)) && super::desktop::drag_out_of_window(&drag.paths) {
+        if down && pos.is_none_or(|p| !ctx.content_rect().contains(p)) {
+            #[cfg(windows)]
+            let started = super::desktop::drag_out_of_window(&drag.paths);
+            #[cfg(target_os = "linux")]
+            let started = self.native_drag.start(&drag.paths, ctx);
+            #[cfg(not(any(windows, target_os = "linux")))]
+            let started = false;
             self.drag = None;
-            self.dragged_out = true;
+            if started {
+                self.dragged_out = true;
+            } else {
+                self.toast(t!("Arraste indisponível. Use Ctrl+C e Ctrl+V.", "Drag unavailable. Use Ctrl+C and Ctrl+V."), super::app::ToastKind::Warning);
+            }
             return;
         }
         if !down {

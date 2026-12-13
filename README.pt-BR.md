@@ -6,19 +6,27 @@
 
 Navegue em abas, copie arquivos em paralelo e pesquise dentro dos arquivos com destaque das ocorrências. A interface usa egui com DirectX 12 no Windows e OpenGL no Linux (Wayland ou X11).
 
-## Baixar GT Files 0.0.10
+## GT Files 0.0.11
 
-[Windows x64 (ZIP)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-windows-x86_64.zip) · [Linux x64 (tar.gz)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-linux-x86_64.tar.gz) · [Código-fonte (ZIP)](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/GTFiles-0.0.10-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.10/SHA256SUMS)
+[Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.11/GTFiles-0.0.11-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.11/GTFiles-0.0.11-linux-x86_64.tar.gz) · [Fontes](https://github.com/germanohs/gtfiles/releases/download/v0.0.11/GTFiles-0.0.11-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.11/SHA256SUMS) · [Manual](docs/MANUAL.pt-BR.md)
 
-Extraia o pacote e execute `GTFiles.exe` no Windows ou `./GTFiles` no Linux. Ambos incluem os manuais em português e inglês.
+- Clique no nome da pasta atual ou no espaço livre da barra de endereços, ou pressione `Ctrl+L`, para selecionar o caminho completo.
+- Pressione Enter em qualquer campo da pesquisa avançada para iniciar a busca com a mesma validação do botão Pesquisar.
+- Arraste arquivos da lista ou do cabeçalho de um resultado para outro aplicativo. Ao cruzar a borda da janela, o GT Files inicia a transferência nativa no Windows, Wayland ou X11, sem tecla extra ou programa auxiliar.
 
-### Novidades desde a 0.0.6
+## Desempenho no Linux · 0.0.10 × 0.0.11
 
-- Navegue em listas grandes com rolagem virtual. Clique com o botão direito no cabeçalho do resultado para copiar o arquivo ou seu caminho.
-- Pesquise com leitura paralela e filtros SIMD. No Linux, ative o índice local opcional para repetir buscas literais.
-- Use `Ctrl+Shift+C` para copiar caminhos como texto. Arraste arquivos diretamente no Windows ou use `Ctrl+Shift+D` com o ripdrag no Linux.
+Seis rodadas por versão após aquecimento. O tempo de busca mudou pouco. A mediana da cópia e o tempo de CPU por quadro aumentaram. Os intervalos se sobrepõem nas três operações, por isso as medições não demonstram ganho consistente.
 
-No Linux com i9-14900HX e Btrfs, a mediana da busca literal caiu de 73,27 para 68,92 ms em relação à 0.0.9. O tempo de CPU por quadro dos resultados caiu de 0,343 para 0,300 ms. A cópia de 3,61 GB passou de 1,225 para 1,266 s. Foram seis rodadas com compilações nativas locais. [Medições](docs/benchmark/v0.0.10/medicoes.csv) · [Método](docs/RELEASE-0.0.10.md)
+![Desempenho no Linux · 0.0.10 × 0.0.11](docs/benchmark/v0.0.11/tempos.png)
+
+| Operação | 0.0.10 | 0.0.11 | Variação do tempo |
+|---|---:|---:|---:|
+| Busca literal | 70,54 ms | 70,85 ms | +0,4% |
+| Resultados · CPU/quadro | 0,310 ms | 0,510 ms | +64,4% |
+| Cópia · 3,61 GB | 1494,6 ms | 1752,1 ms | +17,2% |
+
+[CSV](docs/benchmark/v0.0.11/medicoes.csv) · [Método](docs/benchmark/README.pt-BR.md)
 
 ![Explorador no tema escuro](docs/images/01_explorador_escuro.png)
 
