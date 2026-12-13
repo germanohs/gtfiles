@@ -21,14 +21,32 @@ Em projetos com codificações mistas, prefira **Auto (UTF-8 → ISO-8859-1)**. 
 
 ![Tempos de cópia e exclusão no Windows](v0.0.14/windows-pt.svg)
 
-| Windows, mesmo disco virtual | Cópia 0.0.14 | Cópia 0.0.13 | Cópia RustyFiles | Exclusão 0.0.14 | Exclusão 0.0.13 | Exclusão RustyFiles |
-|---|---:|---:|---:|---:|---:|---:|
-| 10.000 arquivos pequenos (40 MB) | 1,24 s | 1,22 s | 1,71 s | 0,26 s | 0,24 s | 0,28 s |
-| 150 mídias (3,3 GB) | 0,32 s | 0,32 s | 0,49 s | 0,26 s | 0,26 s | 0,26 s |
-| Um arquivo de 1,5 GB | **0,33 s** | 0,54 s | 0,34 s | **0,001 s** | 0,11 s | 0,11 s |
-| Um arquivo de 4,3 GB | **0,93 s** | 1,76 s | 1,37 s | **0,001 s** | 0,28 s | 0,29 s |
+| Windows, mesmo disco virtual | GT Files 0.0.14 | GT Files 0.0.13 | RustyFiles | Explorador | `robocopy` / `rd` |
+|---|---:|---:|---:|---:|---:|
+| Cópia: 10.000 arquivos pequenos (40 MB) | 1,16 s | 1,22 s | 1,72 s | 9,15 s | 1,55 s |
+| Cópia: 150 mídias (3,3 GB) | 0,32 s | 0,33 s | 0,46 s | 0,83 s | 0,31 s |
+| Cópia: Um arquivo de 1,5 GB | 0,33 s | 0,47 s | 0,33 s | 0,35 s | 0,33 s |
+| Cópia: Um arquivo de 4,3 GB | 0,93 s | 1,77 s | 1,35 s | 1,38 s | 1,39 s |
+| Exclusão: 10.000 arquivos pequenos (40 MB) | 0,26 s | 0,30 s | 0,30 s | 0,90 s | 0,41 s |
+| Exclusão: 150 mídias (3,3 GB) | 0,28 s | 0,28 s | 0,28 s | 0,28 s | 0,29 s |
+| Exclusão: Um arquivo de 1,5 GB | 0,001 s | 0,11 s | 0,11 s | 0,12 s | 0,11 s |
+| Exclusão: Um arquivo de 4,3 GB | 0,001 s | 0,27 s | 0,28 s | 0,30 s | 0,28 s |
 
-Máquina virtual com Windows Server 2025 (10 núcleos, 8 GB), copiando dentro do disco virtual C: e depois excluindo a cópia de vez. Cada programa usou o próprio motor, sem a janela: o GT Files pelo `tests/bench_engine.rs`, com as threads padrão do app, e o RustyFiles por um programa pequeno que chama `fastcopy::transfer` e `fastdelete::delete_permanent` dele (código do commit c1114dd, compilado com o mesmo alvo `x86_64-pc-windows-gnu`). Os três se revezaram em cada rodada; mediana de 5 rodadas, 9 nos dois arquivos grandes. O arquivo de 1,5 GB variou entre séries (0,33 s aqui, 0,46 s numa série de cinco rodadas). Na 0.0.14 os arquivos de 1 GiB ou mais não passam pelo cache do Windows, e é por isso também que a cópia deles é excluída em cerca de 1 ms. [CSV](v0.0.14/windows.csv)
+Máquina virtual com Windows Server 2025 (10 núcleos, 8 GB), copiando dentro do disco virtual C: e depois excluindo a cópia de vez. Nenhum programa teve janela: o GT Files pelo `tests/bench_engine.rs`, com as threads padrão do app; o RustyFiles por um programa pequeno que chama `fastcopy::transfer` e `fastdelete::delete_permanent` dele (código do commit c1114dd, compilado com o mesmo alvo `x86_64-pc-windows-gnu`); o Explorador pelo `IFileOperation`, o motor que o Copiar, o Colar e o Excluir dele chamam, sem perguntas (opções `0x0614`); o `robocopy /MT:128` na cópia e o `rd /s /q` na exclusão. Os cinco se revezaram em cada rodada; mediana de 5 rodadas, 9 nos dois arquivos grandes. Na 0.0.14 os arquivos de 1 GiB ou mais não passam pelo cache do Windows, e é por isso também que a cópia deles é excluída em cerca de 1 ms. Discos reais, HDs e pen drives não foram testados. [CSV](v0.0.14/windows.csv)
+
+## Linux · 0.0.14
+
+![Tempos de cópia e exclusão da pasta Fontes no Linux](v0.0.14/linux-pt.svg)
+
+| Pasta Fontes, 123.966 arquivos, 1.796 pastas, 3,61 GB | Cópia | Exclusão |
+|---|---:|---:|
+| **GT Files 0.0.14** | **1,20 s** (1,20 a 1,24) | **1,27 s** (1,17 a 1,34) |
+| `cp -a --reflink=auto` / `rm -rf` | 1,54 s (1,51 a 2,04) | 1,37 s (0,90 a 1,38) |
+| Nautilus | 3,53 s (3,51 a 3,82) | 6,22 s (6,16 a 6,39) |
+| `rsync -a` | 8,77 s (7,90 a 8,94) | |
+| Dolphin | 247,95 s (227,03 a 267,11) | 1,34 s (1,34 a 1,91) |
+
+Mesmo Samsung 9100 PRO com Btrfs, então todos os programas, menos o `rsync`, clonaram os blocos: cerca de 165 MB de espaço novo por cópia, contra 1,5 GB do `rsync`. Cache de leitura quente, 3 rodadas com a ordem trocando a cada rodada, numa sessão D-Bus privada com tela virtual do KWin, então nenhuma janela apareceu na área de trabalho. Nautilus e Dolphin foram comandados por D-Bus, e o tempo deles termina quando a cópia está completa ou a pasta sumiu. Toda cópia foi conferida, byte a byte na primeira rodada e por contagem e tamanho nas outras, e a origem ficou intacta. Script: [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). [Cópia](v0.0.14/linux-copy.tsv) · [Exclusão](v0.0.14/linux-delete.tsv)
 
 ## Cópia no mesmo volume
 

@@ -35,18 +35,34 @@ Também é possível pesquisar em documentos, compactar com 7-Zip e acessar comp
 
 ## Novidades da 0.0.14
 
-No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do sistema, em blocos de 16 MiB. **Um arquivo de 4,3 GB copia em 0,93 s em vez de 1,76 s**, e excluir a cópia logo depois leva cerca de 1 ms em vez de 0,28 s, porque não sobra cache para descartar. Os arquivos menores seguem pelo caminho de antes: com muitos arquivos copiados em paralelo, o cache empatou ou ganhou.
+No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do sistema, em blocos de 16 MiB. **Um arquivo de 4,3 GB copia em 0,93 s em vez de 1,77 s**, e excluir a cópia logo depois leva cerca de 1 ms em vez de 0,27 s, porque não sobra cache para descartar. Os arquivos menores seguem pelo caminho de antes: com muitos arquivos copiados em paralelo, o cache empatou ou ganhou.
 
-![Tempos de cópia e exclusão no Windows: GT Files 0.0.14, GT Files 0.0.13 e RustyFiles](docs/benchmark/v0.0.14/windows-pt.svg)
+### Windows: GT Files contra o Explorador, o robocopy e o RustyFiles
 
-| Cópia no Windows | 0.0.14 | 0.0.13 | [RustyFiles](https://github.com/gelenmedya/rustyfiles) |
-|---|---:|---:|---:|
-| 10.000 arquivos pequenos (40 MB) | 1,24 s | 1,22 s | 1,71 s |
-| 150 mídias (3,3 GB) | 0,32 s | 0,32 s | 0,49 s |
-| Um arquivo de 1,5 GB | **0,33 s** | 0,54 s | 0,34 s |
-| Um arquivo de 4,3 GB | **0,93 s** | 1,76 s | 1,37 s |
+![Tempos de cópia e exclusão no Windows: GT Files 0.0.14 e 0.0.13, RustyFiles, Explorador de Arquivos e robocopy](docs/benchmark/v0.0.14/windows-pt.svg)
 
-Máquina virtual com Windows Server 2025, cópia dentro do mesmo disco virtual. Cada programa usou o próprio motor de cópia e de exclusão, sem a janela, em ordem alternada; mediana de 5 rodadas (9 nos dois arquivos grandes). As linhas de arquivos pequenos e de mídias não mudaram entre as versões; as diferenças estão dentro da variação entre rodadas. O RustyFiles foi compilado do código-fonte, no commit c1114dd, com o mesmo alvo MinGW-w64. Discos reais, HDs e pen drives não foram testados. [Dados brutos](docs/benchmark/v0.0.14/windows.csv)
+| Cópia no Windows | GT Files 0.0.14 | GT Files 0.0.13 | [RustyFiles](https://github.com/gelenmedya/rustyfiles) | Explorador | `robocopy /MT:128` |
+|---|---:|---:|---:|---:|---:|
+| 10.000 arquivos pequenos (40 MB) | **1,16 s** | 1,22 s | 1,72 s | 9,15 s | 1,55 s |
+| 150 mídias (3,3 GB) | 0,32 s | 0,33 s | 0,46 s | 0,83 s | **0,31 s** |
+| Um arquivo de 1,5 GB | **0,33 s** | 0,47 s | **0,33 s** | 0,35 s | **0,33 s** |
+| Um arquivo de 4,3 GB | **0,93 s** | 1,77 s | 1,35 s | 1,38 s | 1,39 s |
+
+O GT Files copiou os arquivos pequenos 7,9 vezes mais rápido que o Explorador e 1,3 vez mais rápido que o `robocopy` com 128 threads. Nas mídias e no arquivo de 1,5 GB, GT Files, RustyFiles e `robocopy` ficam a até 0,02 s um do outro. Máquina virtual com Windows Server 2025, cópia dentro do mesmo disco virtual e depois exclusão definitiva da cópia. Cada programa rodou sem janela, em ordem alternada; o Explorador rodou pelo próprio motor de cópia (`IFileOperation`, que o Copiar e Colar chamam), sem perguntas. Mediana de 5 rodadas, 9 nos dois arquivos grandes. O RustyFiles foi compilado do código-fonte, no commit c1114dd, com o mesmo alvo MinGW-w64. Discos reais, HDs e pen drives não foram testados. [Tempos de exclusão e dados brutos](docs/benchmark/README.pt-BR.md#windows--0014)
+
+### Linux: GT Files contra cp, rsync, Nautilus e Dolphin
+
+![Tempos de cópia e exclusão da pasta Fontes no Linux: GT Files, cp, rsync, rm, Nautilus e Dolphin](docs/benchmark/v0.0.14/linux-pt.svg)
+
+| Pasta Fontes, 123.966 arquivos (3,6 GB) | Cópia | Exclusão |
+|---|---:|---:|
+| **GT Files 0.0.14** | **1,20 s** | **1,27 s** |
+| `cp -a` / `rm -rf` | 1,54 s | 1,37 s |
+| Nautilus | 3,53 s | 6,22 s |
+| `rsync -a` | 8,77 s | |
+| Dolphin | 247,95 s | 1,34 s |
+
+Mesmo NVMe com Btrfs, então todos os programas, menos o `rsync`, clonaram os blocos em vez de gravar 3,6 GB. Cache de leitura quente, mediana de 3 rodadas com a ordem trocando a cada rodada, numa sessão privada com tela virtual do KWin. Toda cópia foi conferida: byte a byte na primeira rodada e por contagem e tamanho nas outras. Na exclusão os tempos ficam próximos: GT Files, Dolphin e `rm` ficam a até 0,1 s um do outro. [Dados brutos](docs/benchmark/README.pt-BR.md#linux--0014)
 
 ## Novidades da 0.0.13
 

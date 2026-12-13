@@ -21,14 +21,32 @@ For mixed encodings, use **Auto (UTF-8 → ISO-8859-1)**. It found 176,824 lines
 
 ![Copy and delete times on Windows](v0.0.14/windows.svg)
 
-| Windows, same virtual disk | Copy 0.0.14 | Copy 0.0.13 | Copy RustyFiles | Delete 0.0.14 | Delete 0.0.13 | Delete RustyFiles |
-|---|---:|---:|---:|---:|---:|---:|
-| 10,000 small files (40 MB) | 1.24 s | 1.22 s | 1.71 s | 0.26 s | 0.24 s | 0.28 s |
-| 150 media files (3.3 GB) | 0.32 s | 0.32 s | 0.49 s | 0.26 s | 0.26 s | 0.26 s |
-| One 1.5 GB file | **0.33 s** | 0.54 s | 0.34 s | **0.001 s** | 0.11 s | 0.11 s |
-| One 4.3 GB file | **0.93 s** | 1.76 s | 1.37 s | **0.001 s** | 0.28 s | 0.29 s |
+| Windows, same virtual disk | GT Files 0.0.14 | GT Files 0.0.13 | RustyFiles | File Explorer | `robocopy` / `rd` |
+|---|---:|---:|---:|---:|---:|
+| Copy: 10,000 small files (40 MB) | 1.16 s | 1.22 s | 1.72 s | 9.15 s | 1.55 s |
+| Copy: 150 media files (3.3 GB) | 0.32 s | 0.33 s | 0.46 s | 0.83 s | 0.31 s |
+| Copy: One 1.5 GB file | 0.33 s | 0.47 s | 0.33 s | 0.35 s | 0.33 s |
+| Copy: One 4.3 GB file | 0.93 s | 1.77 s | 1.35 s | 1.38 s | 1.39 s |
+| Delete: 10,000 small files (40 MB) | 0.26 s | 0.30 s | 0.30 s | 0.90 s | 0.41 s |
+| Delete: 150 media files (3.3 GB) | 0.28 s | 0.28 s | 0.28 s | 0.28 s | 0.29 s |
+| Delete: One 1.5 GB file | 0.001 s | 0.11 s | 0.11 s | 0.12 s | 0.11 s |
+| Delete: One 4.3 GB file | 0.001 s | 0.27 s | 0.28 s | 0.30 s | 0.28 s |
 
-Windows Server 2025 virtual machine (10 cores, 8 GB), copying within the virtual disk C: and then deleting the copy for good. Each program ran its own engine without the window: GT Files through `tests/bench_engine.rs` with the app's default threads, RustyFiles through a small harness that calls its `fastcopy::transfer` and `fastdelete::delete_permanent` (source at commit c1114dd, built with the same `x86_64-pc-windows-gnu` target). The three took turns in every run; median of 5 runs, 9 for the two large files. The 1.5 GB file varied between series (0.33 s here, 0.46 s in a five-run series). Files of 1 GiB or more skip the Windows cache in 0.0.14, which is also why their copy is deleted in about 1 ms. [CSV](v0.0.14/windows.csv)
+Windows Server 2025 virtual machine (10 cores, 8 GB), copying within the virtual disk C: and then deleting the copy for good. No program had a window: GT Files through `tests/bench_engine.rs` with the app's default threads; RustyFiles through a small harness that calls its `fastcopy::transfer` and `fastdelete::delete_permanent` (source at commit c1114dd, built with the same `x86_64-pc-windows-gnu` target); File Explorer through `IFileOperation`, the engine that its Copy, Paste and Delete call, with no prompts (flags `0x0614`); `robocopy /MT:128` for the copy and `rd /s /q` for the delete. The five took turns in every run; median of 5 runs, 9 for the two large files. Files of 1 GiB or more skip the Windows cache in 0.0.14, which is also why their copy is deleted in about 1 ms. Real disks, hard drives and USB sticks were not tested. [CSV](v0.0.14/windows.csv)
+
+## Linux · 0.0.14
+
+![Copy and delete times for the Fontes folder on Linux](v0.0.14/linux.svg)
+
+| Fontes folder, 123,966 files, 1,796 folders, 3.61 GB | Copy | Delete |
+|---|---:|---:|
+| **GT Files 0.0.14** | **1.20 s** (1.20 to 1.24) | **1.27 s** (1.17 to 1.34) |
+| `cp -a --reflink=auto` / `rm -rf` | 1.54 s (1.51 to 2.04) | 1.37 s (0.90 to 1.38) |
+| Nautilus | 3.53 s (3.51 to 3.82) | 6.22 s (6.16 to 6.39) |
+| `rsync -a` | 8.77 s (7.90 to 8.94) | |
+| Dolphin | 247.95 s (227.03 to 267.11) | 1.34 s (1.34 to 1.91) |
+
+Same Samsung 9100 PRO with Btrfs, so every program except `rsync` cloned the blocks: about 165 MB of new space per copy, against 1.5 GB for `rsync`. Warm read cache, 3 runs with the order changing every run, in a private D-Bus session with a virtual KWin screen, so no window appeared on the desktop. Nautilus and Dolphin were driven over D-Bus, and their time ends when the copy is complete or the folder is gone. Every copy was checked, byte by byte in the first run and by count and size in the others, and the source stayed untouched. Script: [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). [Copy](v0.0.14/linux-copy.tsv) · [Delete](v0.0.14/linux-delete.tsv)
 
 ## Same-volume copy
 
