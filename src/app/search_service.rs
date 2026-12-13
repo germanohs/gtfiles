@@ -78,6 +78,13 @@ fn reserve_preview(summary: &ContentSearchSummary, used: &AtomicU64) -> bool {
         <= PREVIEW_BUDGET
 }
 
+// The counter is also shown by the progress UI. Never count a rejected hit.
+fn claim_result(count: &AtomicU64) -> Option<u64> {
+    count.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        (n < MAX_SEARCH_RESULTS as u64).then_some(n + 1)
+    }).ok()
+}
+
 #[derive(Default)]
 struct Batch {
     files: Vec<FileSearchMatch>,
@@ -118,7 +125,6 @@ impl FileSearchService {
             std::env::current_dir().unwrap_or_else(|_| fallback_root()).join(path)
         };
 
-        let found = Arc::new(Mutex::new(Vec::<FileSearchMatch>::new()));
         let error_examples = Arc::new(Mutex::new(Vec::<String>::new()));
         let examined = Arc::new(AtomicU64::new(0));
         let matching_lines = Arc::new(AtomicU64::new(0));
@@ -142,11 +148,10 @@ impl FileSearchService {
             }
         };
 
-        let name_count = Arc::new(AtomicU64::new(0));
+        let found_count = Arc::new(AtomicU64::new(0));
         let publish = {
-            let name_count = Arc::clone(&name_count);
+            let found_count = Arc::clone(&found_count);
             let examined = Arc::clone(&examined);
-            let found = Arc::clone(&found);
             let errors = Arc::clone(&errors);
             let skipped_binary = Arc::clone(&skipped_binary);
             let matching_lines = Arc::clone(&matching_lines);
@@ -156,7 +161,7 @@ impl FileSearchService {
                 if let Some(ref f) = cb {
                     f(FileSearchProgress {
                         examined_files: examined.load(Ordering::Relaxed),
-                        found_files: found.lock().unwrap().len() + name_count.load(Ordering::Relaxed) as usize,
+                        found_files: found_count.load(Ordering::Relaxed) as usize,
                         errors: errors.load(Ordering::Relaxed),
                         skipped_binary: skipped_binary.load(Ordering::Relaxed),
                         matching_lines: matching_lines.load(Ordering::Relaxed),
@@ -213,7 +218,7 @@ impl FileSearchService {
                 let query = query.clone();
                 let preview_bytes = Arc::clone(&preview_bytes);
                 let cancel = cancel.clone();
-                let found = Arc::clone(&found);
+                let found_count = Arc::clone(&found_count);
                 let matching_lines = Arc::clone(&matching_lines);
                 let skipped_binary = Arc::clone(&skipped_binary);
                 let current = Arc::clone(&current);
@@ -235,6 +240,9 @@ impl FileSearchService {
                             None
                         };
 
+                        // Each reader owns its output. Only the budgets and progress
+                        // counters are shared, even for a hit in every file.
+                        let mut local_hits = Vec::new();
                         let mut batch = Vec::new().into_iter();
                         while !cancel.is_cancelled() {
                             let Some(file) = batch.next() else {
@@ -300,9 +308,8 @@ impl FileSearchService {
                             };
                             match result {
                                 Ok(Some(matches)) => {
-                                    let mut guard = found.lock().unwrap();
-                                    if guard.len() >= MAX_SEARCH_RESULTS
-                                        || !reserve_preview(&matches, &preview_bytes)
+                                    if !reserve_preview(&matches, &preview_bytes)
+                                        || claim_result(&found_count).is_none()
                                     {
                                         truncated.store(true, Ordering::Relaxed);
                                         cancel.cancel();
@@ -310,8 +317,9 @@ impl FileSearchService {
                                     }
                                     matching_lines.fetch_add(matches.matching_lines, Ordering::Relaxed);
                                     let mut file = file;
+                                    file.name = file.full_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                                     file.content_matches = Some(matches);
-                                    guard.push(file);
+                                    local_hits.push(file);
                                 }
                                 Ok(None) => {}
                                 Err(ContentReadError::Cancelled) => break,
@@ -321,6 +329,7 @@ impl FileSearchService {
                                 Err(err) => record_error(&file.full_path, err.to_string()),
                             }
                         }
+                        local_hits
                     })
                 {
                     reader_handles.push(h);
@@ -413,26 +422,27 @@ impl FileSearchService {
                     }
                     let candidate = FileSearchMatch {
                         full_path: entry_path,
-                        name: name.into_owned(),
+                        // Most literal candidates never match. Materialize their
+                        // display name only when a reader retains a result.
+                        name: if query.has_contents() { String::new() } else { name.into_owned() },
                         created: created.and_then(|t| Timestamp::try_from(t).ok()),
                         modified: modified.and_then(|t| Timestamp::try_from(t).ok()),
                         length: meta.len(),
                         content_matches: None,
                     };
                     if !query.has_contents() {
-                        let count = name_count.fetch_add(1, Ordering::Relaxed);
+                        let Some(previous) = claim_result(&found_count) else {
+                            truncated.store(true, Ordering::Relaxed);
+                            cancel.cancel();
+                            return WalkDecision::Skip;
+                        };
                         if progress_enabled
-                            && count % 128 == 0
+                            && previous % 128 == 0
                             && let Ok(mut cur) = current.try_lock()
                         {
                             *cur = candidate.full_path.to_string_lossy().into_owned();
                         }
-                        if count < MAX_SEARCH_RESULTS as u64 {
-                            names[we.worker_id].lock().unwrap().push(candidate);
-                        } else {
-                            truncated.store(true, Ordering::Relaxed);
-                            cancel.cancel();
-                        }
+                        names[we.worker_id].lock().unwrap().push(candidate);
                     } else {
                         // Feed idle readers early. Increase batching once the queue is busy.
                         let limit = if tx.len() < reader_handles.len() / 2 {
@@ -458,8 +468,12 @@ impl FileSearchService {
             }
         }
         drop(tx);
+        let mut shards = Vec::with_capacity(reader_handles.len());
         for h in reader_handles {
-            reader_failed |= h.join().is_err();
+            match h.join() {
+                Ok(hits) => shards.push(hits),
+                Err(_) => reader_failed = true,
+            }
         }
         #[cfg(target_os = "linux")]
         if let Some(idx) = index && !cancel.is_cancelled() && !reader_failed {
@@ -467,11 +481,11 @@ impl FileSearchService {
             let _ = idx.save(&cancel);
         }
         if !query.has_contents() {
-            let mut all = found.lock().unwrap();
-            all.reserve((name_count.swap(0, Ordering::Relaxed) as usize).min(MAX_SEARCH_RESULTS));
-            for shard in names {
-                all.extend(shard.into_inner().unwrap());
-            }
+            shards.extend(names.into_iter().map(|shard| shard.into_inner().unwrap()));
+        }
+        let mut files = Vec::with_capacity(shards.iter().map(Vec::len).sum());
+        for shard in shards {
+            files.extend(shard);
         }
 
         {
@@ -491,7 +505,6 @@ impl FileSearchService {
         }
         publish();
 
-        let files = std::mem::take(&mut *found.lock().unwrap());
         let examples = std::mem::take(&mut *error_examples.lock().unwrap());
         Ok(FileSearchResult {
             files,
