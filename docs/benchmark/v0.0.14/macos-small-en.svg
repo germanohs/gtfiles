@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="406" viewBox="0 0 1040 406" font-family="Segoe UI, Inter, Noto Sans, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">10,000 files of 4 KiB on macOS  ·  GT Files × Finder</title>
+<desc id="desc">Median of 6 alternating rounds. All bars share the same scale. Lower is better.</desc>
+<rect width="1040" height="406" fill="#fff"/>
+<text x="28" y="38" font-size="25" font-weight="700" fill="#172a40" text-anchor="start">10,000 files of 4 KiB on macOS  ·  GT Files × Finder</text>
+<text x="28" y="67" font-size="16" font-weight="400" fill="#47596c" text-anchor="start">Median of 6 alternating rounds. All bars share the same scale. Lower is better.</text>
+<rect x="20" y="88" width="1000" height="38" rx="5" fill="#edf3f9"/>
+<text x="32" y="113" font-size="17" font-weight="700" fill="#172a40" text-anchor="start">Same APFS volume</text>
+<text x="826" y="113" font-size="15" font-weight="600" fill="#172a40" text-anchor="end">Median</text>
+<text x="928" y="113" font-size="15" font-weight="600" fill="#172a40" text-anchor="middle">Speedup</text>
+<path d="M32 218h976" stroke="#dfe7f0"/>
+<text x="32" y="169" font-size="18" font-weight="600" fill="#172a40" text-anchor="start">10,000 files</text>
+<text x="32" y="192" font-size="16" font-weight="400" fill="#47596c" text-anchor="start">4 KiB each</text>
+<text x="290" y="163" font-size="16" font-weight="600" fill="#0078D4" text-anchor="end">GT Files</text>
+<rect x="306" y="148" width="89.53" height="18" rx="3" fill="#0078D4"/>
+<text x="826" y="163" font-size="17" font-weight="600" fill="#172a40" text-anchor="end">708.5 ms</text>
+<text x="290" y="193" font-size="16" font-weight="600" fill="#52657b" text-anchor="end">Finder</text>
+<rect x="306" y="178" width="369.68" height="18" rx="3" fill="#52657b"/>
+<text x="826" y="193" font-size="17" font-weight="600" fill="#172a40" text-anchor="end">2,925.5 ms</text>
+<text x="928" y="170" font-size="24" font-weight="700" fill="#0078D4" text-anchor="middle">4.13×</text>
+<text x="928" y="193" font-size="16" font-weight="600" fill="#0078D4" text-anchor="middle">GT Files</text>
+<rect x="20" y="226" width="1000" height="38" rx="5" fill="#edf3f9"/>
+<text x="32" y="251" font-size="17" font-weight="700" fill="#172a40" text-anchor="start">Across APFS volumes · destination on a local disk image</text>
+<text x="826" y="251" font-size="15" font-weight="600" fill="#172a40" text-anchor="end">Median</text>
+<text x="928" y="251" font-size="15" font-weight="600" fill="#172a40" text-anchor="middle">Speedup</text>
+<path d="M32 356h976" stroke="#dfe7f0"/>
+<text x="32" y="307" font-size="18" font-weight="600" fill="#172a40" text-anchor="start">10,000 files</text>
+<text x="32" y="330" font-size="16" font-weight="400" fill="#47596c" text-anchor="start">4 KiB each</text>
+<text x="290" y="301" font-size="16" font-weight="600" fill="#0078D4" text-anchor="end">GT Files</text>
+<rect x="306" y="286" width="305.17" height="18" rx="3" fill="#0078D4"/>
+<text x="826" y="301" font-size="17" font-weight="600" fill="#172a40" text-anchor="end">2,415 ms</text>
+<text x="290" y="331" font-size="16" font-weight="600" fill="#52657b" text-anchor="end">Finder</text>
+<rect x="306" y="316" width="382.00" height="18" rx="3" fill="#52657b"/>
+<text x="826" y="331" font-size="17" font-weight="600" fill="#172a40" text-anchor="end">3,023 ms</text>
+<text x="928" y="308" font-size="24" font-weight="700" fill="#0078D4" text-anchor="middle">1.25×</text>
+<text x="928" y="331" font-size="16" font-weight="600" fill="#0078D4" text-anchor="middle">GT Files</text>
+<path d="M28 364h984" stroke="#cdd9e5"/>
+<text x="28" y="391" font-size="15" font-weight="400" fill="#47596c" text-anchor="start">VM · macOS Sonoma 14.8.9 · 8 vCPUs · 8 GiB RAM</text>
+<text x="1012" y="391" font-size="15" font-weight="400" fill="#47596c" text-anchor="end">Speedup = longer median ÷ shorter median</text>
+</svg>

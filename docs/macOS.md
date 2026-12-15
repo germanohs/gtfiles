@@ -2,15 +2,15 @@
 
 [English](#english)
 
-A [prévia 2 do GT Files 0.0.14 para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) reúne Apple Silicon e Intel em um único aplicativo. O alvo mínimo de compilação é o macOS 12. Os testes automatizados passaram no macOS 15 em [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154292) e [Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420).
+O [GT Files 0.0.14 para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) reúne Apple Silicon e Intel em um único aplicativo. O alvo mínimo de compilação é o macOS 12. Os testes automatizados passaram no macOS 15 em [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154292) e [Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420).
 
 ## Baixar e abrir
 
-1. Baixe `GTFiles-0.0.14-macos.2-universal.zip` e `SHA256SUMS-macos.2` da release 0.0.14. Salve os dois na mesma pasta.
-2. Nessa pasta, execute `grep '  GTFiles-0.0.14-macos.2-universal.zip$' SHA256SUMS-macos.2 | shasum -a 256 -c -` no Terminal. Confira se o nome do ZIP aparece com `OK`.
+1. Baixe `GTFiles-0.0.14-macos.2-universal.zip` e `SHA256SUMS` da release 0.0.14. Salve os dois na mesma pasta.
+2. Nessa pasta, execute `grep -F '  GTFiles-0.0.14-macos.2-universal.zip' SHA256SUMS | shasum -a 256 -c -` no Terminal. Confira se o nome do ZIP aparece com `OK`.
 3. Extraia o ZIP pelo Finder e abra **GT Files.app**. Use uma pasta com cópias de teste. **Excluir é permanente** e não envia arquivos à Lixeira.
 
-O pacote tem assinatura local ad hoc. O macOS pode bloquear a abertura porque a prévia não tem assinatura Developer ID nem notarização da Apple. Consulte as [orientações da Apple](https://support.apple.com/pt-br/102445) ou compile o aplicativo a partir dos fontes.
+O pacote tem assinatura local ad hoc. O macOS pode bloquear a abertura porque o aplicativo não tem assinatura Developer ID nem notarização da Apple. Consulte as [orientações da Apple](https://support.apple.com/pt-br/102445) ou compile o aplicativo a partir dos fontes.
 
 ## Compilar no Mac
 
@@ -26,7 +26,7 @@ O script gera `target/macos/GTFiles-0.0.14-macos-universal.zip` e preserva o nú
 
 Para testar apenas na arquitetura do Mac atual, execute `MACOSX_DEPLOYMENT_TARGET=12.0 cargo run --locked` na raiz do projeto.
 
-## Como validar a prévia
+## Como testar o aplicativo
 
 1. Abra uma pasta, crie uma aba com ⌘T e use ⌘L para digitar um caminho. Crie um arquivo pelo Finder e confira se a lista se atualiza.
 2. Copie arquivos com espaços e acentos usando ⌘C e ⌘V nos dois sentidos entre o Finder e o GT Files. Dentro do GT Files, ⌘X seguido de ⌘V move os arquivos.
@@ -38,15 +38,12 @@ O GT Files salva as preferências em `~/Library/Application Support/GTFiles/GTFi
 
 ## Repetir os testes publicados
 
-[Resultados e método](benchmark/README.pt-BR.md#macos--0014) · [Pacote de testes](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-benchmarks.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS-macos.2)
+Os [resultados e dados brutos](benchmark/README.pt-BR.md#macos--0014) e os scripts estão no repositório. O ZIP do aplicativo contém apenas o GT Files.
 
-1. Guarde os dois ZIPs da prévia 2 e `SHA256SUMS-macos.2` na mesma pasta. Confira ambos com `shasum -a 256 -c SHA256SUMS-macos.2`. Extraia os arquivos. Coloque `GT Files.app` ao lado dos scripts ou em `/Applications`.
-2. Em uma pasta gravável no APFS, abra [benchmark-macos.command](../scripts/benchmark-macos.command) com dois cliques. Permita ao Terminal automatizar o Finder quando solicitado. O teste gera suas próprias amostras e uma imagem APFS expansível de até 4 GiB. Deixe a VM ligada e aguarde o término. O script apaga as cópias verificadas e ejeta a imagem temporária. Veja `macos.csv` e `resumo.txt` em `Copy-*`.
-3. Quando as cópias terminarem, abra [benchmark-spotlight.command](../scripts/benchmark-spotlight.command) ao lado de `bench_macos_search`. O teste aguarda o Spotlight indexar a amostra. Se o limite de cinco minutos expirar, use `./benchmark-spotlight.command --resume Busca-XXXXXXXX` no Terminal, substituindo o nome pelo indicado na tela. Veja `macos-search.csv` em `~/GTFiles-Bench/Busca-*`.
-
-Para repetir somente a cópia de 1 GiB entre volumes da prévia 2, execute `./benchmark-macos.command cross-large` na pasta dos scripts. Para os quatro cenários históricos da [prévia 1](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.1), use o aplicativo daquela prévia.
-
-Os scripts usam o Perl incluído no Sonoma. O teste de cópia aceita os argumentos `small`, `large`, `cross-small` e `cross-large` para escolher cenários. Ao rodar todos com dois cliques, a ordem padrão é essa. Para compilar o [programa de busca](../examples/bench_macos_search.rs) no Mac com os fontes atuais, rode `GT_NO_BUMP=1 cargo build --release --locked --no-default-features --example bench_macos_search` e copie o executável de `target/release/examples/` para a pasta do script. O código que gera os gráficos e os testes está em `main`. A tag da prévia identifica o aplicativo medido.
+1. Salve [benchmark-macos.command](../scripts/benchmark-macos.command) ao lado de `GT Files.app` em uma pasta gravável no APFS. Abra o Terminal nessa pasta.
+2. Para copiar 10.000 arquivos de 4 KiB no mesmo volume e entre volumes, execute `/usr/bin/perl benchmark-macos.command small cross-small`. Permita que o Terminal automatize o Finder. Para o arquivo de 1 GiB entre volumes, use `/usr/bin/perl benchmark-macos.command cross-large`.
+3. Aguarde a conclusão. O script cria amostras e uma imagem APFS expansível de até 4 GiB, verifica as cópias, remove as amostras e ejeta a imagem. Veja `macos.csv` e `resumo.txt` na pasta `Copy-*`.
+4. Para medir a busca, compile o [programa de teste](../examples/bench_macos_search.rs) com `GT_NO_BUMP=1 cargo build --release --locked --no-default-features --example bench_macos_search` na raiz do código-fonte. Coloque `target/release/examples/bench_macos_search` ao lado de [benchmark-spotlight.command](../scripts/benchmark-spotlight.command) e execute `/usr/bin/perl benchmark-spotlight.command` nessa pasta. O Spotlight precisa indexar a amostra. Se o limite de cinco minutos expirar, use `/usr/bin/perl benchmark-spotlight.command --resume Busca-XXXXXXXX` com o nome indicado no Terminal.
 
 ## Comparar outra pasta com o Finder
 
@@ -64,7 +61,7 @@ Autorize a automação do Finder se o macOS solicitar. O teste alterna a ordem d
 - Para transferir arquivos do GT Files para outro aplicativo, use copiar e colar. O arraste para fora da janela ainda não está implementado.
 - Use o Finder para copiar ou apagar pacotes de aplicativos completos. A varredura do GT Files preserva pacotes `.app` que contêm `Contents/Info.plist`, pois eles podem depender de links internos.
 - O Finder gerencia a montagem e a ejeção de discos e a descoberta de servidores. O GT Files permite conectar um compartilhamento SMB pelo nome e navegar pelos volumes montados.
-- Esta prévia opera com as permissões do usuário. A administração de compartilhamentos Samba e o índice opcional de trigramas continuam específicos do Linux.
+- O GT Files opera com as permissões do usuário. A administração de compartilhamentos Samba e o índice opcional de trigramas continuam específicos do Linux.
 
 ## Compilação manual no GitHub
 
@@ -72,21 +69,17 @@ Em **Actions → macOS → Run workflow**, o [fluxo de compilação](../.github/
 
 ## English
 
-The [second macOS preview](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) targets macOS 12 or later on Apple Silicon and Intel. Automated tests passed on [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154292) and [Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420) running macOS 15. Download the universal ZIP and `SHA256SUMS-macos.2` from that release. In the download folder, run `grep '  GTFiles-0.0.14-macos.2-universal.zip$' SHA256SUMS-macos.2 | shasum -a 256 -c -`. Check for `OK`, extract the archive and open **GT Files.app**.
+The [macOS release](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) targets macOS 12 or later on Apple Silicon and Intel. Automated tests passed on [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154292) and [Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420) running macOS 15. Download the universal ZIP and `SHA256SUMS` from that release. In the download folder, run `grep -F '  GTFiles-0.0.14-macos.2-universal.zip' SHA256SUMS | shasum -a 256 -c -`. Check for `OK`, extract the archive and open **GT Files.app**.
 
-This test build has an ad hoc signature. It lacks a Developer ID signature and Apple notarization, so macOS may block it. See [Apple’s guidance](https://support.apple.com/en-us/102445). To build locally, install stable Rust with rustup and Xcode Command Line Tools. Run the commands under [Compilar no Mac](#compilar-no-mac) from the project root.
+The app has an ad hoc signature. It lacks a Developer ID signature and Apple notarization, so macOS may block it. See [Apple’s guidance](https://support.apple.com/en-us/102445). To build locally, install stable Rust with rustup and Xcode Command Line Tools. Run the commands under [Compilar no Mac](#compilar-no-mac) from the project root.
 
 Use disposable files for testing. **Deletion is permanent.** Use copy and paste to send files to Finder or another app. Use Finder to manage disks and copy or delete entire app bundles. SMB connections use macOS authentication. Administrator operations and the Linux-only optional index are unavailable. The manual macOS workflow tests both architectures and prepares an artifact without publishing a release.
 
 ### Reproduce the benchmarks
 
-[Results and methodology](benchmark/README.md#macos--0014) · [Benchmark kit](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-benchmarks.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS-macos.2)
+The [results and raw data](benchmark/README.md#macos--0014) and scripts live in the repository. The app ZIP contains only GT Files.
 
-Keep both preview 2 ZIP files and `SHA256SUMS-macos.2` together and run `shasum -a 256 -c SHA256SUMS-macos.2` before extraction. Put `GT Files.app` next to the scripts in a writable APFS folder or in `/Applications`.
-
-1. Double-click `benchmark-macos.command` and allow Terminal to automate Finder. The script generates its own test data, mounts a temporary APFS sparse image of up to 4 GiB, removes verified copies and detaches the image. Results are in `Copy-*/macos.csv`.
-2. After copying finishes, run `benchmark-spotlight.command` next to `bench_macos_search`. If Spotlight needs more than five minutes, run `./benchmark-spotlight.command --resume Busca-XXXXXXXX` with the run name shown in Terminal. Results are in `~/GTFiles-Bench/Busca-*/macos-search.csv`.
-
-Run `./benchmark-macos.command cross-large` from the script folder to repeat only the 1 GiB cross-volume test for preview 2. Use the [first preview](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.1) for its four historical scenarios.
-
-Both scripts use the Perl interpreter included with Sonoma. Build the application from `v0.0.14-macos.2`. For the universal search helper, run the **macOS** workflow on `main` with **Build only the universal search benchmark helper** selected.
+1. Save [benchmark-macos.command](../scripts/benchmark-macos.command) next to `GT Files.app` in a writable APFS folder. Open Terminal in that folder.
+2. Run `/usr/bin/perl benchmark-macos.command small cross-small` for the two small-file scenarios. Allow Terminal to automate Finder. For the 1 GiB cross-volume run, use `/usr/bin/perl benchmark-macos.command cross-large`.
+3. The script creates samples, mounts a temporary APFS disk image of up to 4 GiB, verifies the copies, removes samples and detaches the image. See `Copy-*/macos.csv` and `resumo.txt`.
+4. For content search, run `GT_NO_BUMP=1 cargo build --release --locked --no-default-features --example bench_macos_search` from the source root. Place `target/release/examples/bench_macos_search` next to [benchmark-spotlight.command](../scripts/benchmark-spotlight.command) and run `/usr/bin/perl benchmark-spotlight.command` there. If Spotlight needs more than five minutes to index the sample, run `/usr/bin/perl benchmark-spotlight.command --resume Busca-XXXXXXXX` with the folder name shown in Terminal.

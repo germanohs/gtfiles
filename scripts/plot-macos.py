@@ -43,7 +43,7 @@ def read_medians(path, scenarios=SCENARIOS):
     return values
 
 
-def chart(values, pt):
+def chart(values, pt, *, small_only=False):
     def number(value, places=1):
         result = f"{value:,.{places}f}"
         if places == 1:
@@ -53,16 +53,21 @@ def chart(values, pt):
     title = ("Cópia no macOS" if pt else "Copying on macOS") + "  ·  GT Files 0.0.14 × Finder"
     subtitle = ("Mediana de 6 rodadas em ordem alternada. Cada par de barras tem escala própria. Menor é melhor."
                 if pt else "Median of 6 rounds in alternating order. Each pair of bars has its own scale. Lower is better.")
+    height = 406 if small_only else 590
+    if small_only:
+        title = ("10.000 arquivos de 4 KiB no macOS" if pt else "10,000 files of 4 KiB on macOS") + "  ·  GT Files × Finder"
+        subtitle = ("Mediana de 6 rodadas alternadas. Todas as barras usam a mesma escala. Menor é melhor."
+                    if pt else "Median of 6 alternating rounds. All bars share the same scale. Lower is better.")
     groups = (("Mesmo volume APFS", "Entre volumes APFS · destino em imagem de disco local")
               if pt else ("Same APFS volume", "Across APFS volumes · destination on a local disk image"))
     sizes = ((("10.000 arquivos", "4 KiB cada"), ("1 arquivo", "1 GiB")) if pt else
              (("10,000 files", "4 KiB each"), ("1 file", "1 GiB")))
     svg = [
-        '<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="590" viewBox="0 0 1040 590" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="{height}" viewBox="0 0 1040 {height}" '
         'font-family="Segoe UI, Inter, Noto Sans, sans-serif" role="img" aria-labelledby="title desc">',
         f'<title id="title">{escape(title)}</title>',
         f'<desc id="desc">{escape(subtitle)}</desc>',
-        '<rect width="1040" height="590" fill="#fff"/>',
+        f'<rect width="1040" height="{height}" fill="#fff"/>',
     ]
 
     def text(x, y, label, size=16, weight=400, color="#172a40", anchor="start"):
@@ -72,13 +77,13 @@ def chart(values, pt):
     text(28, 38, title, 25, 700)
     text(28, 67, subtitle, color="#47596c")
     for group, heading in enumerate(groups):
-        top = 88 + group * 230
+        top = 88 + group * (138 if small_only else 230)
         svg.append(f'<rect x="20" y="{top}" width="1000" height="38" rx="5" fill="#edf3f9"/>')
         text(32, top + 25, heading, 17, 700)
         text(826, top + 25, "Mediana" if pt else "Median", 15, 600, anchor="end")
         text(928, top + 25, "Vantagem" if pt else "Speedup", 15, 600, anchor="middle")
         svg.append(f'<path d="M32 {top + 130}h976" stroke="#dfe7f0"/>')
-        for row, (count, size) in enumerate(sizes):
+        for row, (count, size) in enumerate(sizes[:1] if small_only else sizes):
             key = SCENARIOS[group * 2 + row]
             times = [values[key, app] for app in PROGRAMS]
             y = top + 84 + row * 92
@@ -86,7 +91,7 @@ def chart(values, pt):
             text(32, y + 20, size, color="#47596c")
             for app, color, ms, center in zip(PROGRAMS, COLORS, times, (y - 15, y + 15)):
                 text(290, center + 6, app, 16, 600, color, "end")
-                width = 382 * ms / max(times)
+                width = 382 * ms / (max(values.values()) if small_only else max(times))
                 svg.append(f'<rect x="306" y="{center - 9}" width="{width:.2f}" height="18" '
                            f'rx="3" fill="{color}"/>')
                 text(826, center + 6, f"{number(ms)} ms", 17, 600, anchor="end")
@@ -99,10 +104,10 @@ def chart(values, pt):
                 text(928, y - 2, f"{factor}×", 24, 700, COLORS[winner], "middle")
                 text(928, y + 21, PROGRAMS[winner], 16, 600, COLORS[winner], "middle")
 
-    svg.append('<path d="M28 548h984" stroke="#cdd9e5"/>')
-    text(28, 575, "VM · macOS Sonoma 14.8.9 · 8 vCPUs · 8 GiB RAM", 15, color="#47596c")
+    svg.append(f'<path d="M28 {height-42}h984" stroke="#cdd9e5"/>')
+    text(28, height - 15, "VM · macOS Sonoma 14.8.9 · 8 vCPUs · 8 GiB RAM", 15, color="#47596c")
     formula = "Vantagem = maior mediana ÷ menor mediana" if pt else "Speedup = longer median ÷ shorter median"
-    text(1012, 575, formula, 15, color="#47596c", anchor="end")
+    text(1012, height - 15, formula, 15, color="#47596c", anchor="end")
     return "\n".join([*svg, "</svg>", ""])
 
 
@@ -161,7 +166,7 @@ def bar_chart(times, pt, apps, title, subtitle, footer, notes=None):
 
 def large_copy_chart(values, pt):
     title = ("1 GiB entre volumes APFS" if pt else "1 GiB across APFS volumes")
-    title += "  ·  GT Files 0.0.14 " + ("(prévia 2) × Finder" if pt else "(preview 2) vs Finder")
+    title += "  ·  GT Files 0.0.14 × Finder"
     subtitle = ("Sonoma 14.8.9 em VM Intel · Mediana de 6 rodadas alternadas · Menor é melhor"
                 if pt else "Sonoma 14.8.9 on an Intel VM · Median of 6 alternating rounds · Lower is better")
     note = ("Imagem APFS no mesmo disco virtual. O SHA-256 foi verificado fora do tempo de cópia."
@@ -172,9 +177,12 @@ def large_copy_chart(values, pt):
 if __name__ == "__main__":
     medians = read_medians(DIRECTORY / "macos.csv")
     search = search_medians(DIRECTORY / "macos-search.csv")
-    large = read_medians(DIRECTORY / "macos-preview2.csv", ("cross-large",))
+    small = read_medians(DIRECTORY / "macos-small.csv", ("small", "cross-small"))
+    large = read_medians(DIRECTORY / "macos-large.csv", ("cross-large",))
     for language in ("en", "pt"):
-        (DIRECTORY / f"macos-preview2-{language}.svg").write_text(
+        (DIRECTORY / f"macos-small-{language}.svg").write_text(
+            chart(small, language == "pt", small_only=True), encoding="utf-8")
+        (DIRECTORY / f"macos-large-{language}.svg").write_text(
             large_copy_chart(large, language == "pt"), encoding="utf-8")
         (DIRECTORY / f"macos-{language}.svg").write_text(chart(medians, language == "pt"), encoding="utf-8")
         (DIRECTORY / f"macos-search-{language}.svg").write_text(
