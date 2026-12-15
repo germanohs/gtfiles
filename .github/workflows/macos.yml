@@ -1,0 +1,72 @@
+name: macOS
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GT_NO_BUMP: "1"
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test native build
+        run: |
+          rustup update stable --no-self-update
+          export TMPDIR="$(cd "$TMPDIR" && pwd -P)"
+          cargo +stable test --locked
+          cargo +stable check --locked --no-default-features --all-targets
+
+  package:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build universal app
+        run: |
+          rustup update stable --no-self-update
+          rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+          RUSTUP_TOOLCHAIN=stable bash scripts/build-macos.sh
+      - name: Verify the extracted app
+        run: |
+          ditto -x -k target/macos/GTFiles-*-macos-universal.zip "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/GT Files.app"
+          codesign --verify --strict --all-architectures "$app"
+          xcrun lipo "$app/Contents/MacOS/GTFiles" -verify_arch arm64 x86_64
+          cd target/macos
+          shasum -a 256 GTFiles-*-macos-universal.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GTFiles-macos-universal
+          path: |
+            target/macos/GTFiles-*-macos-universal.zip
+            target/macos/SHA256SUMS
+          if-no-files-found: error
+      - name: Render a test window
+        timeout-minutes: 3
+        run: |
+          app="$RUNNER_TEMP/app/GT Files.app"
+          GT_CONFIG="$RUNNER_TEMP/test.conf" GT_SCREENSHOT="$PWD/target/macos/gtfiles.png" \
+            "$app/Contents/MacOS/GTFiles" "$PWD/assets"
+          test -s "$PWD/target/macos/gtfiles.png"
+          sips -g pixelWidth -g pixelHeight target/macos/gtfiles.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GTFiles-macos-screenshot
+          path: target/macos/gtfiles.png
+          if-no-files-found: error

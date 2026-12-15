@@ -127,7 +127,7 @@ impl GtApp {
         let hover = drag.hover.take();
         let blocked = std::mem::take(&mut drag.blocked);
         let kind = hover.as_deref().map(|target| {
-            if mods.command {
+            if mods.command || (cfg!(target_os = "macos") && mods.alt) {
                 Transfer::Copy
             } else if mods.shift {
                 Transfer::Move
@@ -148,7 +148,7 @@ impl GtApp {
             if started {
                 self.dragged_out = true;
             } else {
-                self.toast(t!("Arraste indisponível. Use Ctrl+C e Ctrl+V.", "Drag unavailable. Use Ctrl+C and Ctrl+V."), super::app::ToastKind::Warning);
+                self.toast(tf!("Arraste indisponível. Use {} e {}.", "Drag unavailable. Use {} and {}.", shortcut!("C"), shortcut!("V")), super::app::ToastKind::Warning);
             }
             return;
         }

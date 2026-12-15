@@ -231,7 +231,7 @@ impl GtApp {
                                 self.reselect = vec![to.clone()];
                                 self.selected.clear();
                                 self.undo.push(super::undo::UndoAction::Rename { from: src.clone(), to });
-                                self.toast(tf!("Renomeado para {new_name} (Ctrl+Z desfaz)", "Renamed to {new_name} (Ctrl+Z undoes it)"), ToastKind::Success)
+                                self.toast(tf!("Renomeado para {new_name} ({} desfaz)", "Renamed to {new_name} ({} undoes it)", shortcut!("Z")), ToastKind::Success)
                             }
                             Err(e) => self.toast(e, ToastKind::Error),
                         }
@@ -444,7 +444,7 @@ impl GtApp {
         } else if !st.search_text.trim().is_empty() || st.active_search_request.is_some() {
             (I::MAGNIFYING_GLASS, t!("Nenhum resultado", "No results"), t!("Ajuste o filtro ou ative a pesquisa nas subpastas.", "Adjust the filter or turn on search in subfolders.").to_string())
         } else {
-            (I::FOLDER_OPEN, t!("Pasta vazia", "Empty folder"), t!("Arraste arquivos para cá ou use Colar (Ctrl+V).", "Drag files here or use Paste (Ctrl+V).").to_string())
+            (I::FOLDER_OPEN, t!("Pasta vazia", "Empty folder"), tf!("Arraste arquivos para cá ou use Colar ({}).", "Drag files here or use Paste ({}).", shortcut!("V")))
         };
         let c = rect.center() - Vec2::new(0.0, 30.0);
         if st.is_loading || st.is_searching {
@@ -496,15 +496,15 @@ impl GtApp {
             }
         }
         fluent::divider(ui);
-        if menu_item(ui, I::SCISSORS, t!("Recortar", "Cut"), "Ctrl+X", !items.is_empty()) {
+        if menu_item(ui, I::SCISSORS, t!("Recortar", "Cut"), shortcut!("X"), !items.is_empty()) {
             self.cut_selection_to_clipboard();
             ui.close();
         }
-        if menu_item(ui, I::COPY, t!("Copiar", "Copy"), "Ctrl+C", !items.is_empty()) {
+        if menu_item(ui, I::COPY, t!("Copiar", "Copy"), shortcut!("C"), !items.is_empty()) {
             self.copy_selection_to_clipboard();
             ui.close();
         }
-        if menu_item(ui, I::CLIPBOARD, t!("Colar aqui", "Paste here"), "Ctrl+V", true) {
+        if menu_item(ui, I::CLIPBOARD, t!("Colar aqui", "Paste here"), shortcut!("V"), true) {
             self.paste(false);
             ui.close();
         }
@@ -530,7 +530,7 @@ impl GtApp {
             self.begin_rename_selected();
             ui.close();
         }
-        if menu_item(ui, I::CLIPBOARD_TEXT, t!("Copiar caminho", "Copy path"), "Ctrl+Shift+C", !items.is_empty()) {
+        if menu_item(ui, I::CLIPBOARD_TEXT, t!("Copiar caminho", "Copy path"), shortcut!("Shift+C"), !items.is_empty()) {
             self.copy_path_text(ui.ctx(), &self.selected_paths());
             ui.close();
         }
@@ -566,29 +566,9 @@ impl GtApp {
                 ui.close();
             }
         });
-        ui.menu_button(t!("Como administrador", "As administrator"), |ui| {
-            let elev = crate::platform::elevation::elevation_label();
-            if fluent::enabled_if(ui, !items.is_empty(), |ui| fluent::menu_item(ui, None, &tf!("Copiar para… ({elev})", "Copy to… ({elev})"), "")).clicked() {
-                let paths = self.selected_paths();
-                let start = self.ctrl.state.current_path.clone();
-                self.dialogs.pick_folder(ui.ctx(), t!("Copiar como administrador — destino", "Copy as administrator — destination"), &start, DialogPurpose::CopyAsRootTo(paths));
-                ui.close();
-            }
-            if fluent::enabled_if(ui, !items.is_empty(), |ui| fluent::menu_item(ui, None, &tf!("Mover para… ({elev})", "Move to… ({elev})"), "")).clicked() {
-                let paths = self.selected_paths();
-                let start = self.ctrl.state.current_path.clone();
-                self.dialogs.pick_folder(ui.ctx(), t!("Mover como administrador — destino", "Move as administrator — destination"), &start, DialogPurpose::MoveAsRootTo(paths));
-                ui.close();
-            }
-            if fluent::menu_item(ui, None, &tf!("Colar aqui ({elev}) — copia, ou move se recortado", "Paste here ({elev}) — copies, or moves if cut"), "").clicked() {
-                self.paste(true);
-                ui.close();
-            }
-            if fluent::enabled_if(ui, !items.is_empty(), |ui| fluent::menu_item(ui, None, &tf!("Excluir… ({elev})", "Delete… ({elev})"), "")).clicked() {
-                self.request_delete(true);
-                ui.close();
-            }
-        });
+        if !cfg!(target_os = "macos") {
+            self.administrator_menu(ui, !items.is_empty());
+        }
         if let Some(it) = first.as_ref()
             && single
             && it.is_directory
@@ -616,6 +596,32 @@ impl GtApp {
         }
     }
 
+    fn administrator_menu(&mut self, ui: &mut egui::Ui, has_selection: bool) {
+        ui.menu_button(t!("Como administrador", "As administrator"), |ui| {
+            let elev = crate::platform::elevation::elevation_label();
+            if fluent::enabled_if(ui, has_selection, |ui| fluent::menu_item(ui, None, &tf!("Copiar para… ({elev})", "Copy to… ({elev})"), "")).clicked() {
+                let paths = self.selected_paths();
+                let start = self.ctrl.state.current_path.clone();
+                self.dialogs.pick_folder(ui.ctx(), t!("Copiar como administrador — destino", "Copy as administrator — destination"), &start, DialogPurpose::CopyAsRootTo(paths));
+                ui.close();
+            }
+            if fluent::enabled_if(ui, has_selection, |ui| fluent::menu_item(ui, None, &tf!("Mover para… ({elev})", "Move to… ({elev})"), "")).clicked() {
+                let paths = self.selected_paths();
+                let start = self.ctrl.state.current_path.clone();
+                self.dialogs.pick_folder(ui.ctx(), t!("Mover como administrador — destino", "Move as administrator — destination"), &start, DialogPurpose::MoveAsRootTo(paths));
+                ui.close();
+            }
+            if fluent::menu_item(ui, None, &tf!("Colar aqui ({elev}) — copia, ou move se recortado", "Paste here ({elev}) — copies, or moves if cut"), "").clicked() {
+                self.paste(true);
+                ui.close();
+            }
+            if fluent::enabled_if(ui, has_selection, |ui| fluent::menu_item(ui, None, &tf!("Excluir… ({elev})", "Delete… ({elev})"), "")).clicked() {
+                self.request_delete(true);
+                ui.close();
+            }
+        });
+    }
+
     pub fn background_context_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(240.0);
         if fluent::menu_item(ui, Some(I::FOLDER_PLUS), t!("Nova pasta", "New folder"), "").clicked() {
@@ -630,7 +636,7 @@ impl GtApp {
             self.paste(false);
             ui.close();
         }
-        if fluent::menu_item(ui, Some(I::SHIELD_CHECK), &tf!("Colar como administrador ({})", "Paste as administrator ({})", crate::platform::elevation::elevation_label()), "").clicked() {
+        if !cfg!(target_os = "macos") && fluent::menu_item(ui, Some(I::SHIELD_CHECK), &tf!("Colar como administrador ({})", "Paste as administrator ({})", crate::platform::elevation::elevation_label()), "").clicked() {
             self.paste(true);
             ui.close();
         }

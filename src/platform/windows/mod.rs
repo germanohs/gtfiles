@@ -5,6 +5,7 @@ pub mod fs_ops;
 pub mod network;
 mod nt;
 pub mod paths;
+#[path = "../samba_unavailable.rs"]
 pub mod samba;
 pub mod storage;
 pub mod tools;

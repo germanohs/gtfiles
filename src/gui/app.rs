@@ -354,7 +354,7 @@ impl GtApp {
     }
 
     pub fn open_item(&mut self, item: &ExplorerItem) {
-        if item.is_directory {
+        if item.is_directory && !crate::core::paths::is_application_bundle(&item.full_path) {
             self.navigate(item.full_path.clone());
         } else if let Err(err) = crate::platform::desktop::open_with_default_app(&item.full_path) {
             self.toast(tf!("Não foi possível abrir: {err}", "Could not open: {err}"), ToastKind::Error);
@@ -410,7 +410,7 @@ impl GtApp {
         } else if cut {
             t!("cole para mover", "paste to move")
         } else {
-            t!("Ctrl+V aqui ou em outro programa compatível", "Ctrl+V here or in another compatible app")
+            t!("Cole aqui ou em outro programa compatível", "Paste here or in another compatible app")
         };
         self.toast(tf!("{n} item(ns) {verb} — {hint}", "{n} item(s) {verb} — {hint}"), ToastKind::Info);
     }
@@ -932,19 +932,26 @@ impl GtApp {
             let idx = self.ctrl.state.active_tab_index;
             self.close_tab(idx);
         }
-        if consume(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab) {
+        let tab_modifier = if cfg!(target_os = "macos") { Modifiers::CTRL } else { Modifiers::COMMAND };
+        if consume(tab_modifier | Modifiers::SHIFT, Key::Tab) {
             self.cycle_tab(-1);
         }
-        if consume(Modifiers::COMMAND, Key::Tab) {
+        if consume(tab_modifier, Key::Tab) {
             self.cycle_tab(1);
         }
-        if consume(Modifiers::NONE, Key::F5) {
+        if consume(Modifiers::NONE, Key::F5) || (cfg!(target_os = "macos") && consume(Modifiers::COMMAND, Key::R)) {
             self.reload_keep_selection();
         }
         if consume(Modifiers::SHIFT, Key::F4) {
             self.open_terminal_here();
         }
-        if consume(Modifiers::COMMAND, Key::H) {
+        // Cmd+H e Cmd+Tab pertencem ao macOS.
+        let show_hidden = if cfg!(target_os = "macos") {
+            consume(Modifiers::COMMAND | Modifiers::SHIFT, Key::Period)
+        } else {
+            consume(Modifiers::COMMAND, Key::H)
+        };
+        if show_hidden {
             let v = !self.ctrl.state.show_hidden;
             self.ctrl.set_show_hidden(v);
         }
@@ -957,7 +964,7 @@ impl GtApp {
         if consume(Modifiers::ALT, Key::ArrowRight) {
             self.nav_forward();
         }
-        if consume(Modifiers::ALT, Key::ArrowUp) {
+        if consume(Modifiers::ALT, Key::ArrowUp) || (cfg!(target_os = "macos") && !typing && consume(Modifiers::COMMAND, Key::ArrowUp)) {
             self.nav_up();
         }
         // Botões laterais do mouse (voltar/avançar).
@@ -973,7 +980,7 @@ impl GtApp {
         if b2 {
             self.nav_forward();
         }
-        if consume(Modifiers::ALT, Key::Enter) {
+        if consume(Modifiers::ALT, Key::Enter) || (cfg!(target_os = "macos") && !typing && consume(Modifiers::COMMAND, Key::I)) {
             let paths = self.selected_paths();
             self.open_properties(paths);
         }
@@ -1280,7 +1287,7 @@ impl GtApp {
                 egui::TextEdit::singleline(&mut text)
                     .frame(egui::Frame::NONE)
                     .desired_width(f32::INFINITY)
-                    .hint_text(t!("Caminho, ~/pasta, smb://servidor/pasta, sftp://…", "Path, ~/folder, smb://server/folder, sftp://…")),
+                    .hint_text(if cfg!(target_os = "macos") { t!("Caminho, ~/pasta, smb://servidor/pasta", "Path, ~/folder, smb://server/folder") } else { t!("Caminho, ~/pasta, smb://servidor/pasta, sftp://…", "Path, ~/folder, smb://server/folder, sftp://…") }),
             );
             if self.focus_address {
                 use egui::text::{CCursor, CCursorRange};
@@ -1382,7 +1389,7 @@ impl GtApp {
                 ui.ctx().copy_text(current.to_string_lossy().into_owned());
                 ui.close();
             }
-            if fluent::menu_item(ui, None, t!("Editar endereço", "Edit address"), "Ctrl+L").clicked() {
+            if fluent::menu_item(ui, None, t!("Editar endereço", "Edit address"), shortcut!("L")).clicked() {
                 edit = true;
                 ui.close();
             }
@@ -1391,7 +1398,7 @@ impl GtApp {
             self.address_edit = Some(current.to_string_lossy().into_owned());
             self.focus_address = true;
         }
-        resp.on_hover_text(t!("Clique para digitar um endereço (Ctrl+L)", "Click to type an address (Ctrl+L)"));
+        resp.on_hover_text(shortcut!("Clique para digitar um endereço", "Click to type an address", "L"));
         if let Some(path) = nav {
             self.navigate(path);
         }
@@ -1543,7 +1550,7 @@ impl GtApp {
             }
             ui.vertical(|ui| {
                 ui.add_space(12.0);
-                if fluent::icon_button_small(ui, I::PLUS, t!("Nova aba (Ctrl+T)", "New tab (Ctrl+T)"), 28.0).clicked() {
+                if fluent::icon_button_small(ui, I::PLUS, shortcut!("Nova aba", "New tab", "T"), 28.0).clicked() {
                     let path = self.ctrl.state.current_path.clone();
                     self.open_tab(path);
                 }
@@ -1569,7 +1576,7 @@ impl GtApp {
             ui.spacing_mut().item_spacing.x = 2.0;
             let has_sel = !self.selected.is_empty();
             let new_folder = if compact {
-                fluent::icon_button(ui, I::FOLDER_PLUS, t!("Nova pasta (Ctrl+Shift+N)", "New folder (Ctrl+Shift+N)"))
+                fluent::icon_button(ui, I::FOLDER_PLUS, shortcut!("Nova pasta", "New folder", "Shift+N"))
             } else {
                 fluent::button(ui, fluent::BtnKind::Subtle, Some(I::FOLDER_PLUS), t!("Nova pasta", "New folder"))
             };
@@ -1578,13 +1585,13 @@ impl GtApp {
             }
             fluent::command_separator(ui);
             // Grupo da área de transferência só com ícones, como no Windows 11.
-            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::SCISSORS, t!("Recortar (Ctrl+X)", "Cut (Ctrl+X)"))).clicked() {
+            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::SCISSORS, shortcut!("Recortar", "Cut", "X"))).clicked() {
                 self.cut_selection_to_clipboard();
             }
-            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::COPY, t!("Copiar (Ctrl+C)", "Copy (Ctrl+C)"))).clicked() {
+            if fluent::enabled_if(ui, has_sel, |ui| fluent::icon_button(ui, I::COPY, shortcut!("Copiar", "Copy", "C"))).clicked() {
                 self.copy_selection_to_clipboard();
             }
-            if fluent::icon_button(ui, I::CLIPBOARD, t!("Colar (Ctrl+V)", "Paste (Ctrl+V)")).clicked() {
+            if fluent::icon_button(ui, I::CLIPBOARD, shortcut!("Colar", "Paste", "V")).clicked() {
                 self.paste(false);
             }
             if fluent::enabled_if(ui, self.selected.len() == 1, |ui| fluent::icon_button(ui, I::PENCIL_SIMPLE, t!("Renomear (F2)", "Rename (F2)"))).clicked() {
@@ -1622,7 +1629,7 @@ impl GtApp {
     /// Lado direito da barra de comandos (exibição, pesquisa, operações, configurações).
     fn command_bar_right(&mut self, ui: &mut egui::Ui, p: &fluent::Palette, compact: bool) {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if fluent::icon_button(ui, I::GEAR_SIX, t!("Preferências (Ctrl+,)", "Settings (Ctrl+,)")).clicked() {
+                if fluent::icon_button(ui, I::GEAR_SIX, shortcut!("Preferências", "Settings", ",")).clicked() {
                     self.prefs = Some(PrefsDraft::from_settings(&self.ctrl.state.settings));
                 }
                 let running = self.ctrl.state.active_operation_count();
@@ -1650,7 +1657,7 @@ impl GtApp {
                 }
                 fluent::command_separator(ui);
                 let hidden = self.ctrl.state.show_hidden;
-                if fluent::icon_toggle(ui, if hidden { I::EYE } else { I::EYE_SLASH }, t!("Mostrar ocultos (Ctrl+H)", "Show hidden files (Ctrl+H)"), hidden).clicked() {
+                if fluent::icon_toggle(ui, if hidden { I::EYE } else { I::EYE_SLASH }, if cfg!(target_os = "macos") { shortcut!("Mostrar ocultos", "Show hidden files", "Shift+.") } else { shortcut!("Mostrar ocultos", "Show hidden files", "H") }, hidden).clicked() {
                     self.ctrl.set_show_hidden(!hidden);
                 }
                 let sub = self.ctrl.state.settings.search_subfolders;
@@ -1658,7 +1665,7 @@ impl GtApp {
                     self.ctrl.set_search_subfolders(!sub);
                     self.ctrl.state.save_settings();
                 }
-                if fluent::icon_button(ui, I::FUNNEL, t!("Pesquisa avançada (Ctrl+Shift+F)", "Advanced search (Ctrl+Shift+F)")).clicked() {
+                if fluent::icon_button(ui, I::FUNNEL, shortcut!("Pesquisa avançada", "Advanced search", "Shift+F")).clicked() {
                     self.adv_search_open = !self.adv_search_open;
                 }
                 let (loading, searching, adv) = {
@@ -2063,7 +2070,9 @@ impl GtApp {
             let done = std::sync::Arc::clone(&self.shot_done);
             let ctx2 = ctx.clone();
             ctx.request_screenshot(move |img| {
-                let _ = save_png(&out, &img);
+                if let Err(err) = save_png(&out, &img) {
+                    eprintln!("GT_SCREENSHOT {out}: {err}");
+                }
                 done.store(true, std::sync::atomic::Ordering::SeqCst);
                 ctx2.request_repaint();
             });
@@ -2083,7 +2092,7 @@ fn save_png(path: &str, img: &egui::ColorImage) -> std::io::Result<()> {
     let mut w = enc.write_header().map_err(std::io::Error::other)?;
     let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
     w.write_image_data(&bytes).map_err(std::io::Error::other)?;
-    Ok(())
+    w.finish().map_err(std::io::Error::other)
 }
 
 /// Primeiro argumento que é um caminho (ignora `--config <arquivo>` e outras opções).
@@ -2094,7 +2103,7 @@ fn first_path_arg() -> Option<String> {
             args.next();
             continue;
         }
-        if a.starts_with("--") {
+        if a.starts_with("--") || (cfg!(target_os = "macos") && a.starts_with("-psn_")) {
             continue;
         }
         return Some(a);
@@ -2342,6 +2351,15 @@ impl GtApp {
 }
 
 impl eframe::App for GtApp {
+    #[cfg(target_os = "macos")]
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Em uma sessão de teste do macOS, a janela pode ficar encoberta.
+        if std::env::var_os("GT_SCREENSHOT").is_some() && ctx.input(|i| i.viewport().visible() == Some(false)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         // O compositor passa a receber o botão no Wayland. Encerra o gesto do
@@ -2382,7 +2400,7 @@ impl eframe::App for GtApp {
 
         if self.last_hotplug_poll.elapsed() > Duration::from_secs(2) {
             self.last_hotplug_poll = Instant::now();
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             if self.rename.is_none() && self.modal.is_none() && self.ctrl.directory_changed() {
                 self.reload_keep_selection();
             }

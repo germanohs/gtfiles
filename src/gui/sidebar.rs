@@ -445,15 +445,15 @@ impl GtApp {
 
     fn path_context_menu(&mut self, r: &egui::Response, path: &Path) {
         fluent::context_menu(&r, |ui| {
-            if fluent::menu_item(ui, Some(I::SCISSORS), t!("Recortar (Ctrl+X)", "Cut (Ctrl+X)"), "").clicked() {
+            if fluent::menu_item(ui, Some(I::SCISSORS), shortcut!("Recortar", "Cut", "X"), "").clicked() {
                 self.put_paths_on_clipboard(vec![path.to_path_buf()], true);
                 ui.close();
             }
-            if fluent::menu_item(ui, Some(I::COPY), t!("Copiar (Ctrl+C)", "Copy (Ctrl+C)"), "").clicked() {
+            if fluent::menu_item(ui, Some(I::COPY), shortcut!("Copiar", "Copy", "C"), "").clicked() {
                 self.put_paths_on_clipboard(vec![path.to_path_buf()], false);
                 ui.close();
             }
-            if fluent::menu_item(ui, Some(I::CLIPBOARD), t!("Colar dentro (Ctrl+V)", "Paste inside (Ctrl+V)"), "").clicked() {
+            if fluent::menu_item(ui, Some(I::CLIPBOARD), shortcut!("Colar dentro", "Paste inside", "V"), "").clicked() {
                 self.paste_into(Some(path.to_path_buf()), false);
                 ui.close();
             }

@@ -8,6 +8,8 @@
 
 GT Files browses folders in tabs, copies and deletes in parallel, and searches inside thousands of files. It looks like Windows 11, with light and dark themes, and runs on Windows and Linux (Wayland and X11).
 
+**Experimental macOS support** · The current source includes a [preview for Apple Silicon and Intel](docs/macOS.md#english). The published 0.0.14 binaries are for Windows and Linux.
+
 ![Tabbed file browser in dark mode](docs/images/01_explorador_escuro.png)
 
 **On this page:** [Download](#download-0014) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Windows and Linux](#differences-between-windows-and-linux) · [Build](#build-from-source)

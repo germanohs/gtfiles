@@ -109,7 +109,7 @@ pub struct TreeNodeData {
 pub enum UiEvent {
     DirectoryPreview { version: u64, items: Vec<ExplorerItem> },
     DirectoryLoaded {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         watch: Option<super::dir_cache::Watch>,
         prepared: (Vec<usize>, (SortColumn, bool), String),
         version: u64,

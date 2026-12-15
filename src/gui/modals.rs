@@ -309,7 +309,7 @@ impl GtApp {
             }
             Modal::PathInput { purpose, value } => {
                 let r = content_dialog(ctx, t!("Informe o caminho", "Enter the path"), Some(t!("Usar este caminho", "Use this path")), None, t!("Cancelar", "Cancel"), DialogResult::Primary, |ui| {
-                    ui.label(body(t!("Nenhum seletor de arquivos do sistema (kdialog ou zenity) foi encontrado. Digite o caminho:", "No system file picker (kdialog or zenity) was found. Type the path:")));
+                    ui.label(body(t!("Seletor de arquivos indisponível. Digite o caminho.", "File picker unavailable. Enter the path.")));
                     text_box(ui, value, t!("/caminho/para/pasta", "/path/to/folder"), f32::INFINITY);
                 });
                 match r {

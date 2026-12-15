@@ -1,13 +1,16 @@
 //! Integração com o desktop: área de transferência de arquivos, diálogos nativos, ícone e
-//! atalho do aplicativo. Aqui fica só o que é comum; cada sistema tem o seu arquivo
-//! (`desktop/linux.rs`, `desktop/windows.rs`), escolhido na compilação.
+//! atalho do aplicativo. Cada sistema tem seu próprio módulo, escolhido na compilação.
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod linux;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use linux as os;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as os;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -27,7 +30,7 @@ pub const APP_ID: &str = "br.gt.Files";
 /// Conteúdo de arquivos na área de transferência do sistema.
 pub struct ClipboardFiles {
     pub paths: Vec<PathBuf>,
-    /// `true` quando o Dolphin/Nautilus marcou como "Recortar" (mover ao colar).
+    /// `true` quando os arquivos foram recortados (mover ao colar).
     pub cut: bool,
     /// `false` quando não foi possível ler a área de transferência do sistema.
     pub readable: bool,
@@ -47,7 +50,7 @@ pub enum DialogPurpose {
 pub enum DialogOutcome {
     Picked(DialogPurpose, PathBuf),
     Cancelled,
-    /// Nem `kdialog` nem `zenity` disponíveis: a interface pede o caminho em um campo próprio.
+    /// Diálogo indisponível. A interface pede o caminho em um campo próprio.
     Unavailable(DialogPurpose, PathBuf),
 }
 
@@ -85,6 +88,7 @@ pub const ICON_128: &[u8] = include_bytes!("../../assets/icons/br.gt.Files-128.p
 
 /// Situação da regra de janela do KWin que lembra a posição do GT Files.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum KwinRule {
     /// Não há regra para o app.
     Missing,

@@ -5,9 +5,10 @@ pub use crate::core::paths::{
     normalize_roots, unique_path,
 };
 use crate::platform::paths::name_key;
+#[cfg(not(target_os = "macos"))]
+pub use crate::platform::elevation::{build_root_copy_args, build_root_delete_args};
 pub use crate::platform::elevation::{
-    build_root_copy_args, build_root_delete_args, elevation_label, run_root_copy, run_root_delete,
-    run_root_move,
+    elevation_label, run_root_copy, run_root_delete, run_root_move,
 };
 pub use crate::platform::fs_ops::{is_btrfs, safe_rename, same_path};
 
@@ -18,7 +19,7 @@ use crate::core::operation_progress::{
 };
 use crate::platform::copier::{
     cancelled_error, make_dir_at, open_dir_beneath, open_dir_no_symlinks, open_source_guarded,
-    publish_tmpfile, remove_file_at_checked, rename_noreplace, NativeCopier as LinuxNativeCopier,
+    publish_tmpfile, remove_file_at_checked, rename_noreplace, NativeCopier,
 };
 use crate::platform::fs_ops::{
     atomic_replace, check_exact_path, file_mode, file_snapshot_from_metadata,
@@ -698,6 +699,15 @@ impl FileOperationService {
                                 continue;
                             }
 
+                            // O motor não percorre links. Um pacote .app copiado ou excluído
+                            // em partes poderia perder frameworks ou invalidar a assinatura.
+                            if crate::core::paths::is_application_bundle(&src_dir) {
+                                record_error(&src_dir, &io::Error::new(
+                                    io::ErrorKind::Unsupported,
+                                    t!("Use o Finder para copiar ou excluir um aplicativo completo.", "Use Finder to copy or delete an entire application."),
+                                ));
+                                continue;
+                            }
                             local_dirs.push(PlannedDirectory {
                                 source: src_dir.clone(),
                                 target: tgt_dir.clone(),
@@ -726,6 +736,13 @@ impl FileOperationService {
                                     let entry_target = tgt_dir.as_ref().map(|t| t.join(&entry.name));
 
                                     if kind == EntryKind::Directory {
+                                        #[cfg(target_os = "macos")]
+                                        if volume_id(&src_dir, &dir_meta) != Some(snapshot.dev) {
+                                            return Err(io::Error::new(
+                                                io::ErrorKind::InvalidInput,
+                                                t!("Unidade montada dentro da pasta. Seu conteúdo foi preservado.", "Mounted volume inside this folder. Its contents were preserved."),
+                                            ));
+                                        }
                                         // Pasta de destino que não existia: nada abaixo dela existe, e
                                         // as conferências do destino ficam para a criação e a cópia.
                                         let mut absent = tgt_absent;
@@ -870,12 +887,12 @@ impl FileOperationService {
                     let affinity = preferred.as_deref().and_then(|cpus| {
                         crate::platform::linux::copy_affinity::prefer(cpus, workers)
                     });
-                    let mut copier = LinuxNativeCopier::new();
+                    let mut copier = NativeCopier::new();
                     copier.parallel_ranges = plan.files.len() == 1 && workers > 1;
                     (copier, affinity)
                 }
                 #[cfg(not(target_os = "linux"))]
-                (LinuxNativeCopier::new(), ())
+                (NativeCopier::new(), ())
             },
             |(copier, _affinity), file| {
                 metrics.current(&file.source.to_string_lossy());
@@ -976,7 +993,7 @@ impl FileOperationService {
 
 pub fn copy_planned_file<F>(
     file: &PlannedFile,
-    copier: &mut LinuxNativeCopier,
+    copier: &mut NativeCopier,
     cancel: &CancelToken,
     on_written: &mut F,
 ) -> io::Result<()>
@@ -1088,7 +1105,7 @@ fn copy_planned_file_unnamed<F>(
     file: &PlannedFile,
     target: &Path,
     parent: &Path,
-    copier: &mut LinuxNativeCopier,
+    copier: &mut NativeCopier,
     cancel: &CancelToken,
     on_written: &mut F,
 ) -> io::Result<bool>

@@ -25,7 +25,18 @@ pub fn is_filesystem_root(path: &Path) -> bool {
     if norm == Path::new("/") {
         return true;
     }
+    #[cfg(target_os = "macos")]
+    if crate::platform::paths::is_volume_root(&norm) {
+        return true;
+    }
     is_root_components(&norm)
+}
+
+/// Um pacote de aplicativo costuma ter links internos essenciais à sua execução.
+pub(crate) fn is_application_bundle(path: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        && path.join("Contents/Info.plist").is_file()
 }
 
 pub fn normalize_lexical(path: &Path) -> PathBuf {
@@ -51,6 +62,8 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
             Component::Normal(part) => out.push(part),
         }
     }
+    #[cfg(target_os = "macos")]
+    let out = crate::platform::paths::normalize_system_aliases(out);
     if out.as_os_str().is_empty() {
         fallback_root()
     } else {

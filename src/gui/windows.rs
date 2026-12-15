@@ -719,7 +719,7 @@ impl NetworkForm {
             port: r.port.map(|p| p.to_string()).unwrap_or_default(),
             share: r.share_or_path.clone(),
             user: r.username.clone().unwrap_or_default(),
-            password: r.password.clone().unwrap_or_default(),
+            password: if cfg!(target_os = "macos") { String::new() } else { r.password.clone().unwrap_or_default() },
             domain: r.domain.clone().unwrap_or_default(),
             kernel_cifs: r.prefer_kernel_cifs,
             save: false,
@@ -759,7 +759,7 @@ impl NetworkForm {
         for (label, v) in [(t!("Usuário", "Username"), &self.user), (t!("Domínio", "Domain"), &self.domain)] {
             crate::core::network_models::validate_credential_value(label, v)?;
         }
-        Ok(NetworkConnectRequest {
+        let req = NetworkConnectRequest {
             protocol: self.protocol,
             host: self.host.trim().to_string(),
             port,
@@ -768,7 +768,10 @@ impl NetworkForm {
             password: (!self.password.is_empty()).then(|| self.password.clone()),
             domain: Self::opt(&self.domain),
             prefer_kernel_cifs: self.kernel_cifs,
-        })
+        };
+        #[cfg(target_os = "macos")]
+        crate::platform::network::validate_request(&req)?;
+        Ok(req)
     }
 
     fn bookmark(&self) -> NetworkBookmark {
@@ -843,10 +846,14 @@ impl GtApp {
             ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
                     ui.label(body(t!("Protocolo", "Protocol")));
-                    let labels: Vec<&str> = NetworkProtocol::ALL.iter().map(|p| p.label()).collect();
-                    let mut i = NetworkProtocol::ALL.iter().position(|p| *p == f.protocol).unwrap_or(0);
-                    if combo_box(ui, "proto", &mut i, &labels, 240.0) {
-                        f.protocol = NetworkProtocol::ALL[i];
+                    if cfg!(target_os = "macos") {
+                        ui.label(body(f.protocol.label()));
+                    } else {
+                        let labels: Vec<&str> = NetworkProtocol::ALL.iter().map(|p| p.label()).collect();
+                        let mut i = NetworkProtocol::ALL.iter().position(|p| *p == f.protocol).unwrap_or(0);
+                        if combo_box(ui, "proto", &mut i, &labels, 240.0) {
+                            f.protocol = NetworkProtocol::ALL[i];
+                        }
                     }
                 });
                 ui.vertical(|ui| {
@@ -855,7 +862,12 @@ impl GtApp {
                 });
             });
             ui.label(body(t!("Servidor", "Server")));
-            text_box(ui, &mut f.host, t!("Nome, IP ou smb://servidor/pasta", "Name, IP or smb://server/folder"), FIELD_W);
+            let host_hint = if cfg!(target_os = "macos") {
+                t!("Nome ou IP do servidor", "Server name or IP address")
+            } else {
+                t!("Nome, IP ou smb://servidor/pasta", "Name, IP or smb://server/folder")
+            };
+            text_box(ui, &mut f.host, host_hint, FIELD_W);
             ui.label(body(if f.protocol == NetworkProtocol::Smb { t!("Compartilhamento", "Share") } else { t!("Caminho", "Path") }));
             text_box(ui, &mut f.share, if f.protocol == NetworkProtocol::Smb { t!("ex.: Publico", "e.g. Public") } else { t!("ex.: /home/usuario", "e.g. /home/user") }, FIELD_W);
             ui.horizontal_wrapped(|ui| {
@@ -863,6 +875,7 @@ impl GtApp {
                     ui.label(body(t!("Usuário", "Username")));
                     text_box(ui, &mut f.user, t!("Opcional", "Optional"), 200.0);
                 });
+                #[cfg(not(target_os = "macos"))]
                 ui.vertical(|ui| {
                     ui.label(body(t!("Senha", "Password")));
                     text_field(ui, egui::TextEdit::singleline(&mut f.password).password(true).hint_text(t!("Não é salva em disco", "Not saved to disk")).desired_width(200.0));
@@ -871,6 +884,7 @@ impl GtApp {
             if f.protocol == NetworkProtocol::Smb {
                 ui.label(body(t!("Domínio", "Domain")));
                 text_box(ui, &mut f.domain, t!("Opcional (ex.: WORKGROUP)", "Optional (e.g. WORKGROUP)"), FIELD_W);
+                #[cfg(target_os = "linux")]
                 checkbox(ui, &mut f.kernel_cifs, t!("Preferir a montagem CIFS do kernel (mais rápida)", "Prefer the kernel CIFS mount (faster)"));
             }
             checkbox(ui, &mut f.save, t!("Salvar atalho na barra lateral", "Save shortcut in the sidebar"));
@@ -879,6 +893,10 @@ impl GtApp {
             }
             if let Some(e) = &f.error {
                 ui.label(RichText::new(e).color(fl::pal().critical));
+            }
+            if cfg!(target_os = "macos") {
+                ui.label(caption(t!("O macOS pedirá a senha se necessário. Para outros protocolos, use o Finder.", "macOS will ask for a password if needed. Use Finder for other protocols.")));
+                return;
             }
             divider(ui);
             ui.horizontal_wrapped(|ui| {

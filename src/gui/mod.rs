@@ -1,5 +1,23 @@
 //! Interface gráfica do GT Files 4 (egui/eframe). O motor de desenho é escolhido na compilação,
-//! no `Cargo.toml`: OpenGL (glow) no Linux, com Wayland e X11, e DirectX 12 (wgpu) no Windows.
+//! no `Cargo.toml`: OpenGL no Linux (Wayland e X11) e no macOS, DirectX 12 no Windows.
+
+/// O mesmo modificador que o egui entrega como Modifiers::COMMAND.
+#[cfg(target_os = "macos")]
+macro_rules! command_label { () => { "Cmd+" }; }
+#[cfg(not(target_os = "macos"))]
+macro_rules! command_label { () => { "Ctrl+" }; }
+
+macro_rules! shortcut {
+    ($keys:literal) => { concat!(command_label!(), $keys) };
+    ($pt:literal, $en:literal, $keys:literal) => {
+        if crate::i18n::is_en() {
+            concat!($en, " (", shortcut!($keys), ")")
+        } else {
+            concat!($pt, " (", shortcut!($keys), ")")
+        }
+    };
+}
+
 mod app;
 mod desktop;
 mod dragdrop;
@@ -176,6 +194,17 @@ mod tests {
 
     fn key(key: Key, modifiers: Modifiers) -> Event {
         Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    #[test]
+    fn command_do_mac_funciona_com_arquivos_e_texto() {
+        let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        let mut files = vec![key(Key::C, cmd), key(Key::X, cmd), key(Key::V, cmd)];
+        assert!(!translate_clipboard_events(&mut files, false));
+        assert_eq!(files, vec![Event::Copy, Event::Cut, Event::Paste(String::new())]);
+        let mut text = vec![key(Key::V, cmd)];
+        assert!(translate_clipboard_events(&mut text, true));
+        assert!(text.is_empty());
     }
 
     #[test]

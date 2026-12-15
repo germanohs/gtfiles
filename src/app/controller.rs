@@ -68,7 +68,7 @@ pub struct ExplorerController {
     tx: EventSender,
     rx: mpsc::Receiver<UiEvent>,
     cache: super::dir_cache::Cache,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     watch: Option<super::dir_cache::Watch>,
     pending_nav: Option<(u64, PathBuf, Vec<PathBuf>, Vec<PathBuf>)>,
 }
@@ -112,7 +112,7 @@ impl ExplorerController {
             rx,
             pending_nav: None,
             cache: Default::default(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             watch: None,
         };
         let initial = ctrl.state.current_path.clone();
@@ -131,7 +131,7 @@ impl ExplorerController {
         self.tx.clone()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn directory_changed(&mut self) -> bool {
         !self.state.is_loading
             && !self.state.has_running_operations()
@@ -454,7 +454,7 @@ impl ExplorerController {
     /// simples por nome nas subpastas usa a varredura paralela [`par_walk`].
     pub fn load_directory(&mut self, path: PathBuf) {
         self.pending_nav = None;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.watch = None;
         }
@@ -623,11 +623,22 @@ impl ExplorerController {
                         } else {
                             WalkDecision::Skip
                         };
-                        if recursive_matcher.matches(&name) {
+                        let matches = recursive_matcher.matches(&name);
+                        // No macOS, o Finder pode ocultar uma pasta sem ponto no nome.
+                        // Confira a pasta antes de descer, mesmo se só os filhos casarem.
+                        let check_folder = cfg!(target_os = "macos") && !show_hidden && we.file_type.is_dir();
+                        if matches || check_folder {
                             let Ok(meta) = we.entry.metadata() else {
                                 failures.fetch_add(1, Ordering::Relaxed);
-                                return decision;
+                                return if check_folder { WalkDecision::Skip } else { decision };
                             };
+                            #[cfg(target_os = "macos")]
+                            if !show_hidden && crate::platform::fs_ops::is_hidden_entry(&name, Some(&meta)) {
+                                return WalkDecision::Skip;
+                            }
+                            if !matches {
+                                return decision;
+                            }
                             let item = ExplorerItem::from_metadata(we.path(), name.into_owned(), &meta);
                             let mut g = result.lock().unwrap();
                             if g.len() < MAX_ITEMS {
@@ -652,7 +663,7 @@ impl ExplorerController {
                 let count = items.len();
                 let _ = tx.send(UiEvent::DirectoryLoaded {
                     version,
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
                     watch: None,
                     prepared: prepare(&items),
                     items,
@@ -676,7 +687,7 @@ impl ExplorerController {
                     },
                 });
             } else {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 let watch = super::dir_cache::Watch::start(&path);
                 match read_directory(&path, show_hidden, &cancel, |chunk| {
                     let _ = tx.send(UiEvent::DirectoryPreview { version, items: chunk });
@@ -689,7 +700,7 @@ impl ExplorerController {
                         let files = result.len() - dirs;
                         let _ = tx.send(UiEvent::DirectoryLoaded {
                             version,
-                            #[cfg(target_os = "linux")]
+                            #[cfg(any(target_os = "linux", target_os = "macos"))]
                             watch,
                             prepared: prepare(&result),
                             items: result,
@@ -1367,7 +1378,7 @@ impl ExplorerController {
                 }
             }
             UiEvent::DirectoryLoaded {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 watch,
                 version,
                 prepared,
@@ -1380,7 +1391,7 @@ impl ExplorerController {
                 self.state.is_loading = false;
                 self.state.is_searching = false;
                 self.pending_nav = None;
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
                     self.watch = watch;
                 }

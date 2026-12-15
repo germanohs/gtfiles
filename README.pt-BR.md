@@ -8,6 +8,8 @@
 
 O GT Files navega por pastas em abas, copia e exclui em paralelo e pesquisa dentro de milhares de arquivos. Ele tem a aparência do Windows 11, com tema claro e escuro, e roda no Windows e no Linux (Wayland e X11).
 
+**macOS em teste** · O código atual inclui uma [prévia para Apple Silicon e Intel](docs/macOS.md). Os pacotes publicados da versão 0.0.14 continuam sendo os de Windows e Linux.
+
 ![Explorador com abas no tema escuro](docs/images/01_explorador_escuro.png)
 
 **Nesta página:** [Baixar](#baixar-0014) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Windows e Linux](#diferenças-entre-windows-e-linux) · [Compilar](#compilar-a-partir-do-código-fonte)

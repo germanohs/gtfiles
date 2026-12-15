@@ -188,6 +188,7 @@ pub fn sync(ctx: &egui::Context) {
 /// Lê uma configuração de aparência do portal XDG (GNOME, KDE Plasma e a maioria dos desktops).
 /// `None` se não houver `gdbus`, portal ou a chave pedida.
 fn portal_read(key: &str) -> Option<String> {
+    if !cfg!(target_os = "linux") { return None; }
     let out = std::process::Command::new("gdbus")
         .args(["call", "--session", "--timeout", "2", "--dest", "org.freedesktop.portal.Desktop"])
         .args(["--object-path", "/org/freedesktop/portal/desktop"])
@@ -201,6 +202,7 @@ fn portal_read(key: &str) -> Option<String> {
 /// `ThemeMode::System` seria sempre escuro. Aqui a pergunta vai ao portal XDG numa thread
 /// (não trava a interface); a resposta ajusta o `fallback_theme` do egui.
 fn query_system_theme(ctx: &egui::Context) {
+    if !cfg!(target_os = "linux") { return; }
     let ctx = ctx.clone();
     std::thread::spawn(move || {
         // Resposta: `(<<uint32 1>>,)`. 1 = prefere escuro; 2 e 0 (sem preferência) = claro.
@@ -362,6 +364,8 @@ pub fn caption(text: impl Into<String>) -> RichText {
 /// Fontes de UI em ordem de preferência: (arquivo regular, semibold/bold da mesma família).
 /// Lista vazia = fonte variável: o peso 600 sai do eixo `wght` do próprio arquivo.
 const UI_FONTS: &[(&str, &[&str])] = &[
+    #[cfg(target_os = "macos")]
+    ("SFNS.ttf", &[]),
     ("SegUIVar.ttf", &[]),
     ("segoeui.ttf", &["seguisb.ttf", "segoeuib.ttf"]),
     ("Selawik-Regular.ttf", &["Selawik-Semibold.ttf", "Selawik-Bold.ttf"]),
@@ -377,6 +381,8 @@ const UI_FONTS: &[(&str, &[&str])] = &[
     ("DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
 ];
 const MONO_FONTS: &[&str] = &[
+    #[cfg(target_os = "macos")]
+    "SFNSMono.ttf",
     "CascadiaMono.ttf", "CascadiaCode.ttf", "JetBrainsMono-Regular.ttf", "NotoSansMono-Regular.ttf",
     "DejaVuSansMono.ttf",
 ];
@@ -408,6 +414,10 @@ fn find_fonts() -> HashMap<String, PathBuf> {
         // Fontes do usuário e do sistema (é onde mora a Segoe UI).
         dirs.extend(var("LOCALAPPDATA").map(|d| d.join(r"Microsoft\Windows\Fonts")));
         dirs.push(var("WINDIR").unwrap_or_else(|| r"C:\Windows".into()).join("Fonts"));
+    } else if cfg!(target_os = "macos") {
+        dirs.extend(var("HOME").map(|d| d.join("Library/Fonts")));
+        dirs.push("/System/Library/Fonts".into());
+        dirs.push("/Library/Fonts".into());
     } else {
         if let Some(home) = var("HOME") {
             dirs.push(home.join(".local/share/fonts"));

@@ -460,59 +460,61 @@ impl GtApp {
                     });
                 }
             });
-            settings_group(ui, t!("Janela", "Window"), |ui| {
-                settings_card(ui, Some(I::PUSH_PIN), t!("Lembrar posição e tamanho", "Remember position and size"), t!("O tamanho é guardado pelo app. A posição usa uma regra de janela do KDE (Configurações do sistema → Regras de janela).", "The size is saved by the app. The position uses a KDE window rule (System Settings → Window Rules)."), |ui| {
-                    use super::desktop::KwinRule;
-                    match &kwin_rule {
-                        KwinRule::Active => {
-                            tag(ui, t!("Regra do KDE ativa", "KDE rule active"), pal().success);
-                        }
-                        _ if !kde => {
-                            tag(ui, t!("Só no KDE Plasma", "KDE Plasma only"), pal().text_secondary);
-                        }
-                        KwinRule::Unregistered(_) => {
-                            if button(ui, BtnKind::Standard, Some(I::PUSH_PIN), t!("Corrigir regra", "Fix rule")).clicked() {
-                                kwin_request = true;
+            if cfg!(target_os = "linux") {
+                settings_group(ui, t!("Janela", "Window"), |ui| {
+                    settings_card(ui, Some(I::PUSH_PIN), t!("Lembrar posição e tamanho", "Remember position and size"), t!("O tamanho é guardado pelo app. A posição usa uma regra de janela do KDE (Configurações do sistema → Regras de janela).", "The size is saved by the app. The position uses a KDE window rule (System Settings → Window Rules)."), |ui| {
+                        use super::desktop::KwinRule;
+                        match &kwin_rule {
+                            KwinRule::Active => {
+                                tag(ui, t!("Regra do KDE ativa", "KDE rule active"), pal().success);
+                            }
+                            _ if !kde => {
+                                tag(ui, t!("Só no KDE Plasma", "KDE Plasma only"), pal().text_secondary);
+                            }
+                            KwinRule::Unregistered(_) => {
+                                if button(ui, BtnKind::Standard, Some(I::PUSH_PIN), t!("Corrigir regra", "Fix rule")).clicked() {
+                                    kwin_request = true;
+                                }
+                            }
+                            KwinRule::Missing => {
+                                if button(ui, BtnKind::Standard, Some(I::PUSH_PIN), t!("Criar regra", "Create rule")).clicked() {
+                                    kwin_request = true;
+                                }
                             }
                         }
-                        KwinRule::Missing => {
-                            if button(ui, BtnKind::Standard, Some(I::PUSH_PIN), t!("Criar regra", "Create rule")).clicked() {
-                                kwin_request = true;
-                            }
+                    });
+                    if matches!(kwin_rule, super::desktop::KwinRule::Unregistered(_)) && kde && kwin_message.is_none() {
+                        info_bar(
+                            ui,
+                            Severity::Warning,
+                            t!("A regra existe, mas o KDE não a está usando", "The rule exists, but KDE is not using it"),
+                            t!("O grupo da regra está no arquivo, mas fora da lista de regras do KWin. Use “Corrigir regra”.", "The rule's group is in the file, but outside KWin's rule list. Use “Fix rule”."),
+                            false,
+                        );
+                    }
+                    if let Some((error, text)) = &kwin_message {
+                        let (severity, title) = if *error { (Severity::Error, t!("Não foi possível criar a regra", "Could not create the rule")) } else { (Severity::Success, t!("Regra do KDE criada", "KDE rule created")) };
+                        if info_bar(ui, severity, title, text, true) {
+                            kwin_message = None;
                         }
                     }
-                });
-                if matches!(kwin_rule, super::desktop::KwinRule::Unregistered(_)) && kde && kwin_message.is_none() {
-                    info_bar(
+                    settings_card(
                         ui,
-                        Severity::Warning,
-                        t!("A regra existe, mas o KDE não a está usando", "The rule exists, but KDE is not using it"),
-                        t!("O grupo da regra está no arquivo, mas fora da lista de regras do KWin. Use “Corrigir regra”.", "The rule's group is in the file, but outside KWin's rule list. Use “Fix rule”."),
-                        false,
+                        Some(icon::APP_WINDOW),
+                        t!("Abrir via X11/XWayland", "Open via X11/XWayland"),
+                        if on_x11 {
+                            t!("Agora em X11: o app lembra a posição, mas fica borrado em escala fracionária. Vale ao reabrir.", "Now on X11: the app remembers the position, but looks blurry with fractional scaling. Takes effect on reopening.")
+                        } else {
+                            t!("Agora em Wayland nativo (nítido). Vale ao reabrir.", "Now on native Wayland (sharp). Takes effect on reopening.")
+                        },
+                        |ui| {
+                            if toggle_switch(ui, &mut s.window_use_x11).changed() {
+                                changed = true;
+                            }
+                        },
                     );
-                }
-                if let Some((error, text)) = &kwin_message {
-                    let (severity, title) = if *error { (Severity::Error, t!("Não foi possível criar a regra", "Could not create the rule")) } else { (Severity::Success, t!("Regra do KDE criada", "KDE rule created")) };
-                    if info_bar(ui, severity, title, text, true) {
-                        kwin_message = None;
-                    }
-                }
-                settings_card(
-                    ui,
-                    Some(icon::APP_WINDOW),
-                    t!("Abrir via X11/XWayland", "Open via X11/XWayland"),
-                    if on_x11 {
-                        t!("Agora em X11: o app lembra a posição, mas fica borrado em escala fracionária. Vale ao reabrir.", "Now on X11: the app remembers the position, but looks blurry with fractional scaling. Takes effect on reopening.")
-                    } else {
-                        t!("Agora em Wayland nativo (nítido). Vale ao reabrir.", "Now on native Wayland (sharp). Takes effect on reopening.")
-                    },
-                    |ui| {
-                        if toggle_switch(ui, &mut s.window_use_x11).changed() {
-                            changed = true;
-                        }
-                    },
-                );
-            });
+                });
+            }
             settings_group(ui, t!("Desempenho (threads de E/S)", "Performance (I/O threads)"), |ui| {
                 let labels: Vec<String> = PARALLEL_OPTIONS.iter().map(|o| o.to_string()).collect();
                 for (id, title, desc, val) in [
@@ -582,7 +584,7 @@ impl GtApp {
                 for (key, label, command) in TERMINAL_MENU {
                     let label = terminal_menu_label(key, label);
                     let desc = match command {
-                        None => t!("Abre o terminal padrão (Konsole) na pasta.", "Opens the default terminal (Konsole) in the folder.").to_string(),
+                        None => t!("Abre o terminal na pasta.", "Opens the terminal in the folder.").to_string(),
                         Some(cmd) => tf!("Executa \"{cmd}\" e deixa o terminal aberto.", "Runs \"{cmd}\" and keeps the terminal open."),
                     };
                     settings_card(ui, Some(I::TERMINAL_WINDOW), label, &desc, |ui| {
@@ -602,7 +604,7 @@ impl GtApp {
                 settings_card(ui, Some(icon::FILE_TEXT), t!("Local", "Location"), &tf!("Em uso: {}", "In use: {}", crate::app::settings_store::settings_path().display()), |ui| {
                     let locs = [ConfigLocation::AppFolder, ConfigLocation::WorkingDir, ConfigLocation::Manual];
                     let mut i = locs.iter().position(|l| *l == s.config_location).unwrap_or(0);
-                    if combo_box(ui, "cfg-loc", &mut i, &[t!("Pasta do aplicativo", "Application folder"), t!("Pasta corrente", "Working folder"), t!("Pasta informada", "Custom folder")], 220.0) {
+                    if combo_box(ui, "cfg-loc", &mut i, &[ConfigLocation::AppFolder.label(), t!("Pasta corrente", "Working folder"), t!("Pasta informada", "Custom folder")], 220.0) {
                         s.config_location = locs[i];
                         changed = true;
                     }

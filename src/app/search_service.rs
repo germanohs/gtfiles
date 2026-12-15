@@ -385,6 +385,10 @@ impl FileSearchService {
                         return WalkDecision::Skip;
                     }
                     if ft.is_dir() {
+                        #[cfg(target_os = "macos")]
+                        if request.search_subfolders && !request.show_hidden && crate::platform::fs_ops::is_hidden_dir_entry(entry) {
+                            return WalkDecision::Skip;
+                        }
                         return WalkDecision::Descend;
                     }
                     if !ft.is_file() {
@@ -409,6 +413,10 @@ impl FileSearchService {
                             return WalkDecision::Skip;
                         }
                     };
+                    #[cfg(target_os = "macos")]
+                    if !request.show_hidden && crate::platform::fs_ops::is_hidden_entry(&name, Some(&meta)) {
+                        return WalkDecision::Skip;
+                    }
                     let modified = meta.modified().ok();
                     let created = meta.created().ok();
                     let accessed = meta.accessed().ok();
@@ -584,6 +592,10 @@ fn collect_directory_tree_entries(
         };
         let name = entry.file_name().to_string_lossy().into_owned();
         if !include_hidden && name.starts_with('.') {
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if !include_hidden && crate::platform::fs_ops::is_hidden_dir_entry(&entry) {
             continue;
         }
         let path = entry.path();

@@ -3,14 +3,15 @@
 //! O arquivo se chama sempre `<nome do executável>.conf` (ex.: `GTFiles.conf`; se o binário
 //! for renomeado para `gt`, vira `gt.conf`).
 //!
-//! * **Âncora**: `<pasta do executável>/<nome>.conf` — sempre lida primeiro; guarda também a
-//!   escolha de local (`ConfigLocation`). Se a pasta não aceitar gravação, a âncora fica em
-//!   `~/.config/gt-files/<nome>.conf`.
+//! * **Âncora**: guarda também a escolha de local (`ConfigLocation`). No macOS fica sempre em
+//!   `~/Library/Application Support/GTFiles` para preservar a assinatura do pacote `.app`.
+//!   Nos demais sistemas, fica junto do executável ou na pasta de configuração do usuário.
 //! * **Local escolhido** (Preferências): pasta do aplicativo (padrão), pasta corrente (diretório de
 //!   trabalho de onde o app foi iniciado) ou uma pasta informada manualmente.
 //! * Linha de comando / ambiente têm prioridade: `--config <arquivo>` ou `GT_CONFIG=<arquivo>`.
-//! * Primeira execução: copia as preferências que existirem em `~/.config/gt-files/settings.json`.
+//! * Primeira execução: importa o antigo `settings.json` da pasta de configuração do usuário.
 use crate::core::settings::{ConfigLocation, ExplorerSettings};
+#[cfg(not(target_os = "macos"))]
 use crate::platform::fs_ops::dir_is_writable;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,9 +43,10 @@ fn xdg_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Arquivo âncora (pasta do executável, ou XDG se ela for somente leitura).
+/// Arquivo âncora, sempre fora do pacote de aplicativos no macOS.
 pub fn anchor_path() -> PathBuf {
     let name = config_file_name();
+    #[cfg(not(target_os = "macos"))]
     if let Some(dir) = exe_path().as_deref().and_then(Path::parent) {
         let file = dir.join(&name);
         if file.exists() || dir_is_writable(dir) {
@@ -118,6 +120,7 @@ fn migrate_into(target: &Path) {
         return;
     }
     let mut candidates = vec![anchor_path()];
+    #[cfg(not(target_os = "macos"))]
     if let Some(dir) = exe_path().as_deref().and_then(Path::parent) {
         candidates.push(dir.join("GTFiles.conf"));
     }
@@ -157,4 +160,12 @@ pub fn save_settings(settings: &mut ExplorerSettings) -> io::Result<()> {
         let _ = settings.save_to_with(&anchor, crate::platform::fs_ops::atomic_replace);
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn anchor_stays_in_application_support() {
+    let support = crate::platform::paths::home_dir().join("Library/Application Support/GTFiles");
+    assert_eq!(anchor_path(), support.join(config_file_name()));
+    assert_eq!(dir_for(ConfigLocation::AppFolder, None), support);
 }

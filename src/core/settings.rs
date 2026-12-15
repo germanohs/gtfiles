@@ -143,7 +143,7 @@ pub struct ExplorerSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ConfigLocation {
-    /// Mesma pasta do executável (padrão).
+    /// Pasta do aplicativo (Application Support no macOS).
     #[default]
     AppFolder,
     /// Pasta de trabalho atual do processo (de onde o aplicativo foi iniciado).
@@ -158,6 +158,7 @@ impl ConfigLocation {
 
     pub fn label(self) -> &'static str {
         match self {
+            ConfigLocation::AppFolder if cfg!(target_os = "macos") => "Application Support",
             ConfigLocation::AppFolder => t!("Pasta do aplicativo", "Application folder"),
             ConfigLocation::WorkingDir => t!("Pasta corrente (de onde foi iniciado)", "Working folder (where it was started from)"),
             ConfigLocation::Manual => t!("Pasta informada manualmente", "Manually entered folder"),

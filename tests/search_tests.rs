@@ -280,3 +280,57 @@ fn parallel_hit_shards_preserve_names_counts_and_progress() {
     }
     assert_eq!(names.len(), 512);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_hidden_files_and_subtrees_follow_the_search_and_export_setting() {
+    use gt_files::controller::ExplorerController;
+    use gt_files::search_service::export_directory_tree;
+    use std::os::fd::AsRawFd;
+    use std::time::{Duration, Instant};
+
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("dados");
+    let hidden_folder = root.join("pasta");
+    fs::create_dir_all(&hidden_folder).unwrap();
+    let hidden_file = root.join("oculto.txt");
+    for path in [root.join("visivel.txt"), hidden_file.clone(), hidden_folder.join("interno.txt")] {
+        fs::write(path, "agulha").unwrap();
+    }
+    for path in [hidden_file, hidden_folder] {
+        let file = fs::File::open(path).unwrap();
+        // SAFETY: descritor aberto de um item criado apenas para este teste.
+        assert_eq!(unsafe { libc::fchflags(file.as_raw_fd(), libc::UF_HIDDEN) }, 0);
+    }
+
+    let mut ctrl = ExplorerController::new();
+    ctrl.state.current_path = root.clone();
+    ctrl.state.settings.search_subfolders = true;
+    for show_hidden in [false, true] {
+        let expected = if show_hidden { 3 } else { 1 };
+        ctrl.state.show_hidden = show_hidden;
+        ctrl.set_search_text("*.txt".into());
+        let start = Instant::now();
+        while !ctrl.poll_events().1.directory_loaded {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(ctrl.state.all_items.len(), expected);
+        assert!(ctrl.state.all_items.iter().any(|item| item.name == "visivel.txt"));
+
+        let request = SearchRequest {
+            contents_query: "agulha".into(),
+            search_subfolders: true,
+            show_hidden,
+            ..Default::default()
+        };
+        let result = FileSearchService::search::<fn(_)>(
+            &root, &request, CancelToken::new(), None,
+        ).unwrap();
+        assert_eq!(result.files.len(), expected);
+        assert!(result.files.iter().any(|item| item.name == "visivel.txt"));
+        let stats = export_directory_tree(&root, &tmp.path().join("lista.txt"), show_hidden).unwrap();
+        assert_eq!(stats.files, expected as u64);
+        assert_eq!(stats.folders, u64::from(show_hidden));
+    }
+}

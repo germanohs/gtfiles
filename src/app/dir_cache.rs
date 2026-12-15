@@ -25,6 +25,9 @@ impl Cache {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub use crate::platform::macos::watch::Watch;
+
 #[cfg(target_os = "linux")]
 pub struct Watch(inotify::Inotify);
 #[cfg(target_os = "linux")]

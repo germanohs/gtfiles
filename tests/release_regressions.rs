@@ -105,13 +105,11 @@ fn boolean_or_preserves_case_and_word_semantics() {
             .matches_content("xgamma")
     );
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn watch_detects_external_create() {
     let temp = tempfile::tempdir().unwrap();
-    let Some(mut w) = gt_files::app::dir_cache::Watch::start(temp.path()) else {
-        return;
-    };
+    let mut w = gt_files::app::dir_cache::Watch::start(temp.path()).expect("watch on temporary directory");
     assert!(!w.changed());
     fs::write(temp.path().join("x"), b"x").unwrap();
     assert!(w.changed());

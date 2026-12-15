@@ -15,7 +15,7 @@ use gt_files::folder_stats::{FolderScanState, FolderStatisticsService};
 use gt_files::linux_desktop::{expand_user_path, parse_uri_list, paths_to_uri_list};
 use gt_files::matcher::FileSearchMatcher;
 use gt_files::models::{sort_items, sort_places_ci, ExplorerItem, Place, SortColumn};
-use gt_files::native_copier::{FileSnapshot, LinuxNativeCopier};
+use gt_files::native_copier::{FileSnapshot, NativeCopier};
 use gt_files::network::{
     parse_avahi_output, parse_network_uri, parse_smbclient_shares, NetworkBookmark,
     NetworkConnectRequest, NetworkProtocol,
@@ -488,8 +488,8 @@ fn test_content_reader_encodings_ooxml_dtd_and_pdf() {
         Err(ContentReadError::InvalidData(_))
     ));
 
-    // Real PDF extraction via pdftotext (no Windows só quando o Poppler está instalado)
-    if cfg!(windows) && std::process::Command::new("pdftotext").arg("-v").output().is_err() {
+    // Real PDF extraction via pdftotext (opcional no Windows e no macOS)
+    if !cfg!(target_os = "linux") && std::process::Command::new("pdftotext").arg("-v").output().is_err() {
         return;
     }
     let p_pdf = tmp.path().join("nota.pdf");
@@ -827,7 +827,7 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
         conflict_mode: CopyConflictMode::Replace,
         existing_target: capture_destination_file(&toctou_target).unwrap(),
     };
-    let mut copier = LinuxNativeCopier::new();
+    let mut copier = NativeCopier::new();
     let mut mutated = false;
     let err = copy_planned_file(&planned, &mut copier, &CancelToken::new(), &mut |_| {
         if !mutated {
@@ -920,7 +920,7 @@ fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
         conflict_mode: CopyConflictMode::Rename,
         existing_target: None,
     };
-    let mut copier = LinuxNativeCopier::new();
+    let mut copier = NativeCopier::new();
 
     let target = dst.join("copia.bin");
     let mut seen_during_copy = usize::MAX;
@@ -2191,7 +2191,7 @@ fn test_search_elapsed_time_and_ui_agnostic_result_rows() {
 }
 
 /// Os argumentos de `cp`/`rm` são do Linux; no Windows a elevação reexecuta o próprio programa.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn test_root_copy_and_delete_arg_builders_and_safety_guards() {
     use gt_files::file_operations::{build_root_copy_args, build_root_delete_args};
@@ -2234,8 +2234,11 @@ fn test_root_copy_and_delete_arg_builders_and_safety_guards() {
     // Safety guard: never allow deleting `/`
     assert!(build_root_delete_args(&[PathBuf::from("/")]).is_err());
     assert!(build_root_delete_args(&[]).is_err());
+}
 
-    // Window geometry persistence in settings.json
+#[test]
+fn window_geometry_persists_in_settings() {
+    let tmp = TempDir::new().unwrap();
     let cfg = tmp.path().join("window-geom.json");
     let mut s = ExplorerSettings::default();
     assert_eq!(s.window_width, 1480);
@@ -2253,4 +2256,34 @@ fn test_root_copy_and_delete_arg_builders_and_safety_guards() {
     assert!(loaded.window_maximized);
     assert_eq!(loaded.window_x, Some(120));
     assert_eq!(loaded.window_y, Some(80));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_preserves_application_bundles_and_volume_roots() {
+    use gt_files::file_operations::is_filesystem_root;
+    for path in ["/", "/Volumes", "/Volumes/Backup", "/volumes/Externo/./"] {
+        assert!(is_filesystem_root(Path::new(path)));
+    }
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("testes");
+    let dst = tmp.path().join("saida");
+    let app = src.join("Editor.app");
+    let contents = app.join("Contents");
+    fs::create_dir_all(&contents).unwrap();
+    fs::create_dir_all(&dst).unwrap();
+    fs::write(contents.join("Info.plist"), "aplicativo").unwrap();
+    fs::write(contents.join("dados"), "preservar").unwrap();
+    symlink("dados", contents.join("atalho")).unwrap();
+    let copy = FileOperationService::copy::<fn(_)>(
+        std::slice::from_ref(&src), &dst, 1, 1, CancelToken::new(), 1, CopyConflictMode::Rename, None,
+    );
+    assert!(!copy.errors.is_empty());
+    assert!(!dst.join("testes/Editor.app").exists());
+    let delete = FileOperationService::delete::<fn(_)>(
+        std::slice::from_ref(&app), 1, 1, CancelToken::new(), 1, None,
+    );
+    assert!(!delete.errors.is_empty());
+    assert_eq!(fs::read_to_string(contents.join("atalho")).unwrap(), "preservar");
+    assert!(contents.join("Info.plist").is_file());
 }

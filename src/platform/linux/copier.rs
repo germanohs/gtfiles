@@ -4,9 +4,12 @@ use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+
+#[path = "../unix_copier.rs"]
+mod unix;
+pub use unix::*;
 
 const CHUNK_SIZE: usize = 4 * 1024 * 1024; // 4 MiB chunks for copy_file_range
 const FALLBACK_BUF_SIZE: usize = 1024 * 1024; // 1 MiB reusable worker buffer
@@ -417,40 +420,6 @@ impl Default for LinuxNativeCopier {
     }
 }
 
-/// Opens a source regular file without following symlinks and acquires a shared `flock`.
-/// `O_NONBLOCK`: a FIFO swapped in after the scan opens at once (and is then refused by type)
-/// instead of hanging the worker; it changes nothing for regular files.
-/// `_expected` (the scan's snapshot) is not compared here: the caller checks type, size and date
-/// on the descriptor, and inode numbers are not stable on every network mount.
-pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|err| match err.raw_os_error() {
-            Some(libc::ELOOP) => io::Error::new(io::ErrorKind::InvalidInput, t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed.")),
-            // With O_NONBLOCK a lease held by another process answers EWOULDBLOCK instead of waiting.
-            Some(libc::EWOULDBLOCK) => io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                t!("O arquivo de origem está bloqueado por outro processo.", "The source file is locked by another process."),
-            ),
-            _ => err,
-        })?;
-    // Advisory shared lock prevents cooperative writers while allowing concurrent readers.
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
-    if rc != 0 {
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                t!("O arquivo de origem está bloqueado por outro processo.", "The source file is locked by another process."),
-            ));
-        }
-        // Ignore ENOSYS / EOPNOTSUPP on filesystems without flock support.
-    }
-    Ok(file)
-}
-
 /// Opens a destination folder with the kernel refusing a symlink in ANY component of the path
 /// (`openat2` + `RESOLVE_NO_SYMLINKS`, Linux 5.6+): one call instead of one `lstat` per component,
 /// and what is created through the handle cannot be redirected by a link swapped in later.
@@ -536,77 +505,11 @@ fn open_dir_beneath_raw(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<
     Ok(Some(unsafe { File::from_raw_fd(fd as libc::c_int) }))
 }
 
-/// `lstat` of `name` inside `dir`, without resolving the rest of the path again.
-#[cfg(target_os = "linux")]
-pub fn stat_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<libc::stat> {
-    let c_name = CString::new(name.as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))?;
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstatat(dir.as_raw_fd(), c_name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(st)
-}
-
-/// Removes the file `name` inside `dir` (never a folder, never through a link: `unlinkat` acts on the entry).
-#[cfg(target_os = "linux")]
-pub fn unlink_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<()> {
-    let c_name = CString::new(name.as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))?;
-    if unsafe { libc::unlinkat(dir.as_raw_fd(), c_name.as_ptr(), 0) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// Removes the file `name` inside `dir` if it still is the one of the scan (`expected`): same
-/// inode, size and date (a file swapped for another with the same size and date is preserved
-/// too). Never a link, and a read-only file is preserved.
-#[cfg(target_os = "linux")]
-pub fn remove_file_at_checked(dir: &File, name: &std::ffi::OsStr, expected: &FileSnapshot) -> io::Result<()> {
-    let st = stat_at(dir, name)?;
-    if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
-        ));
-    }
-    if st.st_dev != expected.dev
-        || st.st_ino != expected.ino
-        || st.st_size as u64 != expected.len
-        || st.st_mtime != expected.mtime_sec
-        || st.st_mtime_nsec != expected.mtime_nsec
-    {
-        return Err(io::Error::other(
-            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
-        ));
-    }
-    if st.st_mode & 0o200 == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            t!("O arquivo é somente leitura e foi preservado.", "The file is read-only and was preserved."),
-        ));
-    }
-    unlink_at(dir, name)
-}
-
-/// Creates the folder `name` inside `dir` (mode 0777 minus umask, like `create_dir`).
-#[cfg(target_os = "linux")]
-pub fn make_dir_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<()> {
-    let c_name = CString::new(name.as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))?;
-    if unsafe { libc::mkdirat(dir.as_raw_fd(), c_name.as_ptr(), 0o777) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 /// Gives the finished unnamed file its `name` inside `dir`. Atomic, and never replaces an
 /// existing entry (`EEXIST`).
 #[cfg(target_os = "linux")]
 pub fn publish_tmpfile(file: &File, dir: &File, name: &std::ffi::OsStr) -> io::Result<()> {
-    let c_name = CString::new(name.as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))?;
+    let c_name = unix::entry_name(name)?;
     // Direct form first: recent kernels accept it for a file this process opened itself; older ones
     // want a capability and answer ENOENT, and then the `/proc` form below does the same job.
     let rc = unsafe {
@@ -665,30 +568,6 @@ pub fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
     Err(err)
 }
 
-pub fn set_fd_times(
-    fd: libc::c_int,
-    atime_sec: i64,
-    atime_nsec: i64,
-    mtime_sec: i64,
-    mtime_nsec: i64,
-) -> io::Result<()> {
-    let times = [
-        libc::timespec {
-            tv_sec: atime_sec as libc::time_t,
-            tv_nsec: atime_nsec as libc::c_long,
-        },
-        libc::timespec {
-            tv_sec: mtime_sec as libc::time_t,
-            tv_nsec: mtime_nsec as libc::c_long,
-        },
-    ];
-    let rc = unsafe { libc::futimens(fd, times.as_ptr()) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 /// Copies `user.*` extended attributes from source fd to destination fd (best-effort on filesystems without xattr).
 fn copy_user_xattrs(src_fd: libc::c_int, dst_fd: libc::c_int) {
     let size = unsafe { libc::flistxattr(src_fd, std::ptr::null_mut(), 0) };
@@ -741,14 +620,6 @@ fn copy_user_xattrs(src_fd: libc::c_int, dst_fd: libc::c_int) {
     }
 }
 
-pub fn path_to_cstring(path: &Path) -> io::Result<CString> {
-    CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))
-}
-
-pub fn cancelled_error() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, t!("Operação cancelada.", "Operation canceled."))
-}
 /// Only for a single large dense file after both native copy methods declined.
 /// Explicit offsets keep the two lanes independent. Progress stays on the caller.
 fn copy_ranges(
