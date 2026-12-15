@@ -18,6 +18,26 @@ use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
 const CHUNK_SIZE: usize = 1024 * 1024;
+const STREAMING_CHUNK_SIZE: usize = 8 * CHUNK_SIZE;
+const STREAMING_THRESHOLD: u64 = 1 << 30;
+
+fn stream_writes(len: u64, source_dev: u64, dst: &File) -> bool {
+    len >= STREAMING_THRESHOLD && dst.metadata().is_ok_and(|d| d.dev() != source_dev)
+}
+
+fn transfer_chunk_size(len: u64, source_dev: u64, dst: &File) -> usize {
+    // Em transferências grandes entre volumes, evite acumular páginas sujas
+    // no cache. Mantenha os blocos usuais se o volume recusar a dica.
+    if !stream_writes(len, source_dev, dst) {
+        return CHUNK_SIZE;
+    }
+    // SAFETY: descritor aberto e exclusivo do temporário, argumento inteiro.
+    if unsafe { libc::fcntl(dst.as_raw_fd(), libc::F_NOCACHE, 1 as libc::c_int) } == 0 {
+        STREAMING_CHUNK_SIZE
+    } else {
+        CHUNK_SIZE
+    }
+}
 
 #[derive(Default)]
 pub struct NativeCopier {
@@ -136,7 +156,8 @@ impl NativeCopier {
             dst.set_permissions(Permissions::from_mode(0o000))?;
             on_written(meta.len)?;
         } else {
-            self.transfer(src, dst, meta.len, cancel, on_written)?;
+            let chunk_size = transfer_chunk_size(meta.len, meta.dev, dst);
+            self.transfer(src, dst, meta.len, chunk_size, cancel, on_written)?;
             if cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
@@ -177,6 +198,7 @@ impl NativeCopier {
         src: &File,
         dst: &File,
         len: u64,
+        chunk_size: usize,
         cancel: &CancelToken,
         on_written: &mut impl FnMut(u64) -> io::Result<()>,
     ) -> io::Result<()> {
@@ -185,12 +207,18 @@ impl NativeCopier {
             if cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
-            let count = (len - offset).min(CHUNK_SIZE as u64) as usize;
+            let count = (len - offset).min(chunk_size as u64) as usize;
             if self.buffer.len() < count {
+                self.buffer
+                    .try_reserve(count - self.buffer.len())
+                    .map_err(io::Error::other)?;
                 self.buffer.resize(count, 0);
             }
             let chunk = &mut self.buffer[..count];
             src.read_exact_at(chunk, offset)?;
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
             dst.write_all_at(chunk, offset)?;
             offset += count as u64;
             on_written(count as u64)?;
@@ -351,26 +379,92 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_after_first_block_removes_partial_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let target = root.join("destino");
+        let mut reader = tempfile::tempfile_in(&root).unwrap();
+        reader.set_len(CHUNK_SIZE as u64 + 1).unwrap();
+        // O descritor permanece aberto. Sem leitura para o dono, create_temp
+        // não tenta clonar o arquivo, mesmo em um único volume APFS.
+        reader
+            .set_permissions(Permissions::from_mode(0o200))
+            .unwrap();
+        let snapshot = FileSnapshot::from_metadata(&reader.metadata().unwrap());
+        let token = CancelToken::new();
+        let mut progress = Vec::new();
+        let result = NativeCopier::new().copy_to_new_file(
+            &mut reader,
+            &snapshot,
+            &target,
+            &token,
+            &mut |n| {
+                progress.push(n);
+                token.cancel();
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(progress, [CHUNK_SIZE as u64]);
+        assert!(!target.exists());
+        assert_eq!(reader.metadata().unwrap().len(), snapshot.len);
+    }
+
+    #[test]
+    fn streaming_is_limited_to_large_cross_volume_writes() {
+        let dst = tempfile::tempfile().unwrap();
+        let dev = dst.metadata().unwrap().dev();
+        let other = dev.wrapping_add(1);
+        assert!(!stream_writes(STREAMING_THRESHOLD - 1, other, &dst));
+        assert!(!stream_writes(STREAMING_THRESHOLD, dev, &dst));
+        assert!(stream_writes(STREAMING_THRESHOLD, other, &dst));
+        assert!(stream_writes(u64::MAX, other, &dst));
+        assert_eq!(
+            transfer_chunk_size(STREAMING_THRESHOLD, dev, &dst),
+            CHUNK_SIZE
+        );
+        assert_eq!(
+            transfer_chunk_size(STREAMING_THRESHOLD - 1, other, &dst),
+            CHUNK_SIZE
+        );
+    }
+
+    #[test]
     fn fallback_checks_cancellation_and_exact_length() {
+        for chunk_size in [CHUNK_SIZE, STREAMING_CHUNK_SIZE] {
+            check_transfer(chunk_size);
+        }
+    }
+
+    fn check_transfer(chunk_size: usize) {
         let src = tempfile::tempfile().unwrap();
         let dst = tempfile::tempfile().unwrap();
-        let data = vec![7; CHUNK_SIZE + 32];
+        let mut data = vec![7; chunk_size + 31];
+        data[chunk_size..].fill(9);
         src.write_all_at(&data, 0).unwrap();
         let mut copier = NativeCopier::new();
         let token = CancelToken::new();
-        let result = copier.transfer(&src, &dst, data.len() as u64, &token, &mut |n| {
-            assert_eq!(n, CHUNK_SIZE as u64);
-            token.cancel();
-            Ok(())
-        });
+        let result = copier.transfer(
+            &src,
+            &dst,
+            data.len() as u64,
+            chunk_size,
+            &token,
+            &mut |n| {
+                assert_eq!(n, chunk_size as u64);
+                token.cancel();
+                Ok(())
+            },
+        );
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
-        assert_eq!(dst.metadata().unwrap().len(), CHUNK_SIZE as u64);
+        assert_eq!(dst.metadata().unwrap().len(), chunk_size as u64);
         let mut written = 0;
         copier
             .transfer(
                 &src,
                 &dst,
                 data.len() as u64,
+                chunk_size,
                 &CancelToken::new(),
                 &mut |n| {
                     written += n;
@@ -382,6 +476,29 @@ mod tests {
         dst.read_exact_at(&mut actual, 0).unwrap();
         assert_eq!(written, data.len() as u64);
         assert_eq!(actual, data);
+    }
+
+    #[test]
+    fn truncated_input_never_counts_an_incomplete_block() {
+        let src = tempfile::tempfile().unwrap();
+        let dst = tempfile::tempfile().unwrap();
+        let block = STREAMING_CHUNK_SIZE as u64;
+        src.set_len(block + 1).unwrap();
+        let mut written = 0;
+        let result = NativeCopier::new().transfer(
+            &src,
+            &dst,
+            block + 2,
+            STREAMING_CHUNK_SIZE,
+            &CancelToken::new(),
+            &mut |n| {
+                written += n;
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(written, block);
+        assert_eq!(dst.metadata().unwrap().len(), block);
     }
 
     #[test]
