@@ -1,0 +1,49 @@
+scenario,round,order,program,time_ms,files,bytes,sha256
+small,1,1,GT Files,1050,10000,40960000,OK
+small,1,2,Finder,3813,10000,40960000,OK
+small,2,1,Finder,3387,10000,40960000,OK
+small,2,2,GT Files,679,10000,40960000,OK
+small,3,1,GT Files,686,10000,40960000,OK
+small,3,2,Finder,3706,10000,40960000,OK
+small,4,1,Finder,3056,10000,40960000,OK
+small,4,2,GT Files,618,10000,40960000,OK
+small,5,1,GT Files,672,10000,40960000,OK
+small,5,2,Finder,3966,10000,40960000,OK
+small,6,1,Finder,3348,10000,40960000,OK
+small,6,2,GT Files,634,10000,40960000,OK
+cross-small,1,1,GT Files,3292,10000,40960000,OK
+cross-small,1,2,Finder,3326,10000,40960000,OK
+cross-small,2,1,Finder,3208,10000,40960000,OK
+cross-small,2,2,GT Files,2780,10000,40960000,OK
+cross-small,3,1,GT Files,3434,10000,40960000,OK
+cross-small,3,2,Finder,3066,10000,40960000,OK
+cross-small,4,1,Finder,3132,10000,40960000,OK
+cross-small,4,2,GT Files,2368,10000,40960000,OK
+cross-small,5,1,GT Files,2258,10000,40960000,OK
+cross-small,5,2,Finder,3152,10000,40960000,OK
+cross-small,6,1,Finder,4275,10000,40960000,OK
+cross-small,6,2,GT Files,2041,10000,40960000,OK
+large,1,1,GT Files,40,1,1073741824,OK
+large,1,2,Finder,738,1,1073741824,OK
+large,2,1,Finder,51,1,1073741824,OK
+large,2,2,GT Files,37,1,1073741824,OK
+large,3,1,GT Files,33,1,1073741824,OK
+large,3,2,Finder,173,1,1073741824,OK
+large,4,1,Finder,100,1,1073741824,OK
+large,4,2,GT Files,37,1,1073741824,OK
+large,5,1,GT Files,37,1,1073741824,OK
+large,5,2,Finder,52,1,1073741824,OK
+large,6,1,Finder,58,1,1073741824,OK
+large,6,2,GT Files,37,1,1073741824,OK
+cross-large,1,1,GT Files,878,1,1073741824,OK
+cross-large,1,2,Finder,1155,1,1073741824,OK
+cross-large,2,1,Finder,1204,1,1073741824,OK
+cross-large,2,2,GT Files,7291,1,1073741824,OK
+cross-large,3,1,GT Files,3579,1,1073741824,OK
+cross-large,3,2,Finder,1389,1,1073741824,OK
+cross-large,4,1,Finder,1203,1,1073741824,OK
+cross-large,4,2,GT Files,4842,1,1073741824,OK
+cross-large,5,1,GT Files,823,1,1073741824,OK
+cross-large,5,2,Finder,1145,1,1073741824,OK
+cross-large,6,1,Finder,907,1,1073741824,OK
+cross-large,6,2,GT Files,3318,1,1073741824,OK

@@ -1,6 +1,38 @@
-# GT Files 0.0.13 · Desempenho
+# GT Files · Desempenho
 
-[English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório técnico](../RELEASE-0.0.13.md)
+[English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório 0.0.13](../RELEASE-0.0.13.md)
+
+## macOS · 0.0.14
+
+[Como repetir](../macOS.md#repetir-os-testes-publicados) · [48 medições de cópia](v0.0.14/macos.csv) · [12 medições de busca](v0.0.14/macos-search.csv) · [Gerador dos gráficos](../../scripts/plot-macos.py)
+
+### Cópia com o Finder
+
+![Cópias no macOS com o GT Files e o Finder, no mesmo volume APFS e entre volumes](v0.0.14/macos-pt.svg)
+
+Mediana em milissegundos, com o menor e o maior tempo entre parênteses.
+
+| Destino APFS | Amostra | GT Files | Finder |
+|---|---|---:|---:|
+| Mesmo volume | 10.000 × 4 KiB | **675,5 ms** (618–1.050) | 3.546,5 ms (3.056–3.966) |
+| Mesmo volume | 1 × 1 GiB | **37 ms** (33–40) | 79 ms (51–738) |
+| Outro volume | 10.000 × 4 KiB | **2.574 ms** (2.041–3.434) | 3.180 ms (3.066–4.275) |
+| Outro volume | 1 × 1 GiB | 3.448,5 ms (823–7.291) | **1.179 ms** (907–1.389) |
+
+- **Ambiente.** macOS Sonoma 14.8.9 em VM QEMU/KVM x86_64, 8 vCPUs, 8 GiB de RAM e disco SATA virtual de 128 GiB. O segundo volume era uma imagem APFS expansível de 4 GiB no mesmo disco. Esses tempos descrevem a VM. A clonagem no mesmo volume pode evitar a gravação de todos os bytes.
+- **Amostras.** Uma pasta com 100 subpastas de 100 arquivos de 4 KiB ou uma pasta com um arquivo de 1 GiB gerado com dados aleatórios. Cada cópia teve destino novo. A verificação de nomes, tamanhos e SHA-256 ficou fora do cronômetro, ignorando `.DS_Store`. Todas as cópias passaram.
+- **Método.** O Finder recebeu o comando síncrono `duplicate` via AppleScript. O [aplicativo universal](https://github.com/germanohs/gtfiles/tree/v0.0.14-macos.1) registrou `wall_ms` do início da operação até a interface detectar o fim, com 32 leitores de diretório e 8 threads de cópia. Abertura dos aplicativos e preparação ficaram de fora. Sem limpeza de cache ou sincronização forçada do disco.
+- **Variação.** Cada teste descartou um aquecimento por programa e alternou a ordem nas seis rodadas seguintes. O GT Files teve a menor mediana em três cenários. O Finder venceu quatro das seis rodadas de 1 GiB entre volumes. Nesse caso o GT Files variou de 823 a 7.291 ms.
+
+### Busca por conteúdo
+
+![Busca de conteúdo no GT Files e no Spotlight](v0.0.14/macos-search-pt.svg)
+
+Em 10.000 arquivos de texto, os dois comandos retornaram os mesmos 100 caminhos. O GT Files leu o conteúdo em **33,92 ms** e o Spotlight consultou o índice já pronto em **120,34 ms**.
+
+O [teste de busca](../../scripts/benchmark-spotlight.command) usou 100 pastas com 100 textos de 4 KiB cada. Conferiu os 10.000 caminhos no índice do Spotlight com um termo de controle antes de pesquisar `cobaltharvest`. Cada consulta precisou devolver a lista exata de 100 caminhos. O [programa auxiliar](../../examples/bench_macos_search.rs) usa a pesquisa literal do GT Files sem índice. A consulta `mdfind` usa o Spotlight. O cronômetro inclui iniciar o processo e receber a lista. A criação do índice e a interface do Finder ficam fora da medição. Os tempos são medianas de seis rodadas alternadas após aquecimento.
+
+## Linux · 0.0.13
 
 Linux com Intel Core i9-14900HX e Samsung 9100 PRO. Oito rodadas por versão após aquecimento, em ordem alternada. A cópia no mesmo volume Btrfs pode usar reflink. A pesquisa usou 32 leitores, sem índice. As pequenas diferenças de busca variaram entre rodadas.
 

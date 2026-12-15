@@ -8,7 +8,7 @@
 
 O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**[Prévia para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.1)** · O mesmo aplicativo roda em Apple Silicon e Intel. Permite copiar e colar com o Finder e clonar arquivos em APFS. Veja as [instruções de teste e limitações](docs/macOS.md).
+**[Prévia para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)** · O mesmo aplicativo roda em Apple Silicon e Intel. Permite copiar e colar com o Finder e clonar arquivos em APFS. Veja as [instruções de teste e limitações](docs/macOS.md).
 
 ![Explorador com abas no tema escuro](docs/images/01_explorador_escuro.png)
 
@@ -20,7 +20,9 @@ O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por
 |---|---|---|
 | Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) | Abra `GTFiles.exe` |
 | Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) | Execute `./GTFiles` |
-| macOS 12+ · prévia | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.14-macos.1/GTFiles-0.0.14-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
+| macOS 12+ · prévia | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
+
+[Código-fonte do macOS · ZIP](https://github.com/germanohs/gtfiles/archive/refs/tags/v0.0.14-macos.1.zip) · [macOS SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS-macos) · [Testes do macOS · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos-benchmarks.zip)
 
 [Código-fonte de Windows e Linux · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [SHA-256 de Windows e Linux](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
 
@@ -29,6 +31,16 @@ Os pacotes de Windows e Linux incluem o manual em português e em inglês. O exe
 ## Desempenho
 
 Os tempos abaixo são da versão 0.0.14. Em todos os gráficos, barra menor é melhor.
+
+### macOS · GT Files e Finder
+
+![Cópias no macOS com o GT Files e o Finder, no mesmo volume APFS e entre volumes](docs/benchmark/v0.0.14/macos-pt.svg)
+
+O GT Files usou **81% menos tempo** para copiar 10.000 arquivos no mesmo volume APFS e **19% menos tempo** entre volumes. Com um arquivo de 1 GiB, o GT Files teve a menor mediana no mesmo volume. Entre volumes, o **Finder** venceu com 1.179 ms contra 3.448,5 ms.
+
+Seis rodadas por cenário em uma VM x86_64 com Sonoma 14.8.9. O segundo volume era uma imagem APFS no mesmo disco virtual. A clonagem de blocos pode acelerar a cópia dentro de um volume. [Método, variação e dados brutos](docs/benchmark/README.pt-BR.md#macos--0014)
+
+**Pesquisa por conteúdo.** Em 10.000 arquivos de texto, os dois comandos retornaram os mesmos 100 caminhos. O GT Files leu o conteúdo em **33,92 ms** e o Spotlight consultou o índice já pronto em **120,34 ms**. [Gráfico da busca](docs/benchmark/v0.0.14/macos-search-pt.svg)
 
 ### Windows: contra o Explorador, o robocopy e o RustyFiles
 
