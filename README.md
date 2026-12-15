@@ -2,17 +2,17 @@
 
 <h1 align="center">GT Files</h1>
 
-<p align="center"><strong>A Rust file manager for Windows and Linux</strong></p>
+<p align="center"><strong>A Rust file manager for Windows, Linux and macOS</strong></p>
 
 **English** · [Português](README.pt-BR.md) · [v0.0.14](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
-GT Files browses folders in tabs, copies and deletes in parallel, and searches inside thousands of files. It looks like Windows 11, with light and dark themes, and runs on Windows and Linux (Wayland and X11).
+GT Files runs on **Windows, Linux (Wayland and X11) and macOS**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Experimental macOS support** · The current source includes a [preview for Apple Silicon and Intel](docs/macOS.md#english). The published 0.0.14 binaries are for Windows and Linux.
+**[macOS preview](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.1)** · One universal app for Apple Silicon and Intel with Finder clipboard support and APFS cloning. Read the [testing guide and known limitations](docs/macOS.md#english).
 
 ![Tabbed file browser in dark mode](docs/images/01_explorador_escuro.png)
 
-**On this page:** [Download](#download-0014) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Windows and Linux](#differences-between-windows-and-linux) · [Build](#build-from-source)
+**On this page:** [Download](#download-0014) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
 
 ## Download 0.0.14
 
@@ -20,10 +20,11 @@ GT Files browses folders in tabs, copies and deletes in parallel, and searches i
 |---|---|---|
 | Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) | Run `GTFiles.exe` |
 | Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| macOS 12+ · preview | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14-macos.1/GTFiles-0.0.14-macos-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
 
-[Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
+[Windows and Linux source · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [Windows and Linux SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
 
-There is no installer: extract and run. Both archives include the manual in English and Portuguese. The Windows executable is cross-compiled on Linux with MinGW-w64. The automated tests of 0.0.14 pass in a Windows Server 2025 virtual machine; the app window was not opened on Windows for this version.
+Both Windows and Linux archives include the manual in English and Portuguese. The Windows executable is cross-compiled on Linux with MinGW-w64. The automated tests of 0.0.14 pass in a Windows Server 2025 virtual machine; the app window was not opened on Windows for this version.
 
 ## Performance
 
@@ -82,7 +83,7 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 
 ### Copy, move and paste
 
-- **System clipboard.** What you copy in Windows File Explorer, Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way round.
+- **System clipboard.** What you copy in Finder, Windows File Explorer, Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way round.
 - **Copy to… and Move to…** open a folder picker. **Paste into this folder** pastes into a folder without opening it.
 - **Drag inside the window** onto a folder in the list, the left pane or the address bar. On the same drive a drag moves; between drives it copies. `Ctrl` forces a copy and `Shift` forces a move.
 - **Drag to another app.** Drag a file out of the window and drop it on an editor, a browser or another folder. It works on Windows, Wayland and X11, including from the search results.
@@ -90,10 +91,10 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 - **Name conflicts.** Before starting, the app asks: replace, keep both or cancel.
 - **Parallel copy.** First a full inventory of the source, then the copy with several files at once. A file only appears at the destination when it is complete.
 - **What is preserved:** dates, permissions, extended attributes and sparse files on Linux; dates, attributes and alternate data streams on Windows.
-- **Block cloning** on Btrfs, XFS and bcachefs: a copy on the same drive does not duplicate the data.
+- **Block cloning** can speed up copies on the same APFS volume on macOS and on supported Btrfs, XFS and bcachefs volumes on Linux.
 - **Large files on Windows:** from 1 GiB up, the copy skips the system cache.
 - **Move between drives:** the source is only deleted after everything was copied without error.
-- **As administrator:** copy, move, paste and delete in protected folders, with the permission requested by the system.
+- **Administrator access on Windows and Linux.** The system requests permission to copy, move, paste or delete in protected folders.
 
 ### Create, rename, delete and undo
 
@@ -130,10 +131,10 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 ### Drives, network and sharing
 
 - **This computer:** disks, partitions and USB drives, with used and free space.
-- **Safely eject** a removable drive.
+- **Safely eject** a removable drive. On macOS, use Finder.
 - **Mount and unmount** (Linux), including LUKS encrypted volumes. The password is never written to disk. On Windows the system mounts drives itself.
 - **Network:** computers found on the local network and saved shortcuts.
-- **Connect to a server** over SMB on both systems and, on Linux, also SFTP, NFS, FTP and WebDAV. Passwords are not saved.
+- **Connect to a server** over SMB on all three platforms and, on Linux, also SFTP, NFS, FTP and WebDAV. Passwords are not saved.
 - **Share a folder** on the local network through Samba (Linux), with guest access and per-user permission.
 
 ### Compress and extract
@@ -167,6 +168,8 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 
 ## Keyboard shortcuts
 
+On Mac, use `⌘L` for the address bar, `⌘T` for a new tab, `⌘⇧F` for advanced search and `⌘⇧.` for hidden files. The table below lists Windows and Linux shortcuts.
+
 | Shortcut | Action |
 |---|---|
 | `Enter` | open the selected item |
@@ -188,26 +191,35 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 
 The [manual](docs/MANUAL.md) explains each feature in detail, the optional tools and the known limits.
 
-## Differences between Windows and Linux
+## Platform support
 
-| | Windows | Linux |
-|---|---|---|
-| Browse, copy, move, delete, search, compress | yes | yes |
-| Drag to another app | yes | yes (Wayland and X11) |
-| Large-file copy without the system cache | yes | not applicable |
-| Block cloning (Btrfs, XFS, bcachefs) | no | yes |
-| Mount drives and open LUKS volumes | the system mounts them | yes |
-| Connect to a server | SMB | SMB, SFTP, NFS, FTP and WebDAV |
-| Share a folder through Samba | no | yes |
-| Local search index | no | yes |
+| Feature | Windows | Linux | macOS preview |
+|---|---|---|---|
+| Browse, copy, move, delete, search | yes | yes | yes |
+| Compress and extract | 7-Zip | 7-Zip | 7-Zip (`7zz`) |
+| Drag to another app | yes | yes (Wayland and X11) | use copy and paste |
+| Large-file copy without the system cache | yes | not applicable | not applicable |
+| Block cloning | no | Btrfs, XFS, bcachefs | APFS |
+| Mount drives | automatic | yes, including LUKS | Finder |
+| Connect to a server | SMB | SMB, SFTP, NFS, FTP and WebDAV | SMB via macOS |
+| Share a folder through Samba | no | yes | no |
+| Local search index | no | yes | no |
 
 On Linux, some features use optional tools: `udisks2` to mount drives, `avahi` and `smbclient` for the network, `samba` to share, `7zip` to compress and `poppler` to search in PDF files. The [full list](docs/MANUAL.md#1-install-and-run) is in the manual.
+
+### GT Files on macOS
+
+![GT Files 0.0.14 running on macOS with tabs, folder tree and details pane](docs/images/09_macos.png)
+
+The [universal app](https://github.com/germanohs/gtfiles/actions/runs/49433573808/job/152164616122) opened on Apple Silicon. [Native tests on Intel](https://github.com/germanohs/gtfiles/actions/runs/49432576017/job/152161227105) also passed. This preview uses an ad hoc signature and lacks Apple notarization. **File deletion is permanent.**
 
 ## What changed in 0.0.14
 
 On Windows, files of 1 GiB or more are now copied without the system cache, in 16 MiB blocks. A 4.3 GB file copies in 0.93 s instead of 1.77 s, and deleting the copy right afterwards takes about 1 ms instead of 0.27 s. Smaller files keep the previous path. The [release notes](https://github.com/germanohs/gtfiles/releases) have the full history.
 
 ## Build from source
+
+For macOS, check out `v0.0.14-macos.1` and follow the [universal build instructions](docs/macOS.md#english).
 
 On Linux, install stable Rust, Clang, LLD and OpenGL development libraries. The following commands preserve the release number.
 

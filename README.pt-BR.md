@@ -2,17 +2,17 @@
 
 <h1 align="center">GT Files</h1>
 
-<p align="center"><strong>Gerenciador de arquivos em Rust para Windows e Linux</strong></p>
+<p align="center"><strong>Gerenciador de arquivos em Rust para Windows, Linux e macOS</strong></p>
 
 [English](README.md) · **Português** · [v0.0.14](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
-O GT Files navega por pastas em abas, copia e exclui em paralelo e pesquisa dentro de milhares de arquivos. Ele tem a aparência do Windows 11, com tema claro e escuro, e roda no Windows e no Linux (Wayland e X11).
+O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**macOS em teste** · O código atual inclui uma [prévia para Apple Silicon e Intel](docs/macOS.md). Os pacotes publicados da versão 0.0.14 continuam sendo os de Windows e Linux.
+**[Prévia para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.1)** · O mesmo aplicativo roda em Apple Silicon e Intel. Permite copiar e colar com o Finder e clonar arquivos em APFS. Veja as [instruções de teste e limitações](docs/macOS.md).
 
 ![Explorador com abas no tema escuro](docs/images/01_explorador_escuro.png)
 
-**Nesta página:** [Baixar](#baixar-0014) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Windows e Linux](#diferenças-entre-windows-e-linux) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página:** [Baixar](#baixar-0014) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Plataformas](#recursos-por-plataforma) · [Compilar](#compilar-a-partir-do-código-fonte)
 
 ## Baixar 0.0.14
 
@@ -20,10 +20,11 @@ O GT Files navega por pastas em abas, copia e exclui em paralelo e pesquisa dent
 |---|---|---|
 | Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) | Abra `GTFiles.exe` |
 | Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| macOS 12+ · prévia | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.14-macos.1/GTFiles-0.0.14-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
 
-[Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
+[Código-fonte de Windows e Linux · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [SHA-256 de Windows e Linux](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
 
-Não há instalador: extraia e abra. Os dois pacotes incluem o manual em português e em inglês. O executável do Windows é compilado no Linux com MinGW-w64. Os testes automáticos da 0.0.14 passam numa máquina virtual com Windows Server 2025; a janela não foi aberta no Windows nesta versão.
+Os pacotes de Windows e Linux incluem o manual em português e em inglês. O executável do Windows é compilado no Linux com MinGW-w64. Os testes automáticos da 0.0.14 passam numa máquina virtual com Windows Server 2025; a janela não foi aberta no Windows nesta versão.
 
 ## Desempenho
 
@@ -82,7 +83,7 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 
 ### Copiar, mover e colar
 
-- **Área de transferência do sistema.** O que você copia no Explorador do Windows, no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
+- **Área de transferência do sistema.** O que você copia no Finder, no Explorador do Windows, no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
 - **Copiar para… e Mover para…** abrem um seletor de pasta. **Colar dentro desta pasta** cola numa pasta sem abri-la.
 - **Arrastar dentro da janela** para uma pasta da lista, do painel esquerdo ou da barra de endereço. No mesmo disco o arrasto move; entre discos ele copia. `Ctrl` força copiar e `Shift` força mover.
 - **Arrastar para outro aplicativo.** Arraste um arquivo para fora da janela e solte no editor, no navegador ou em outra pasta. Funciona no Windows, no Wayland e no X11, inclusive a partir dos resultados da pesquisa.
@@ -90,10 +91,10 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 - **Nomes repetidos.** Antes de começar, o programa pergunta: substituir, manter os dois ou cancelar.
 - **Cópia em paralelo.** Primeiro o inventário completo da origem, depois a execução com vários arquivos ao mesmo tempo. Um arquivo só aparece no destino quando está completo.
 - **O que é preservado:** datas, permissões, atributos estendidos e arquivos esparsos no Linux; datas, atributos e fluxos alternativos de dados no Windows.
-- **Clonagem de blocos** em Btrfs, XFS e bcachefs: a cópia no mesmo disco não duplica os dados.
+- **Clonagem de blocos** pode acelerar as cópias dentro do mesmo volume APFS no macOS e em volumes compatíveis com Btrfs, XFS e bcachefs no Linux.
 - **Arquivos grandes no Windows:** a partir de 1 GiB, a cópia não passa pelo cache do sistema.
 - **Mover entre discos:** a origem só é apagada depois que tudo foi copiado sem erro.
-- **Como administrador:** copiar, mover, colar e excluir em pastas protegidas, com a permissão pedida pelo sistema.
+- **Acesso de administrador no Windows e no Linux.** O sistema pede permissão para copiar, mover, colar ou excluir em pastas protegidas.
 
 ### Criar, renomear, excluir e desfazer
 
@@ -130,10 +131,10 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 ### Unidades, rede e compartilhamento
 
 - **Este computador:** discos, partições e unidades USB, com espaço usado e livre.
-- **Ejetar com segurança** uma unidade removível.
+- **Ejetar com segurança** uma unidade removível. No macOS, use o Finder.
 - **Montar e desmontar** (Linux), inclusive volumes criptografados com LUKS. A senha nunca é gravada em disco. No Windows o próprio sistema monta as unidades.
 - **Rede:** computadores encontrados na rede local e atalhos salvos.
-- **Conectar a servidor** por SMB nos dois sistemas e, no Linux, também por SFTP, NFS, FTP e WebDAV. As senhas não são gravadas.
+- **Conectar a servidor** por SMB nos três sistemas e, no Linux, também por SFTP, NFS, FTP e WebDAV. As senhas não são gravadas.
 - **Compartilhar uma pasta** na rede local pelo Samba (Linux), com acesso de convidados e permissão por usuário.
 
 ### Compactar e extrair
@@ -167,6 +168,8 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 
 ## Atalhos de teclado
 
+No Mac, use `⌘L` para editar o endereço, `⌘T` para abrir uma aba, `⌘⇧F` para a pesquisa avançada e `⌘⇧.` para mostrar arquivos ocultos. A tabela abaixo lista os atalhos de Windows e Linux.
+
 | Atalho | Ação |
 |---|---|
 | `Enter` | abrir o item selecionado |
@@ -188,26 +191,35 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 
 O [manual](docs/MANUAL.pt-BR.md) explica cada função em detalhe, os programas opcionais e os limites conhecidos.
 
-## Diferenças entre Windows e Linux
+## Recursos por plataforma
 
-| | Windows | Linux |
-|---|---|---|
-| Navegar, copiar, mover, excluir, pesquisar, compactar | sim | sim |
-| Arrastar para outro aplicativo | sim | sim (Wayland e X11) |
-| Cópia de arquivos grandes sem o cache do sistema | sim | não se aplica |
-| Clonagem de blocos (Btrfs, XFS, bcachefs) | não | sim |
-| Montar unidades e abrir volumes LUKS | o sistema monta sozinho | sim |
-| Conectar a servidor | SMB | SMB, SFTP, NFS, FTP e WebDAV |
-| Compartilhar pasta pelo Samba | não | sim |
-| Índice local de pesquisa | não | sim |
+| Recurso | Windows | Linux | macOS em prévia |
+|---|---|---|---|
+| Navegar, copiar, mover, excluir, pesquisar | sim | sim | sim |
+| Compactar e extrair | 7-Zip | 7-Zip | 7-Zip (`7zz`) |
+| Arrastar para outro aplicativo | sim | sim (Wayland e X11) | use copiar e colar |
+| Cópia de arquivos grandes sem o cache do sistema | sim | não se aplica | não se aplica |
+| Clonagem de blocos | não | Btrfs, XFS, bcachefs | APFS |
+| Montar unidades | automático | sim, inclusive LUKS | Finder |
+| Conectar a servidor | SMB | SMB, SFTP, NFS, FTP e WebDAV | SMB pelo macOS |
+| Compartilhar pasta pelo Samba | não | sim | não |
+| Índice local de pesquisa | não | sim | não |
 
 No Linux, alguns recursos usam programas opcionais: `udisks2` para montar unidades, `avahi` e `smbclient` para a rede, `samba` para compartilhar, `7zip` para compactar e `poppler` para pesquisar em PDF. A [lista completa](docs/MANUAL.pt-BR.md#1-instalar-e-abrir) está no manual.
+
+### GT Files no macOS
+
+![GT Files 0.0.14 no macOS, com abas, árvore de pastas e painel de detalhes](docs/images/09_macos.png)
+
+O [pacote universal](https://github.com/germanohs/gtfiles/actions/runs/49433573808/job/152164616122) foi aberto no macOS em Apple Silicon. Os [testes nativos em Intel](https://github.com/germanohs/gtfiles/actions/runs/49432576017/job/152161227105) também passaram. A prévia usa assinatura ad hoc e ainda não tem notarização da Apple. **Excluir arquivos é permanente.**
 
 ## Novidades da 0.0.14
 
 No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do sistema, em blocos de 16 MiB. Um arquivo de 4,3 GB copia em 0,93 s em vez de 1,77 s, e excluir a cópia logo depois leva cerca de 1 ms em vez de 0,27 s. Os arquivos menores seguem pelo caminho de antes. As [notas de cada versão](https://github.com/germanohs/gtfiles/releases) têm o histórico completo.
 
 ## Compilar a partir do código-fonte
+
+Para macOS, use a tag `v0.0.14-macos.1` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
 
 No Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Os comandos abaixo preservam o número da versão.
 

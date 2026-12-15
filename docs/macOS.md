@@ -2,9 +2,17 @@
 
 [English](#english)
 
-Esta prévia usa o código da versão 0.0.14. O alvo mínimo configurado é o macOS 12. A compilação cruzada no Linux verificou o código para Apple Silicon e Intel. A execução dos testes e a abertura da janela em um Mac ainda precisam de validação.
+A [prévia do GT Files 0.0.14 para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.1) reúne Apple Silicon e Intel em um único aplicativo. O alvo mínimo de compilação é o macOS 12. Os testes automatizados passaram no macOS 15.8.3 em [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/49432576017/job/152161226997) e [Intel](https://github.com/germanohs/gtfiles/actions/runs/49432576017/job/152161227105).
 
-## Testar no Mac
+## Baixar e abrir
+
+1. Baixe `GTFiles-0.0.14-macos-universal.zip` e `SHA256SUMS` da mesma prévia. Salve os dois na mesma pasta.
+2. Nessa pasta, execute `shasum -a 256 -c SHA256SUMS` no Terminal. Confira se o nome do ZIP aparece com `OK`.
+3. Extraia o ZIP pelo Finder e abra **GT Files.app**. Use uma pasta com cópias de teste. **Excluir é permanente** e não envia arquivos à Lixeira.
+
+O pacote tem assinatura local ad hoc. O macOS pode bloquear a abertura porque a prévia não tem assinatura Developer ID nem notarização da Apple. Consulte as [orientações da Apple](https://support.apple.com/pt-br/102445) ou compile o aplicativo a partir dos fontes.
+
+## Compilar no Mac
 
 Use o código desta prévia, com Rust estável instalado pelo rustup e as ferramentas de linha de comando do Xcode. Na pasta que contém `Cargo.toml`, execute os comandos abaixo. O primeiro instala as bibliotecas Rust das duas arquiteturas. O segundo executa os testes com o caminho físico da pasta temporária. O terceiro gera o pacote universal.
 
@@ -14,13 +22,11 @@ TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" MACOSX_DEPLOYMENT_TARGET=12.0 cargo t
 bash scripts/build-macos.sh
 ```
 
-Abra `target/macos/GTFiles-0.0.14-macos-universal.zip` no Finder e depois abra **GT Files.app**. O script usa uma assinatura local ad hoc e preserva o número da versão nas duas compilações. O pacote de teste não possui assinatura Developer ID nem notarização da Apple.
+O script gera `target/macos/GTFiles-0.0.14-macos-universal.zip` e preserva o número da versão nas duas compilações.
 
 Para testar apenas na arquitetura do Mac atual, execute `MACOSX_DEPLOYMENT_TARGET=12.0 cargo run --locked` na raiz do projeto.
 
 ## Como validar a prévia
-
-Use cópias de arquivos em uma pasta de teste. **Excluir é permanente** e não envia os itens à Lixeira.
 
 1. Abra uma pasta, crie uma aba com ⌘T e use ⌘L para digitar um caminho. Crie um arquivo pelo Finder e confira se a lista se atualiza.
 2. Copie arquivos com espaços e acentos usando ⌘C e ⌘V nos dois sentidos entre o Finder e o GT Files. Dentro do GT Files, ⌘X seguido de ⌘V move os arquivos.
@@ -29,6 +35,17 @@ Use cópias de arquivos em uma pasta de teste. **Excluir é permanente** e não 
 5. Se houver um servidor SMB, digite `smb://servidor/compartilhamento` na barra de endereço. Informe a senha apenas no diálogo do macOS.
 
 O GT Files salva as preferências em `~/Library/Application Support/GTFiles/GTFiles.conf` e o diagnóstico de falhas em `~/Library/Logs/GTFiles/last-error.log`. Para pesquisa em PDF e arquivos compactados, as ferramentas opcionais são `pdftotext` e `7zz`. O aplicativo também procura nos diretórios de binários do Homebrew.
+
+## Comparar a cópia com o Finder
+
+Use o [script de comparação](../scripts/benchmark-finder.py) com Python 3.9 ou superior em uma sessão gráfica. Na raiz do código-fonte, ajuste os caminhos para duas pastas existentes. Use uma origem com arquivos de teste comuns, sem links ou pacotes de aplicativos. A pasta de trabalho deve ficar fora da origem e ter espaço para uma cópia.
+
+```bash
+python3 scripts/benchmark-finder.py "$HOME/Amostra" "$HOME/Trabalho" \
+  --gt "/Applications/GT Files.app" --rodadas 5 --csv resultados.csv
+```
+
+Autorize a automação do Finder se o macOS solicitar. O teste alterna a ordem dos aplicativos, descarta o aquecimento e calcula as medianas. A conferência por SHA-256 fica fora do cronômetro. Escolha um novo nome para o CSV a cada execução. No mesmo volume APFS pode haver clonagem de blocos. Registre as cópias entre volumes como um cenário separado.
 
 ## Limites
 
@@ -39,12 +56,12 @@ O GT Files salva as preferências em `~/Library/Application Support/GTFiles/GTFi
 
 ## Compilação manual no GitHub
 
-O fluxo [macOS](../.github/workflows/macos.yml) é manual. Quando estiver na branch padrão do repositório, a opção **Actions → macOS → Run workflow** executará os testes em Mac Intel e Apple Silicon. Se os testes passarem, o fluxo gerará o ZIP universal, verificará a assinatura após a extração e tentará capturar a primeira janela. Os arquivos ficam nos artefatos da execução. O fluxo não publica releases.
+Em **Actions → macOS → Run workflow**, o [fluxo de compilação](../.github/workflows/macos.yml) testa o programa em Intel e Apple Silicon. Em paralelo, gera o ZIP universal, verifica a assinatura após a extração e captura a primeira janela. O ZIP, o SHA-256 e a captura ficam nos artefatos da execução. A publicação da prévia é uma etapa separada.
 
 ## English
 
-This experimental port targets macOS 12 or later on Apple Silicon and Intel. The Rust code has been cross-compiled on Linux. Native tests and the app window still need verification on a Mac.
+The [macOS preview](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.1) targets macOS 12 or later on Apple Silicon and Intel. Automated tests passed on [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/49432576017/job/152161226997) and [Intel](https://github.com/germanohs/gtfiles/actions/runs/49432576017/job/152161227105) running macOS 15.8.3. Download the universal ZIP and `SHA256SUMS` from that release. In the download folder, run `shasum -a 256 -c SHA256SUMS`. Check for `OK`, extract the archive and open **GT Files.app**.
 
-With stable Rust from rustup and Xcode Command Line Tools installed, run the commands under [Testar no Mac](#testar-no-mac) from the project root. Extract the ZIP in `target/macos` and open **GT Files.app**. This is an ad hoc signed test build without Developer ID signing or Apple notarization.
+This test build has an ad hoc signature. It lacks a Developer ID signature and Apple notarization, so macOS may block it. See [Apple’s guidance](https://support.apple.com/en-us/102445). To build locally, install stable Rust with rustup and Xcode Command Line Tools. Run the commands under [Compilar no Mac](#compilar-no-mac) from the project root.
 
 Use disposable files for testing. **Deletion is permanent.** Use copy and paste to send files to Finder or another app. Use Finder to manage disks and copy or delete entire app bundles. SMB connections use macOS authentication. Administrator operations and the Linux-only optional index are unavailable. The manual macOS workflow tests both architectures and prepares an artifact without publishing a release.
