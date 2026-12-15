@@ -1,6 +1,11 @@
 name: macOS
 on:
   workflow_dispatch:
+    inputs:
+      search_benchmark:
+        description: Build only the universal search benchmark helper
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +17,39 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  search:
+    if: inputs.search_benchmark
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test the search engine
+        run: |
+          rustup update stable --no-self-update
+          rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+          cargo +stable build --locked --release --no-default-features --example bench_macos_search \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
+          xcrun lipo -create target/{aarch64,x86_64}-apple-darwin/release/examples/bench_macos_search -output bench_macos_search
+          codesign --force --sign - bench_macos_search
+          codesign --verify --strict --all-architectures bench_macos_search
+          xcrun lipo bench_macos_search -verify_arch arm64 x86_64
+          mkdir test-content
+          echo 'sample text' > test-content/match.txt
+          ./bench_macos_search test-content sample > actual
+          test "$(cat actual)" = "$(pwd -P)/test-content/match.txt"
+          shasum -a 256 bench_macos_search > search.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GTFiles-macos-search
+          path: |
+            bench_macos_search
+            search.sha256
+          if-no-files-found: error
+
   test:
+    if: ${{ !inputs.search_benchmark }}
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +68,7 @@ jobs:
           cargo +stable check --locked --no-default-features --all-targets
 
   package:
+    if: ${{ !inputs.search_benchmark }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
