@@ -1,0 +1,13 @@
+scenario,round,order,program,time_ms,files,bytes,sha256
+cross-large,1,1,GT Files,763,1,1073741824,OK
+cross-large,1,2,Finder,854,1,1073741824,OK
+cross-large,2,1,Finder,783,1,1073741824,OK
+cross-large,2,2,GT Files,835,1,1073741824,OK
+cross-large,3,1,GT Files,814,1,1073741824,OK
+cross-large,3,2,Finder,859,1,1073741824,OK
+cross-large,4,1,Finder,935,1,1073741824,OK
+cross-large,4,2,GT Files,1133,1,1073741824,OK
+cross-large,5,1,GT Files,876,1,1073741824,OK
+cross-large,5,2,Finder,683,1,1073741824,OK
+cross-large,6,1,Finder,702,1,1073741824,OK
+cross-large,6,2,GT Files,704,1,1073741824,OK

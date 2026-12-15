@@ -13,7 +13,7 @@ PROGRAMS = ("GT Files", "Finder")
 COLORS = ("#0078D4", "#52657b")
 
 
-def read_medians(path):
+def read_medians(path, scenarios=SCENARIOS):
     """Exige seis pares completos por cenário, sem incluir o aquecimento."""
     runs = {}
     with path.open(encoding="utf-8-sig", newline="") as stream:
@@ -21,7 +21,7 @@ def read_medians(path):
             key, app = row["scenario"], row["program"]
             n, order, ms = (int(row[f]) for f in ("round", "order", "time_ms"))
             sample = (10_000, 40_960_000) if key.endswith("small") else (1, 1 << 30)
-            if (key not in SCENARIOS or app not in PROGRAMS or not 1 <= n <= 6
+            if (key not in scenarios or app not in PROGRAMS or not 1 <= n <= 6
                     or order not in (1, 2) or ms <= 0 or row["sha256"] != "OK"
                     or (int(row["files"]), int(row["bytes"])) != sample
                     or (key, n, app) in runs):
@@ -29,7 +29,7 @@ def read_medians(path):
             runs[key, n, app] = order, ms
 
     values = {}
-    for key in SCENARIOS:
+    for key in scenarios:
         for app in PROGRAMS:
             samples = [runs.get((key, n, app)) for n in range(1, 7)]
             if None in samples:
@@ -130,19 +130,27 @@ def search_chart(times, pt):
     notes = ("Leitura direta", "Índice pronto") if pt else ("Direct scan", "Existing index")
     footer = ("Tempo dos comandos, incluindo a inicialização. A criação do índice e a interface do Finder ficam de fora."
               if pt else "Command times include startup. Index creation and the Finder interface are excluded.")
+    return bar_chart(times, pt, apps=("GT Files", "Spotlight"), title=title + " · GT Files × Spotlight",
+                     subtitle=subtitle, footer=footer, notes=notes)
+
+
+def bar_chart(times, pt, apps, title, subtitle, footer, notes=None):
     svg = [
         '<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="252" viewBox="0 0 1040 252" '
         'font-family="Segoe UI, Inter, Noto Sans, sans-serif" role="img" aria-labelledby="title desc">',
-        f'<title id="title">{title} · GT Files × Spotlight</title><desc id="desc">{subtitle}. {footer}</desc>',
+        f'<title id="title">{title}</title><desc id="desc">{subtitle}. {footer}</desc>',
         '<rect width="1040" height="252" fill="#fff"/>',
-        f'<text x="28" y="38" font-size="25" font-weight="700" fill="#172a40">{title} · GT Files × Spotlight</text>',
+        f'<text x="28" y="38" font-size="25" font-weight="700" fill="#172a40">{title}</text>',
         f'<text x="28" y="67" font-size="16" fill="#47596c">{subtitle}</text>',
     ]
-    for app, note, ms, color, y in zip(("GT Files", "Spotlight"), notes, times, COLORS, (112, 170)):
-        number = f"{ms:.2f}".replace(".", "," if pt else ".")
+    for i, (app, ms, color, y) in enumerate(zip(apps, times, COLORS, (112, 170))):
+        number = f"{ms:.2f}" if notes else f"{ms:g}"
+        number = number.replace(".", "," if pt else ".")
+        label_y = y - 2 if notes else y + 7
+        svg.append(f'<text x="28" y="{label_y}" font-size="18" font-weight="700" fill="{color}">{app}</text>')
+        if notes:
+            svg.append(f'<text x="28" y="{y+18}" font-size="15" fill="#47596c">{notes[i]}</text>')
         svg.extend([
-            f'<text x="28" y="{y-2}" font-size="18" font-weight="700" fill="{color}">{app}</text>',
-            f'<text x="28" y="{y+18}" font-size="15" fill="#47596c">{note}</text>',
             f'<rect x="206" y="{y-11}" width="{636 * ms / max(times):.2f}" height="26" rx="4" fill="{color}"/>',
             f'<text x="1012" y="{y+8}" text-anchor="end" font-size="19" font-weight="600" fill="#172a40">{number} ms</text>',
         ])
@@ -151,10 +159,23 @@ def search_chart(times, pt):
     return "\n".join(svg)
 
 
+def large_copy_chart(values, pt):
+    title = ("1 GiB entre volumes APFS" if pt else "1 GiB across APFS volumes")
+    title += "  ·  GT Files 0.0.14 " + ("(prévia 2) × Finder" if pt else "(preview 2) vs Finder")
+    subtitle = ("Sonoma 14.8.9 em VM Intel · Mediana de 6 rodadas alternadas · Menor é melhor"
+                if pt else "Sonoma 14.8.9 on an Intel VM · Median of 6 alternating rounds · Lower is better")
+    note = ("Imagem APFS no mesmo disco virtual. O SHA-256 foi verificado fora do tempo de cópia."
+            if pt else "APFS disk image on the same virtual drive. SHA-256 verification ran outside the timer.")
+    return bar_chart([values["cross-large", p] for p in PROGRAMS], pt, PROGRAMS, title, subtitle, note)
+
+
 if __name__ == "__main__":
     medians = read_medians(DIRECTORY / "macos.csv")
     search = search_medians(DIRECTORY / "macos-search.csv")
+    large = read_medians(DIRECTORY / "macos-preview2.csv", ("cross-large",))
     for language in ("en", "pt"):
+        (DIRECTORY / f"macos-preview2-{language}.svg").write_text(
+            large_copy_chart(large, language == "pt"), encoding="utf-8")
         (DIRECTORY / f"macos-{language}.svg").write_text(chart(medians, language == "pt"), encoding="utf-8")
         (DIRECTORY / f"macos-search-{language}.svg").write_text(
             search_chart(search, language == "pt"), encoding="utf-8")

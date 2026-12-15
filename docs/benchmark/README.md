@@ -6,7 +6,24 @@
 
 [Reproduce these tests](../macOS.md#reproduce-the-benchmarks) · [48 copy measurements](v0.0.14/macos.csv) · [12 search measurements](v0.0.14/macos-search.csv) · [Chart generator](../../scripts/plot-macos.py)
 
-### Copying with Finder
+### Preview 2 · 1 GiB
+
+![Copying 1 GiB between APFS volumes with GT Files and Finder](v0.0.14/macos-preview2-en.svg)
+
+In a macOS Sonoma 14.8.9 VM, GT Files recorded a median of **824.5 ms** and Finder **818.5 ms**. GT Files finished first in 2 of 6 rounds. [Raw timings](v0.0.14/macos-preview2.csv)
+
+Preview 2 uses 8 MiB blocks and requests uncached destination writes for files of at least 1 GiB across volumes. We repeated only this scenario with the universal ZIP on x86_64 Sonoma. The second volume was an image on the same virtual disk. We discarded one warm-up per app, alternated the order and verified every copy with SHA-256 outside the timer.
+
+| Round | GT Files | Finder |
+|---:|---:|---:|
+| 1 | 763 ms | 854 ms |
+| 2 | 835 ms | 783 ms |
+| 3 | 814 ms | 859 ms |
+| 4 | 1133 ms | 935 ms |
+| 5 | 876 ms | 683 ms |
+| 6 | 704 ms | 702 ms |
+
+### Preview 1 results · Copying with Finder
 
 ![GT Files and Finder copy times on the same APFS volume and across volumes](v0.0.14/macos-en.svg)
 

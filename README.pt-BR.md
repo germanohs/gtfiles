@@ -8,7 +8,9 @@
 
 O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**[Prévia para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)** · O mesmo aplicativo roda em Apple Silicon e Intel. Permite copiar e colar com o Finder e clonar arquivos em APFS. Veja as [instruções de teste e limitações](docs/macOS.md).
+**[Baixar para macOS 12+ · Apple Silicon e Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-universal.zip)** · [Prévia 2](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.2)
+
+O aplicativo universal permite copiar e colar com o Finder e clonar arquivos em APFS. Veja [como abrir a prévia e quais são as limitações](docs/macOS.md).
 
 ![Explorador com abas no tema escuro](docs/images/01_explorador_escuro.png)
 
@@ -20,9 +22,9 @@ O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por
 |---|---|---|
 | Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) | Abra `GTFiles.exe` |
 | Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) | Execute `./GTFiles` |
-| macOS 12+ · prévia | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
+| macOS 12+ · prévia 2 | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
 
-[Código-fonte do macOS · ZIP](https://github.com/germanohs/gtfiles/archive/refs/tags/v0.0.14-macos.1.zip) · [macOS SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS-macos) · [Testes do macOS · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos-benchmarks.zip)
+[Código-fonte do macOS · ZIP](https://github.com/germanohs/gtfiles/archive/refs/tags/v0.0.14-macos.2.zip) · [macOS SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS-macos.2) · [Testes do macOS · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-benchmarks.zip)
 
 [Código-fonte de Windows e Linux · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [SHA-256 de Windows e Linux](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
 
@@ -34,11 +36,20 @@ Os tempos abaixo são da versão 0.0.14. Em todos os gráficos, barra menor é m
 
 ### macOS · GT Files e Finder
 
+![Cópia de 1 GiB entre volumes APFS com o GT Files e o Finder](docs/benchmark/v0.0.14/macos-preview2-pt.svg)
+
+**Prévia 2 · Cópia de 1 GiB entre volumes APFS.** Na VM com macOS Sonoma 14.8.9, o GT Files registrou mediana de **824,5 ms** e o Finder de **818,5 ms**. O GT Files terminou primeiro em 2 das 6 rodadas. [Medições em CSV](docs/benchmark/v0.0.14/macos-preview2.csv)
+
+<details>
+<summary>Resultados da prévia 1</summary>
+
 ![Cópias no macOS com o GT Files e o Finder, no mesmo volume APFS e entre volumes](docs/benchmark/v0.0.14/macos-pt.svg)
 
 O GT Files usou **81% menos tempo** para copiar 10.000 arquivos no mesmo volume APFS e **19% menos tempo** entre volumes. Com um arquivo de 1 GiB, o GT Files teve a menor mediana no mesmo volume. Entre volumes, o **Finder** venceu com 1.179 ms contra 3.448,5 ms.
 
 Seis rodadas por cenário em uma VM x86_64 com Sonoma 14.8.9. O segundo volume era uma imagem APFS no mesmo disco virtual. A clonagem de blocos pode acelerar a cópia dentro de um volume. [Método, variação e dados brutos](docs/benchmark/README.pt-BR.md#macos--0014)
+
+</details>
 
 **Pesquisa por conteúdo.** Em 10.000 arquivos de texto, os dois comandos retornaram os mesmos 100 caminhos. O GT Files leu o conteúdo em **33,92 ms** e o Spotlight consultou o índice já pronto em **120,34 ms**. [Gráfico da busca](docs/benchmark/v0.0.14/macos-search-pt.svg)
 
@@ -223,15 +234,17 @@ No Linux, alguns recursos usam programas opcionais: `udisks2` para montar unidad
 
 ![GT Files 0.0.14 no macOS, com abas, árvore de pastas e painel de detalhes](docs/images/09_macos.png)
 
-O [pacote universal](https://github.com/germanohs/gtfiles/actions/runs/49433573808/job/152164616122) foi aberto no macOS em Apple Silicon. Os [testes nativos em Intel](https://github.com/germanohs/gtfiles/actions/runs/49432576017/job/152161227105) também passaram. A prévia usa assinatura ad hoc e ainda não tem notarização da Apple. **Excluir arquivos é permanente.**
+O [pacote universal](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154519) foi aberto no macOS em Apple Silicon. Os [testes nativos em Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420) também passaram. A prévia usa assinatura ad hoc e ainda não tem notarização da Apple. **Excluir arquivos é permanente.**
 
 ## Novidades da 0.0.14
+
+No macOS, a prévia 2 usa blocos de 8 MiB para copiar arquivos de 1 GiB ou mais entre volumes quando o destino aceita escrita sem cache. A clonagem no mesmo volume APFS continua disponível.
 
 No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do sistema, em blocos de 16 MiB. Um arquivo de 4,3 GB copia em 0,93 s em vez de 1,77 s, e excluir a cópia logo depois leva cerca de 1 ms em vez de 0,27 s. Os arquivos menores seguem pelo caminho de antes. As [notas de cada versão](https://github.com/germanohs/gtfiles/releases) têm o histórico completo.
 
 ## Compilar a partir do código-fonte
 
-Para macOS, use a tag `v0.0.14-macos.1` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
+Para macOS, use a tag `v0.0.14-macos.2` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
 
 No Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Os comandos abaixo preservam o número da versão.
 

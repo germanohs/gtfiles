@@ -6,7 +6,24 @@
 
 [Como repetir](../macOS.md#repetir-os-testes-publicados) · [48 medições de cópia](v0.0.14/macos.csv) · [12 medições de busca](v0.0.14/macos-search.csv) · [Gerador dos gráficos](../../scripts/plot-macos.py)
 
-### Cópia com o Finder
+### Prévia 2 · 1 GiB
+
+![Cópia de 1 GiB entre volumes APFS com o GT Files e o Finder](v0.0.14/macos-preview2-pt.svg)
+
+Na VM com macOS Sonoma 14.8.9, o GT Files registrou mediana de **824,5 ms** e o Finder de **818,5 ms**. O GT Files terminou primeiro em 2 das 6 rodadas. [Medições em CSV](v0.0.14/macos-preview2.csv)
+
+A prévia 2 usa blocos de 8 MiB e solicita escrita sem cache no destino para arquivos de pelo menos 1 GiB entre volumes. Repetimos apenas esse cenário com o ZIP universal no Sonoma x86_64. O segundo volume era uma imagem no mesmo disco virtual. Descartamos um aquecimento por aplicativo, alternamos a ordem e conferimos cada cópia por SHA-256 fora do cronômetro.
+
+| Rodada | GT Files | Finder |
+|---:|---:|---:|
+| 1 | 763 ms | 854 ms |
+| 2 | 835 ms | 783 ms |
+| 3 | 814 ms | 859 ms |
+| 4 | 1133 ms | 935 ms |
+| 5 | 876 ms | 683 ms |
+| 6 | 704 ms | 702 ms |
+
+### Resultados da prévia 1 · Cópia com o Finder
 
 ![Cópias no macOS com o GT Files e o Finder, no mesmo volume APFS e entre volumes](v0.0.14/macos-pt.svg)
 

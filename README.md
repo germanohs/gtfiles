@@ -8,7 +8,9 @@
 
 GT Files runs on **Windows, Linux (Wayland and X11) and macOS**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**[macOS preview](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)** · One universal app for Apple Silicon and Intel with Finder clipboard support and APFS cloning. Read the [testing guide and known limitations](docs/macOS.md#english).
+**[Download for macOS 12+ · Apple Silicon and Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-universal.zip)** · [Preview 2](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14-macos.2)
+
+The universal app supports copy and paste with Finder and file cloning on APFS. See the [installation guide and known limitations](docs/macOS.md#english).
 
 ![Tabbed file browser in dark mode](docs/images/01_explorador_escuro.png)
 
@@ -20,9 +22,9 @@ GT Files runs on **Windows, Linux (Wayland and X11) and macOS**. Browse folders 
 |---|---|---|
 | Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) | Run `GTFiles.exe` |
 | Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) | Run `./GTFiles` |
-| macOS 12+ · preview | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
+| macOS 12+ · preview 2 | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
 
-[macOS source · ZIP](https://github.com/germanohs/gtfiles/archive/refs/tags/v0.0.14-macos.1.zip) · [macOS SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS-macos) · [macOS benchmarks · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos-benchmarks.zip)
+[macOS source · ZIP](https://github.com/germanohs/gtfiles/archive/refs/tags/v0.0.14-macos.2.zip) · [macOS SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS-macos.2) · [macOS benchmarks · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-benchmarks.zip)
 
 [Windows and Linux source · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip) · [Windows and Linux SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14)
 
@@ -34,11 +36,20 @@ The times below are for version 0.0.14. In every chart, a shorter bar is better.
 
 ### macOS · GT Files and Finder
 
+![Copying 1 GiB between APFS volumes with GT Files and Finder](docs/benchmark/v0.0.14/macos-preview2-en.svg)
+
+**Preview 2 · Copying 1 GiB across APFS volumes.** In a macOS Sonoma 14.8.9 VM, GT Files recorded a median of **824.5 ms** and Finder **818.5 ms**. GT Files finished first in 2 of 6 rounds. [Raw timings](docs/benchmark/v0.0.14/macos-preview2.csv)
+
+<details>
+<summary>Preview 1 results</summary>
+
 ![GT Files and Finder copy times on the same APFS volume and across volumes](docs/benchmark/v0.0.14/macos-en.svg)
 
 GT Files took **81% less time** to copy 10,000 files within one APFS volume and **19% less time** across volumes. For a 1 GiB file, GT Files had the lower median on the same volume. Across volumes, **Finder** won with 1,179 ms versus 3,448.5 ms.
 
 Six rounds per scenario on an x86_64 VM running Sonoma 14.8.9. The second volume was an APFS image on the same virtual disk. Block cloning can speed up same-volume copies. [Method, ranges and raw data](docs/benchmark/README.md#macos--0014)
+
+</details>
 
 **Content search.** Both commands returned the same 100 paths from 10,000 text files. GT Files scanned the contents in **33.92 ms** and Spotlight queried its existing index in **120.34 ms**. [Search chart](docs/benchmark/v0.0.14/macos-search-en.svg)
 
@@ -223,15 +234,17 @@ On Linux, some features use optional tools: `udisks2` to mount drives, `avahi` a
 
 ![GT Files 0.0.14 running on macOS with tabs, folder tree and details pane](docs/images/09_macos.png)
 
-The [universal app](https://github.com/germanohs/gtfiles/actions/runs/49433573808/job/152164616122) opened on Apple Silicon. [Native tests on Intel](https://github.com/germanohs/gtfiles/actions/runs/49432576017/job/152161227105) also passed. This preview uses an ad hoc signature and lacks Apple notarization. **File deletion is permanent.**
+The [universal app](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154519) opened on Apple Silicon. [Native tests on Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420) also passed. This preview uses an ad hoc signature and lacks Apple notarization. **File deletion is permanent.**
 
 ## What changed in 0.0.14
+
+On macOS, preview 2 uses 8 MiB blocks to copy files of 1 GiB or larger across volumes when the destination supports uncached writes. Same-volume APFS cloning is unchanged.
 
 On Windows, files of 1 GiB or more are now copied without the system cache, in 16 MiB blocks. A 4.3 GB file copies in 0.93 s instead of 1.77 s, and deleting the copy right afterwards takes about 1 ms instead of 0.27 s. Smaller files keep the previous path. The [release notes](https://github.com/germanohs/gtfiles/releases) have the full history.
 
 ## Build from source
 
-For macOS, check out `v0.0.14-macos.1` and follow the [universal build instructions](docs/macOS.md#english).
+For macOS, check out `v0.0.14-macos.2` and follow the [universal build instructions](docs/macOS.md#english).
 
 On Linux, install stable Rust, Clang, LLD and OpenGL development libraries. The following commands preserve the release number.
 
