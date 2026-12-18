@@ -1,5 +1,6 @@
 //! Operações por descritor usadas pelos copiadores do Linux e do macOS.
 use crate::core::file_snapshot::FileSnapshot;
+pub use crate::platform::files::cancelled_error;
 use std::ffi::{CString, OsStr};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -137,8 +138,4 @@ pub fn set_fd_times(
 pub fn path_to_cstring(path: &Path) -> io::Result<CString> {
     CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))
-}
-
-pub fn cancelled_error() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, t!("Operação cancelada.", "Operation canceled."))
 }

@@ -14,7 +14,7 @@ use rawzip::{CompressionMethod, FileReader, ZipArchive, ZipArchiveEntryWayfinder
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, Read, Seek};
 use std::path::Path;
 use thiserror::Error;
 
@@ -99,6 +99,12 @@ pub struct StrictStreamDecoder {
 impl StrictStreamDecoder {
     pub fn new(encoding: ResolvedEncoding) -> Self {
         let rs_decoder = match encoding {
+            ResolvedEncoding::Utf16Le => {
+                Some(encoding_rs::UTF_16LE.new_decoder_without_bom_handling())
+            }
+            ResolvedEncoding::Utf16Be => {
+                Some(encoding_rs::UTF_16BE.new_decoder_without_bom_handling())
+            }
             ResolvedEncoding::EncodingRs(enc) => Some(enc.new_decoder_without_bom_handling()),
             _ => None,
         };
@@ -123,10 +129,10 @@ impl StrictStreamDecoder {
     ) -> Result<(), ContentReadError> {
         match self.encoding {
             ResolvedEncoding::Utf8 => self.decode_utf8(input, eof, out),
-            ResolvedEncoding::Utf16Le => self.decode_utf16(input, true, eof, out),
-            ResolvedEncoding::Utf16Be => self.decode_utf16(input, false, eof, out),
-            ResolvedEncoding::Utf32Le => self.decode_utf32(input, true, eof, out),
-            ResolvedEncoding::Utf32Be => self.decode_utf32(input, false, eof, out),
+            ResolvedEncoding::Utf16Le
+            | ResolvedEncoding::Utf16Be
+            | ResolvedEncoding::Utf32Le
+            | ResolvedEncoding::Utf32Be => self.decode_wide(input, eof, out),
             ResolvedEncoding::Iso88591 => {
                 out.reserve(input.len());
                 for &b in input {
@@ -156,43 +162,17 @@ impl StrictStreamDecoder {
         out: &mut String,
     ) -> Result<(), ContentReadError> {
         if self.carry_len > 0 {
-            let need = (4 - self.carry_len).min(input.len());
+            let width = self.carry[0].leading_ones() as usize;
+            let need = (width - self.carry_len).min(input.len());
             self.carry[self.carry_len..self.carry_len + need].copy_from_slice(&input[..need]);
-            let combined_len = self.carry_len + need;
-            match std::str::from_utf8(&self.carry[..combined_len]) {
-                Ok(s) => {
-                    out.push_str(s);
-                    input = &input[need..];
-                    self.carry_len = 0;
-                }
-                Err(err) => {
-                    let valid = err.valid_up_to();
-                    if valid > 0 {
-                        // Safety: valid_up_to guarantees valid UTF-8 prefix.
-                        let s = unsafe { std::str::from_utf8_unchecked(&self.carry[..valid]) };
-                        out.push_str(s);
-                        let consumed_from_input = valid.saturating_sub(self.carry_len);
-                        let remaining_in_carry = self.carry_len.saturating_sub(valid);
-                        if remaining_in_carry > 0 {
-                            self.carry.copy_within(valid..self.carry_len, 0);
-                            self.carry_len = remaining_in_carry;
-                            // Retry with same input slice now that valid prefix was consumed.
-                            return self.decode_utf8(input, eof, out);
-                        }
-                        self.carry_len = 0;
-                        input = &input[consumed_from_input..];
-                    } else if err.error_len().is_some() {
-                        return Err(invalid_encoding_error());
-                    } else {
-                        // Still incomplete sequence.
-                        self.carry_len = combined_len;
-                        if eof && self.carry_len > 0 {
-                            return Err(invalid_encoding_error());
-                        }
-                        return Ok(());
-                    }
-                }
+            self.carry_len += need;
+            match std::str::from_utf8(&self.carry[..self.carry_len]) {
+                Ok(ch) => out.push_str(ch),
+                Err(err) if !eof && err.error_len().is_none() => return Ok(()),
+                Err(_) => return Err(invalid_encoding_error()),
             }
+            self.carry_len = 0;
+            input = &input[need..];
         }
 
         if !input.is_empty() {
@@ -203,8 +183,8 @@ impl StrictStreamDecoder {
                 Err(err) => {
                     let valid = err.valid_up_to();
                     if valid > 0 {
-                        let s = unsafe { std::str::from_utf8_unchecked(&input[..valid]) };
-                        out.push_str(s);
+                        // SAFETY: a validação SIMD garantiu o prefixo até valid_up_to().
+                        out.push_str(unsafe { std::str::from_utf8_unchecked(&input[..valid]) });
                     }
                     if err.error_len().is_some() {
                         return Err(invalid_encoding_error());
@@ -220,106 +200,69 @@ impl StrictStreamDecoder {
             }
         }
 
-        if eof && self.carry_len > 0 {
+        Ok(())
+    }
+
+    /// Mantém só uma unidade incompleta (ou o início de um par substituto).
+    /// O restante de cada bloco é decodificado diretamente da fatia de entrada.
+    fn decode_wide(
+        &mut self,
+        mut input: &[u8],
+        eof: bool,
+        out: &mut String,
+    ) -> Result<(), ContentReadError> {
+        let utf16 = self.rs_decoder.is_some();
+        let le = matches!(
+            self.encoding,
+            ResolvedEncoding::Utf16Le | ResolvedEncoding::Utf32Le
+        );
+        let high_surrogate = |unit: &[u8]| (0xd8..=0xdb).contains(&unit[usize::from(le)]);
+        if self.carry_len != 0 {
+            let mut prefix = self.carry;
+            let count = input.len().min(prefix.len() - self.carry_len);
+            prefix[self.carry_len..self.carry_len + count].copy_from_slice(&input[..count]);
+            let available = self.carry_len + count;
+            let width = if utf16 && available >= 2 && !high_surrogate(&prefix) {
+                2
+            } else {
+                4
+            };
+            if available < width {
+                self.carry = prefix;
+                self.carry_len = available;
+                return if eof {
+                    Err(invalid_encoding_error())
+                } else {
+                    Ok(())
+                };
+            }
+            input = &input[width - self.carry_len..];
+            if utf16 {
+                self.decode_encoding_rs(&prefix[..width], false, out)?;
+            } else {
+                out.push(utf32_char(prefix, le)?);
+            }
+        }
+
+        let tail = if utf16 {
+            let mut end = input.len() & !1;
+            if end >= 2 && high_surrogate(&input[end - 2..end]) {
+                end -= 2;
+            }
+            self.decode_encoding_rs(&input[..end], eof, out)?;
+            &input[end..]
+        } else {
+            let (units, tail) = input.as_chunks::<4>();
+            for &unit in units {
+                out.push(utf32_char(unit, le)?);
+            }
+            tail
+        };
+        if eof && !tail.is_empty() {
             return Err(invalid_encoding_error());
         }
-        Ok(())
-    }
-
-    fn decode_utf16(
-        &mut self,
-        input: &[u8],
-        le: bool,
-        eof: bool,
-        out: &mut String,
-    ) -> Result<(), ContentReadError> {
-        // Carry can hold 1 stray byte OR 2 bytes (high surrogate) OR 3 bytes (high surrogate + 1 byte).
-        let mut combined = Vec::with_capacity(self.carry_len + input.len());
-        combined.extend_from_slice(&self.carry[..self.carry_len]);
-        combined.extend_from_slice(input);
-        self.carry_len = 0;
-
-        let mut pos = 0usize;
-        while pos + 2 <= combined.len() {
-            let unit = if le {
-                u16::from_le_bytes([combined[pos], combined[pos + 1]])
-            } else {
-                u16::from_be_bytes([combined[pos], combined[pos + 1]])
-            };
-            if (0xD800..=0xDBFF).contains(&unit) {
-                if pos + 4 > combined.len() {
-                    break;
-                }
-                let low = if le {
-                    u16::from_le_bytes([combined[pos + 2], combined[pos + 3]])
-                } else {
-                    u16::from_be_bytes([combined[pos + 2], combined[pos + 3]])
-                };
-                if !(0xDC00..=0xDFFF).contains(&low) {
-                    return Err(invalid_encoding_error());
-                }
-                let cp = 0x10000 + (((unit as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
-                let ch = char::from_u32(cp).ok_or_else(invalid_encoding_error)?;
-                out.push(ch);
-                pos += 4;
-            } else if (0xDC00..=0xDFFF).contains(&unit) {
-                return Err(invalid_encoding_error());
-            } else {
-                let ch = char::from_u32(unit as u32).ok_or_else(invalid_encoding_error)?;
-                out.push(ch);
-                pos += 2;
-            }
-        }
-
-        let rem = &combined[pos..];
-        if !rem.is_empty() {
-            if eof {
-                return Err(invalid_encoding_error());
-            }
-            debug_assert!(rem.len() <= 3);
-            self.carry[..rem.len()].copy_from_slice(rem);
-            self.carry_len = rem.len();
-        }
-        Ok(())
-    }
-
-    fn decode_utf32(
-        &mut self,
-        input: &[u8],
-        le: bool,
-        eof: bool,
-        out: &mut String,
-    ) -> Result<(), ContentReadError> {
-        let mut combined = Vec::with_capacity(self.carry_len + input.len());
-        combined.extend_from_slice(&self.carry[..self.carry_len]);
-        combined.extend_from_slice(input);
-        self.carry_len = 0;
-
-        let mut pos = 0usize;
-        while pos + 4 <= combined.len() {
-            let bytes = [
-                combined[pos],
-                combined[pos + 1],
-                combined[pos + 2],
-                combined[pos + 3],
-            ];
-            let cp = if le {
-                u32::from_le_bytes(bytes)
-            } else {
-                u32::from_be_bytes(bytes)
-            };
-            let ch = char::from_u32(cp).ok_or_else(invalid_encoding_error)?;
-            out.push(ch);
-            pos += 4;
-        }
-        let rem = &combined[pos..];
-        if !rem.is_empty() {
-            if eof {
-                return Err(invalid_encoding_error());
-            }
-            self.carry[..rem.len()].copy_from_slice(rem);
-            self.carry_len = rem.len();
-        }
+        self.carry[..tail.len()].copy_from_slice(tail);
+        self.carry_len = tail.len();
         Ok(())
     }
 
@@ -330,11 +273,12 @@ impl StrictStreamDecoder {
         out: &mut String,
     ) -> Result<(), ContentReadError> {
         let dec = self.rs_decoder.as_mut().unwrap();
-        let mut buf = [0u8; 8192];
         loop {
-            let (result, read, written) =
-                dec.decode_to_str_without_replacement(input, std::str::from_utf8_mut(&mut buf).unwrap(), eof);
-            out.push_str(std::str::from_utf8(&buf[..written]).unwrap());
+            out.reserve(
+                dec.max_utf8_buffer_length_without_replacement(input.len())
+                    .ok_or_else(invalid_encoding_error)?,
+            );
+            let (result, read) = dec.decode_to_string_without_replacement(input, out, eof);
             input = &input[read..];
             match result {
                 encoding_rs::DecoderResult::InputEmpty => break,
@@ -346,6 +290,15 @@ impl StrictStreamDecoder {
         }
         Ok(())
     }
+}
+
+fn utf32_char(bytes: [u8; 4], le: bool) -> Result<char, ContentReadError> {
+    let code = if le {
+        u32::from_le_bytes(bytes)
+    } else {
+        u32::from_be_bytes(bytes)
+    };
+    char::from_u32(code).ok_or_else(invalid_encoding_error)
 }
 
 pub fn invalid_encoding_error() -> ContentReadError {
@@ -601,7 +554,7 @@ impl TextContentReader {
                 return read_office_xml(path, ext, cancel);
             }
             if is_pdf_ext(ext) {
-                return read_pdf_linux(path, cancel);
+                return read_pdf(path, cancel);
             }
             return Err(ContentReadError::NotSupported(tf!(
                 "A pesquisa de conteúdo em .{ext} (formato Office legado) requer conversão externa não disponível nativamente no Linux. Converta para .docx/.xlsx/.pptx ou PDF.", "Content search in .{ext} (legacy Office format) requires an external conversion that is not natively available on Linux. Convert to .docx/.xlsx/.pptx or PDF."
@@ -612,131 +565,168 @@ impl TextContentReader {
     }
 }
 
+pub(super) const READ_BUFFER_SIZE: usize = 64 * 1024;
+
+/// De onde o motor lê o arquivo: do disco, em blocos, ou de um arquivo pequeno já na memória.
+pub(super) enum Source<'a> {
+    File(&'a mut File),
+    Mem { data: &'a [u8], pos: usize },
+}
+
+impl Source<'_> {
+    pub(super) fn rewind(&mut self) -> io::Result<()> {
+        match self {
+            Source::File(file) => file.rewind(),
+            Source::Mem { pos, .. } => {
+                *pos = 0;
+                Ok(())
+            }
+        }
+    }
+
+    /// Próximo bloco, vazio no fim. Do disco, lê até juntar `min` bytes ou o arquivo acabar.
+    fn next<'b>(&'b mut self, buf: &'b mut [u8], min: usize) -> io::Result<&'b [u8]> {
+        match self {
+            Source::File(file) => {
+                let mut count = 0usize;
+                while count < min {
+                    let n = file.read(&mut buf[count..])?;
+                    if n == 0 {
+                        break;
+                    }
+                    count += n;
+                }
+                Ok(&buf[..count])
+            }
+            Source::Mem { data, pos } => {
+                let end = (*pos + buf.len()).min(data.len());
+                let block = &data[*pos..end];
+                *pos = end;
+                Ok(block)
+            }
+        }
+    }
+
+    /// A leitura integral e a pesquisa por linha usam a mesma detecção de
+    /// codificação, validação dos blocos e verificação dos bytes finais.
+    pub(super) fn visit_text(
+        &mut self,
+        encoding: ContentEncoding,
+        force_latin1: bool,
+        cancel: &CancelToken,
+        buffer: &mut [u8],
+        decoded: &mut String,
+        mut consume: impl FnMut(&str, u64) -> Result<(), ContentReadError>,
+    ) -> Result<(), ContentReadError> {
+        if cancel.is_cancelled() {
+            return Err(ContentReadError::Cancelled);
+        }
+        let first = self.next(buffer, 4096)?;
+        let (mut encoding, mut skip) = resolve_encoding(first, encoding)?;
+        if force_latin1 {
+            if memchr::memchr(0, first).is_some() {
+                return Err(binary_file_error());
+            }
+            encoding = ResolvedEncoding::EncodingRs(encoding_rs::WINDOWS_1252);
+            skip = 0;
+        }
+        let mut decoder = StrictStreamDecoder::new(encoding);
+        let mut process = |block: &[u8], total: u64, eof: bool| {
+            if !eof && encoding == ResolvedEncoding::Utf8 && decoder.has_no_carry() {
+                match simdutf8::compat::from_utf8(block) {
+                    Ok(text) => return consume(text, total),
+                    Err(err) if err.error_len().is_some() => return Err(invalid_encoding_error()),
+                    Err(_) => {} // Sequência dividida entre blocos.
+                }
+            }
+            decoded.clear();
+            decoder.decode_chunk(block, eof, decoded)?;
+            if !decoded.is_empty() {
+                consume(decoded, total)?;
+            }
+            Ok(())
+        };
+
+        let mut total = first.len() as u64;
+        process(&first[skip..], total, false)?;
+        loop {
+            if cancel.is_cancelled() {
+                return Err(ContentReadError::Cancelled);
+            }
+            let block = self.next(buffer, 1)?;
+            if block.is_empty() {
+                return process(&[], total, true);
+            }
+            total += block.len() as u64;
+            process(block, total, false)?;
+        }
+    }
+}
+
+/// Se a primeira sequência inválida aparecer só depois da amostra, o modo
+/// flexível tenta novamente em Windows-1252.
+pub(super) fn with_encoding_fallback<T>(
+    selection: ContentEncoding,
+    mut read: impl FnMut(bool) -> Result<T, ContentReadError>,
+) -> Result<T, ContentReadError> {
+    match read(false) {
+        Err(err)
+            if selection == ContentEncoding::AutoUtf8OrLatin1
+                && is_encoding_invalid_error(&err) =>
+        {
+            read(true)
+        }
+        result => result,
+    }
+}
+
 fn read_plain_text(
     path: &Path,
     content_encoding: ContentEncoding,
     cancel: &CancelToken,
 ) -> Result<String, ContentReadError> {
-    match read_plain_text_once(path, content_encoding, false, cancel) {
-        Err(err)
-            if content_encoding == ContentEncoding::AutoUtf8OrLatin1
-                && is_encoding_invalid_error(&err) =>
-        {
-            // Se um byte ISO-8859-1 / CP1252 aparecer após os 4 KiB iniciais, releia como Windows-1252.
-            read_plain_text_once(path, content_encoding, true, cancel)
-        }
-        other => other,
-    }
-}
-
-fn read_plain_text_once(
-    path: &Path,
-    content_encoding: ContentEncoding,
-    force_latin1: bool,
-    cancel: &CancelToken,
-) -> Result<String, ContentReadError> {
-    // Um buffer de leitura por thread: criar e zerar 64 KiB a cada arquivo pesava mais que ler
-    // um arquivo pequeno.
     thread_local! {
-        static READ_BUF: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0u8; 64 * 1024]);
+        static BUFFERS: std::cell::RefCell<(Vec<u8>, String)> =
+            std::cell::RefCell::new((vec![0; READ_BUFFER_SIZE], String::new()));
     }
-    READ_BUF.with_borrow_mut(|read_buf| {
-        read_plain_text_with_buf(path, content_encoding, force_latin1, read_buf, cancel)
+    BUFFERS.with_borrow_mut(|(buffer, decoded)| {
+        with_encoding_fallback(content_encoding, |force_latin1| {
+            let mut out = TextContentBuffer::new();
+            let mut control_chars = 0u64;
+            Source::File(&mut File::open(path)?).visit_text(
+                content_encoding,
+                force_latin1,
+                cancel,
+                buffer,
+                decoded,
+                |chunk, _| {
+                    if memchr::memchr(0, chunk.as_bytes()).is_some() {
+                        return Err(binary_file_error());
+                    }
+                    let (_, ctrl) =
+                        crate::core::binary_filter::count_disallowed_utf8_controls(chunk);
+                    control_chars += ctrl;
+                    out.push_str(chunk)
+                },
+            )?;
+            if control_chars.saturating_mul(100) > out.char_len() as u64 {
+                return Err(binary_file_error());
+            }
+            if cancel.is_cancelled() {
+                return Err(ContentReadError::Cancelled);
+            }
+            Ok(out.into_string())
+        })
     })
 }
 
-fn read_plain_text_with_buf(
-    path: &Path,
-    content_encoding: ContentEncoding,
-    force_latin1: bool,
-    read_buf: &mut [u8],
-    cancel: &CancelToken,
-) -> Result<String, ContentReadError> {
-    let mut file = File::open(path)?;
-    let mut first_count = 0usize;
-    while first_count < 4096 {
-        if cancel.is_cancelled() {
-            return Err(ContentReadError::Cancelled);
-        }
-        let n = file.read(&mut read_buf[first_count..])?;
-        if n == 0 {
-            break;
-        }
-        first_count += n;
-    }
-    let (mut encoding, mut skip) = resolve_encoding(&read_buf[..first_count], content_encoding)?;
-    if force_latin1 {
-        if memchr::memchr(0, &read_buf[..first_count]).is_some() {
-            return Err(binary_file_error());
-        }
-        encoding = ResolvedEncoding::EncodingRs(encoding_rs::WINDOWS_1252);
-        skip = 0;
-    }
-    let mut decoder = StrictStreamDecoder::new(encoding);
-    let mut chunk_text = String::new();
-    let mut out = TextContentBuffer::new();
-    let mut control_chars = 0u64;
-
-    let process_chunk =
-        |chunk: &str, out: &mut TextContentBuffer, control_chars: &mut u64| -> Result<(), ContentReadError> {
-            if memchr::memchr(0, chunk.as_bytes()).is_some() {
-                return Err(binary_file_error());
-            }
-            let (_, ctrl) = crate::core::binary_filter::count_disallowed_utf8_controls(chunk);
-            *control_chars += ctrl;
-            out.push_str(chunk)
-        };
-
-    if first_count > skip {
-        let first = &read_buf[skip..first_count];
-        if encoding == ResolvedEncoding::Utf8 && let Ok(valid) = simdutf8::compat::from_utf8(first) {
-            process_chunk(valid, &mut out, &mut control_chars)?;
-        } else {
-            decoder.decode_chunk(first, false, &mut chunk_text)?;
-            process_chunk(&chunk_text, &mut out, &mut control_chars)?;
-        }
-    }
-
-    loop {
-        if cancel.is_cancelled() {
-            return Err(ContentReadError::Cancelled);
-        }
-        let n = file.read(read_buf)?;
-        if n == 0 {
-            break;
-        }
-        if encoding == ResolvedEncoding::Utf8
-            && decoder.has_no_carry()
-            && let Ok(valid) = simdutf8::compat::from_utf8(&read_buf[..n])
-        {
-            process_chunk(valid, &mut out, &mut control_chars)?;
-            continue;
-        }
-        chunk_text.clear();
-        decoder.decode_chunk(&read_buf[..n], false, &mut chunk_text)?;
-        process_chunk(&chunk_text, &mut out, &mut control_chars)?;
-    }
-
-    chunk_text.clear();
-    decoder.decode_chunk(&[], true, &mut chunk_text)?;
-    if !chunk_text.is_empty() {
-        process_chunk(&chunk_text, &mut out, &mut control_chars)?;
-    }
-
-    if control_chars > 0 && control_chars.saturating_mul(100) > out.char_len() as u64 {
-        return Err(binary_file_error());
-    }
-    if cancel.is_cancelled() {
-        return Err(ContentReadError::Cancelled);
-    }
-    Ok(out.into_string())
-}
-
-fn read_pdf_linux(path: &Path, cancel: &CancelToken) -> Result<String, ContentReadError> {
+fn read_pdf(path: &Path, cancel: &CancelToken) -> Result<String, ContentReadError> {
     crate::platform::tools::extract_pdf_text(path, cancel, MAX_TEXT_CHARACTERS).map_err(|err| {
         match err {
             crate::platform::PdfExtractError::Cancelled => ContentReadError::Cancelled,
-            crate::platform::PdfExtractError::NotSupported(msg) => ContentReadError::NotSupported(msg),
+            crate::platform::PdfExtractError::NotSupported(msg) => {
+                ContentReadError::NotSupported(msg)
+            }
             crate::platform::PdfExtractError::Io(io_err) => ContentReadError::Io(io_err),
         }
     })
@@ -816,6 +806,16 @@ fn read_office_xml(
 
     let mut output = TextContentBuffer::new();
 
+    let numbered_parts = |prefix: &str| {
+        let mut names: Vec<_> = parts
+            .keys()
+            .map(String::as_str)
+            .filter(|name| is_numbered_part(name, prefix))
+            .collect();
+        names.sort_by_cached_key(|name| extract_part_number(name, prefix));
+        names
+    };
+
     if is_word_ext(ext) {
         let Some(doc_part) = parts.get("word/document.xml") else {
             return Err(ContentReadError::InvalidData(
@@ -847,12 +847,7 @@ fn read_office_xml(
         } else {
             Vec::new()
         };
-        let mut sheets: Vec<&str> = parts
-            .keys()
-            .map(String::as_str)
-            .filter(|n| is_numbered_part(n, "xl/worksheets/sheet"))
-            .collect();
-        sheets.sort_by_key(|n| extract_part_number(n, "xl/worksheets/sheet"));
+        let sheets = numbered_parts("xl/worksheets/sheet");
         if sheets.is_empty() {
             return Err(ContentReadError::InvalidData(
                 t!("A planilha não contém páginas XML compatíveis.", "The spreadsheet does not contain compatible XML sheets.").to_string(),
@@ -867,39 +862,14 @@ fn read_office_xml(
             output.push_char('\n')?;
         }
     } else {
-        let mut slides: Vec<&str> = parts
-            .keys()
-            .map(String::as_str)
-            .filter(|n| is_numbered_part(n, "ppt/slides/slide"))
-            .collect();
-        slides.sort_by_key(|n| extract_part_number(n, "ppt/slides/slide"));
+        let slides = numbered_parts("ppt/slides/slide");
         if slides.is_empty() {
             return Err(ContentReadError::InvalidData(
                 t!("A apresentação não contém slides XML compatíveis.", "The presentation does not contain compatible XML slides.").to_string(),
             ));
         }
-        for name in slides {
-            if cancel.is_cancelled() {
-                return Err(ContentReadError::Cancelled);
-            }
-            let entry = open_zip_part(&archive, &parts[name])?;
-            extract_paragraphs(
-                entry,
-                DRAWING_NS_TRANSITIONAL,
-                DRAWING_NS_STRICT,
-                false,
-                &mut output,
-                cancel,
-            )?;
-            output.push_char('\n')?;
-        }
-        let mut notes: Vec<&str> = parts
-            .keys()
-            .map(String::as_str)
-            .filter(|n| is_numbered_part(n, "ppt/notesSlides/notesSlide"))
-            .collect();
-        notes.sort_by_key(|n| extract_part_number(n, "ppt/notesSlides/notesSlide"));
-        for name in notes {
+        let notes = numbered_parts("ppt/notesSlides/notesSlide");
+        for name in slides.into_iter().chain(notes) {
             if cancel.is_cancelled() {
                 return Err(ContentReadError::Cancelled);
             }
@@ -992,366 +962,241 @@ fn resolve_general_ref(e: &BytesRef<'_>) -> Result<Cow<'static, str>, ContentRea
         .ok_or_else(xml_err)
 }
 
-fn extract_paragraphs<R: Read>(
-    reader_src: R,
+/// Regras comuns às partes XML do Office. Mantém a profundidade de todos os
+/// elementos, inclusive os de outros namespaces, sem montar uma árvore na memória.
+fn visit_xml(
+    source: impl Read,
+    namespaces: (&str, &str),
+    cancel: &CancelToken,
+    mut visit: impl FnMut(Event<'_>, i32, XmlVersion) -> Result<(), ContentReadError>,
+) -> Result<(), ContentReadError> {
+    let mut reader = NsReader::from_reader(BufReader::new(source.take(MAX_XML_BYTES + 1)));
+    let mut buf = Vec::with_capacity(4096);
+    let mut depth = 0;
+    let mut version = XmlVersion::Implicit1_0;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(ContentReadError::Cancelled);
+        }
+        buf.clear();
+        let (ns, event) = reader
+            .read_resolved_event_into(&mut buf)
+            .map_err(|_| xml_err())?;
+        let expected = matches_ns(ns, namespaces.0, namespaces.1);
+        if reader.buffer_position() > MAX_XML_BYTES {
+            return Err(xml_err());
+        }
+        match event {
+            Event::Decl(e) => {
+                if let Ok(v) = e.xml_version() {
+                    version = v;
+                }
+            }
+            Event::DocType(_) => return Err(xml_err()),
+            Event::Start(_) => {
+                if expected {
+                    visit(event, depth, version)?;
+                }
+                depth += 1;
+            }
+            Event::End(_) => {
+                depth -= 1;
+                if expected {
+                    visit(event, depth, version)?;
+                }
+            }
+            Event::Empty(_) if expected => visit(event, depth, version)?,
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
+                visit(event, depth, version)?
+            }
+            Event::Eof if depth == 0 => return Ok(()),
+            Event::Eof => return Err(xml_err()),
+            _ => {}
+        }
+    }
+}
+
+fn xml_text(event: Event<'_>, version: XmlVersion) -> Result<Cow<'_, str>, ContentReadError> {
+    match event {
+        Event::Text(text) => Ok(text.xml_content(version)),
+        Event::CData(text) => Ok(text.xml_content(version)),
+        Event::GeneralRef(e) => resolve_general_ref(&e),
+        _ => Ok(Cow::Borrowed("")),
+    }
+}
+
+fn extract_paragraphs(
+    source: impl Read,
     ns_transitional: &str,
     ns_strict: &str,
     word: bool,
     destination: &mut TextContentBuffer,
     cancel: &CancelToken,
 ) -> Result<(), ContentReadError> {
-    let limited = reader_src.take(MAX_XML_BYTES + 1);
-    let mut reader = NsReader::from_reader(BufReader::new(limited));
-    let mut buf = Vec::with_capacity(4096);
-    let mut depth: i32 = 0;
-    let mut text_depth: i32 = -1;
-    let mut xml_version = XmlVersion::Implicit1_0;
-
-    loop {
-        if cancel.is_cancelled() {
-            return Err(ContentReadError::Cancelled);
-        }
-        if reader.buffer_position() > MAX_XML_BYTES {
-            return Err(xml_err());
-        }
-        buf.clear();
-        let (ns, event) = reader.read_resolved_event_into(&mut buf).map_err(|_| xml_err())?;
-        match event {
-            Event::Decl(e) => {
-                if let Ok(v) = e.xml_version() {
-                    xml_version = v;
-                }
+    let mut text_depth = -1;
+    visit_xml(
+        source,
+        (ns_transitional, ns_strict),
+        cancel,
+        |event, depth, version| {
+            let empty = matches!(event, Event::Empty(_));
+            match event {
+                Event::Start(e) | Event::Empty(e) => match e.local_name().as_ref() {
+                    "t" if !empty => text_depth = depth,
+                    "br" => destination.push_char('\n')?,
+                    "cr" if word => destination.push_char('\n')?,
+                    "tab" if word => destination.push_char('\t')?,
+                    "p" if empty => destination.push_char('\n')?,
+                    "tc" if empty && word => destination.push_char('\t')?,
+                    _ => {}
+                },
+                Event::End(e) => match e.local_name().as_ref() {
+                    "t" if depth == text_depth => text_depth = -1,
+                    "p" => destination.push_char('\n')?,
+                    "tc" if word => destination.push_char('\t')?,
+                    _ => {}
+                },
+                _ if text_depth >= 0 => destination.push_str(&xml_text(event, version)?)?,
+                _ => {}
             }
-            Event::DocType(_) => return Err(xml_err()),
-            Event::Start(e) => {
-                let current_depth = depth;
-                depth += 1;
-                if matches_ns(ns, ns_transitional, ns_strict) {
-                    let local = e.local_name();
-                    match local.as_ref() {
-                        "t" => text_depth = current_depth,
-                        "br" => destination.push_char('\n')?,
-                        "cr" if word => destination.push_char('\n')?,
-                        "tab" if word => destination.push_char('\t')?,
-                        _ => {}
-                    }
-                }
-            }
-            Event::Empty(e) => {
-                if matches_ns(ns, ns_transitional, ns_strict) {
-                    let local = e.local_name();
-                    match local.as_ref() {
-                        "br" => destination.push_char('\n')?,
-                        "cr" if word => destination.push_char('\n')?,
-                        "tab" if word => destination.push_char('\t')?,
-                        "p" => destination.push_char('\n')?,
-                        "tc" if word => destination.push_char('\t')?,
-                        _ => {}
-                    }
-                }
-            }
-            Event::Text(e) => {
-                if text_depth >= 0 {
-                    let text = e.xml_content(xml_version);
-                    destination.push_str(&text)?;
-                }
-            }
-            Event::GeneralRef(e) => {
-                if text_depth >= 0 {
-                    let text = resolve_general_ref(&e)?;
-                    destination.push_str(&text)?;
-                }
-            }
-            Event::CData(e) => {
-                if text_depth >= 0 {
-                    let text = e.xml_content(xml_version);
-                    destination.push_str(&text)?;
-                }
-            }
-            Event::End(e) => {
-                depth -= 1;
-                if matches_ns(ns, ns_transitional, ns_strict) {
-                    let local = e.local_name();
-                    match local.as_ref() {
-                        "t" if depth == text_depth => text_depth = -1,
-                        "p" => destination.push_char('\n')?,
-                        "tc" if word => destination.push_char('\t')?,
-                        _ => {}
-                    }
-                }
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-    }
-    Ok(())
+            Ok(())
+        },
+    )
 }
 
-fn read_shared_strings<R: Read>(
-    reader_src: R,
+const SHEET_NAMESPACES: (&str, &str) = (SHEET_NS_TRANSITIONAL, SHEET_NS_STRICT);
+
+fn read_shared_strings(
+    source: impl Read,
     cancel: &CancelToken,
 ) -> Result<Vec<String>, ContentReadError> {
-    let limited = reader_src.take(MAX_XML_BYTES + 1);
-    let mut reader = NsReader::from_reader(BufReader::new(limited));
-    let mut buf = Vec::with_capacity(4096);
     let mut strings = Vec::new();
     let mut current = String::new();
-    let mut in_si = false;
-    let mut depth: i32 = 0;
-    let mut item_depth: i32 = -1;
-    let mut text_depth: i32 = -1;
-    let mut phonetic_depth: i32 = -1;
-    let mut total_chars: usize = 0;
-    let mut xml_version = XmlVersion::Implicit1_0;
-
-    loop {
-        if cancel.is_cancelled() {
-            return Err(ContentReadError::Cancelled);
+    let mut item_depth = -1;
+    let mut text_depth = -1;
+    let mut phonetic_depth = -1;
+    let mut total_chars = 0usize;
+    let mut push = |text: String| {
+        if strings.len() >= 1_000_000 {
+            return Err(ContentReadError::InvalidData(
+                t!("A planilha excede o limite de um milhão de textos compartilhados para pesquisa.", "The spreadsheet exceeds the limit of one million shared strings for searching.").to_owned(),
+            ));
         }
-        if reader.buffer_position() > MAX_XML_BYTES {
-            return Err(xml_err());
-        }
-        buf.clear();
-        let (ns, event) = reader.read_resolved_event_into(&mut buf).map_err(|_| xml_err())?;
+        strings.push(text);
+        Ok(())
+    };
+    visit_xml(source, SHEET_NAMESPACES, cancel, |event, depth, version| {
         match event {
-            Event::Decl(e) => {
-                if let Ok(v) = e.xml_version() {
-                    xml_version = v;
+            Event::Start(e) => match e.local_name().as_ref() {
+                "si" => {
+                    current.clear();
+                    item_depth = depth;
                 }
-            }
-            Event::DocType(_) => return Err(xml_err()),
-            Event::Start(e) => {
-                let current_depth = depth;
-                depth += 1;
-                if matches_ns(ns, SHEET_NS_TRANSITIONAL, SHEET_NS_STRICT) {
-                    match e.local_name().as_ref() {
-                        "si" => {
-                            current.clear();
-                            in_si = true;
-                            item_depth = current_depth;
-                        }
-                        "rPh" if in_si => phonetic_depth = current_depth,
-                        "t" if in_si && phonetic_depth < 0 => text_depth = current_depth,
-                        _ => {}
-                    }
-                }
-            }
-            Event::Empty(e) => {
-                if matches_ns(ns, SHEET_NS_TRANSITIONAL, SHEET_NS_STRICT)
-                    && e.local_name().as_ref() == "si"
-                {
-                    if strings.len() >= 1_000_000 {
-                        return Err(ContentReadError::InvalidData(
-                            t!("A planilha excede o limite de um milhão de textos compartilhados para pesquisa.", "The spreadsheet exceeds the limit of one million shared strings for searching.")
-                                .to_string(),
-                        ));
-                    }
-                    strings.push(String::new());
-                }
-            }
-            Event::Text(e) => {
-                if in_si && text_depth >= 0 {
-                    let text = e.xml_content(xml_version);
-                    let c = text.chars().count();
-                    total_chars = total_chars.saturating_add(c);
-                    if total_chars > MAX_TEXT_CHARACTERS {
-                        return Err(TextContentBuffer::size_limit());
-                    }
-                    current.push_str(&text);
-                }
-            }
-            Event::GeneralRef(e) => {
-                if in_si && text_depth >= 0 {
-                    let text = resolve_general_ref(&e)?;
-                    let c = text.chars().count();
-                    total_chars = total_chars.saturating_add(c);
-                    if total_chars > MAX_TEXT_CHARACTERS {
-                        return Err(TextContentBuffer::size_limit());
-                    }
-                    current.push_str(&text);
-                }
-            }
-            Event::CData(e) => {
-                if in_si && text_depth >= 0 {
-                    let text = e.xml_content(xml_version);
-                    let c = text.chars().count();
-                    total_chars = total_chars.saturating_add(c);
-                    if total_chars > MAX_TEXT_CHARACTERS {
-                        return Err(TextContentBuffer::size_limit());
-                    }
-                    current.push_str(&text);
-                }
-            }
+                "rPh" if item_depth >= 0 => phonetic_depth = depth,
+                "t" if item_depth >= 0 && phonetic_depth < 0 => text_depth = depth,
+                _ => {}
+            },
+            Event::Empty(e) if e.local_name().as_ref() == "si" => push(String::new())?,
             Event::End(e) => {
-                depth -= 1;
-                if matches_ns(ns, SHEET_NS_TRANSITIONAL, SHEET_NS_STRICT) {
-                    if depth == text_depth {
-                        text_depth = -1;
-                    }
-                    if depth == phonetic_depth {
-                        phonetic_depth = -1;
-                    }
-                    if e.local_name().as_ref() == "si" && depth == item_depth {
-                        if strings.len() >= 1_000_000 {
-                            return Err(ContentReadError::InvalidData(
-                                t!("A planilha excede o limite de um milhão de textos compartilhados para pesquisa.", "The spreadsheet exceeds the limit of one million shared strings for searching.")
-                                    .to_string(),
-                            ));
-                        }
-                        strings.push(std::mem::take(&mut current));
-                        in_si = false;
-                        item_depth = -1;
-                    }
+                if depth == text_depth {
+                    text_depth = -1;
+                }
+                if depth == phonetic_depth {
+                    phonetic_depth = -1;
+                }
+                if e.local_name().as_ref() == "si" && depth == item_depth {
+                    push(std::mem::take(&mut current))?;
+                    item_depth = -1;
                 }
             }
-            Event::Eof => break,
+            _ if item_depth >= 0 && text_depth >= 0 => {
+                let text = xml_text(event, version)?;
+                total_chars = total_chars.saturating_add(text.chars().count());
+                if total_chars > MAX_TEXT_CHARACTERS {
+                    return Err(TextContentBuffer::size_limit());
+                }
+                current.push_str(&text);
+            }
             _ => {}
         }
-    }
+        Ok(())
+    })?;
     Ok(strings)
 }
 
-fn extract_sheet<R: Read>(
-    reader_src: R,
+fn extract_sheet(
+    source: impl Read,
     strings: &[String],
     destination: &mut TextContentBuffer,
     cancel: &CancelToken,
 ) -> Result<(), ContentReadError> {
-    let limited = reader_src.take(MAX_XML_BYTES + 1);
-    let mut reader = NsReader::from_reader(BufReader::new(limited));
-    let mut buf = Vec::with_capacity(4096);
-    // Single reusable cell buffer — avoids per-cell heap allocation overhead.
     let mut cell_value = String::with_capacity(256);
     let mut cell_type = String::with_capacity(16);
-    let mut in_cell = false;
-    let mut depth: i32 = 0;
-    let mut data_depth: i32 = -1;
-    let mut cell_depth: i32 = -1;
-    let mut value_depth: i32 = -1;
-    let mut phonetic_depth: i32 = -1;
-    let mut xml_version = XmlVersion::Implicit1_0;
-
-    loop {
-        if cancel.is_cancelled() {
-            return Err(ContentReadError::Cancelled);
-        }
-        if reader.buffer_position() > MAX_XML_BYTES {
-            return Err(xml_err());
-        }
-        buf.clear();
-        let (ns, event) = reader.read_resolved_event_into(&mut buf).map_err(|_| xml_err())?;
+    let mut data_depth = -1;
+    let mut cell_depth = -1;
+    let mut value_depth = -1;
+    let mut phonetic_depth = -1;
+    visit_xml(source, SHEET_NAMESPACES, cancel, |event, depth, version| {
         match event {
-            Event::Decl(e) => {
-                if let Ok(v) = e.xml_version() {
-                    xml_version = v;
-                }
-            }
-            Event::DocType(_) => return Err(xml_err()),
-            Event::Start(e) => {
-                let current_depth = depth;
-                depth += 1;
-                if matches_ns(ns, SHEET_NS_TRANSITIONAL, SHEET_NS_STRICT) {
-                    match e.local_name().as_ref() {
-                        "sheetData" => data_depth = current_depth,
-                        "c" if data_depth >= 0 => {
-                            cell_depth = current_depth;
-                            in_cell = true;
-                            cell_value.clear();
-                            cell_type.clear();
-                            for attr in e.attributes().flatten() {
-                                if attr.key.as_ref() == "t" {
-                                    if let Ok(v) = attr.normalized_value(xml_version) {
-                                        cell_type.push_str(&v);
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                        "rPh" if in_cell => phonetic_depth = current_depth,
-                        "v" if in_cell => value_depth = current_depth,
-                        "t" if in_cell && cell_type == "inlineStr" && phonetic_depth < 0 => {
-                            value_depth = current_depth
-                        }
-                        _ => {}
+            Event::Start(e) => match e.local_name().as_ref() {
+                "sheetData" => data_depth = depth,
+                "c" if data_depth >= 0 => {
+                    cell_depth = depth;
+                    cell_value.clear();
+                    cell_type.clear();
+                    if let Some(attr) = e.attributes().flatten().find(|a| a.key.as_ref() == "t")
+                        && let Ok(v) = attr.normalized_value(version)
+                    {
+                        cell_type.push_str(&v);
                     }
                 }
-            }
-            Event::Empty(e) => {
-                if matches_ns(ns, SHEET_NS_TRANSITIONAL, SHEET_NS_STRICT) {
-                    match e.local_name().as_ref() {
-                        "c" if data_depth >= 0 => destination.push_char('\t')?,
-                        "row" if data_depth >= 0 => destination.push_char('\n')?,
-                        _ => {}
-                    }
+                "rPh" if cell_depth >= 0 => phonetic_depth = depth,
+                "v" if cell_depth >= 0 => value_depth = depth,
+                "t" if cell_depth >= 0 && cell_type == "inlineStr" && phonetic_depth < 0 => {
+                    value_depth = depth
                 }
-            }
-            Event::Text(e) => {
-                if in_cell && value_depth >= 0 {
-                    let text = e.xml_content(xml_version);
-                    cell_value.push_str(&text);
-                }
-            }
-            Event::GeneralRef(e) => {
-                if in_cell && value_depth >= 0 {
-                    let text = resolve_general_ref(&e)?;
-                    cell_value.push_str(&text);
-                }
-            }
-            Event::CData(e) => {
-                if in_cell && value_depth >= 0 {
-                    let text = e.xml_content(xml_version);
-                    cell_value.push_str(&text);
-                }
-            }
+                _ => {}
+            },
+            Event::Empty(e) if data_depth >= 0 => match e.local_name().as_ref() {
+                "c" => destination.push_char('\t')?,
+                "row" => destination.push_char('\n')?,
+                _ => {}
+            },
             Event::End(e) => {
-                depth -= 1;
-                if matches_ns(ns, SHEET_NS_TRANSITIONAL, SHEET_NS_STRICT) {
-                    if depth == value_depth {
-                        value_depth = -1;
+                if depth == value_depth {
+                    value_depth = -1;
+                }
+                if depth == phonetic_depth {
+                    phonetic_depth = -1;
+                }
+                match e.local_name().as_ref() {
+                    "c" if depth == cell_depth => {
+                        let value = match (cell_type.as_str(), cell_value.as_str()) {
+                            ("s", index) => index.trim().parse::<usize>().ok()
+                                .and_then(|i| strings.get(i)).map(String::as_str)
+                                .ok_or_else(|| ContentReadError::InvalidData(
+                                    t!("A planilha contém uma referência inválida a texto compartilhado.", "The spreadsheet contains an invalid reference to a shared string.").to_owned(),
+                                ))?,
+                            ("b", "1") => "TRUE",
+                            ("b", "0") => "FALSE",
+                            (_, value) => value,
+                        };
+                        destination.push_str(value)?;
+                        destination.push_char('\t')?;
+                        cell_depth = -1;
                     }
-                    if depth == phonetic_depth {
-                        phonetic_depth = -1;
-                    }
-                    match e.local_name().as_ref() {
-                        "c" if depth == cell_depth => {
-                            if cell_type == "s" {
-                                let idx = cell_value.trim().parse::<usize>().map_err(|_| {
-                                    ContentReadError::InvalidData(
-                                        t!("A planilha contém uma referência inválida a texto compartilhado.", "The spreadsheet contains an invalid reference to a shared string.")
-                                            .to_string(),
-                                    )
-                                })?;
-                                let resolved = strings.get(idx).ok_or_else(|| {
-                                    ContentReadError::InvalidData(
-                                        t!("A planilha contém uma referência inválida a texto compartilhado.", "The spreadsheet contains an invalid reference to a shared string.")
-                                            .to_string(),
-                                    )
-                                })?;
-                                destination.push_str(resolved)?;
-                            } else if cell_type == "b" && (cell_value == "0" || cell_value == "1") {
-                                destination.push_str(if cell_value == "1" {
-                                    "TRUE"
-                                } else {
-                                    "FALSE"
-                                })?;
-                            } else {
-                                destination.push_str(&cell_value)?;
-                            }
-                            destination.push_char('\t')?;
-                            in_cell = false;
-                            cell_depth = -1;
-                        }
-                        "row" if data_depth >= 0 => destination.push_char('\n')?,
-                        "sheetData" if depth == data_depth => data_depth = -1,
-                        _ => {}
-                    }
+                    "row" if data_depth >= 0 => destination.push_char('\n')?,
+                    "sheetData" if depth == data_depth => data_depth = -1,
+                    _ => {}
                 }
             }
-            Event::Eof => break,
+            _ if cell_depth >= 0 && value_depth >= 0 => {
+                cell_value.push_str(&xml_text(event, version)?)
+            }
             _ => {}
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 struct TextContentBuffer {

@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -42,7 +42,10 @@ impl OperationProgress {
     }
 
     pub fn percent(&self) -> f64 {
-        if matches!(self.phase, OperationPhase::Scanning | OperationPhase::Preparing) {
+        if matches!(
+            self.phase,
+            OperationPhase::Scanning | OperationPhase::Preparing
+        ) {
             return 0.0;
         }
         let all_done = self.completed_files == self.total_files
@@ -177,9 +180,7 @@ impl OperationMetrics {
     }
 
     pub fn complete_deleted_file(&self, bytes: u64, path: &str) {
-        self.completed_files.fetch_add(1, Ordering::Relaxed);
-        self.completed_bytes.fetch_add(bytes, Ordering::Relaxed);
-        self.io_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.complete_file(bytes, true);
         self.try_set_current(path);
     }
 
@@ -204,7 +205,10 @@ impl OperationMetrics {
         let mut st = self.sampling.lock().unwrap();
         let io_bytes = self.io_bytes.load(Ordering::Relaxed);
         let completed_files = self.completed_files.load(Ordering::Relaxed);
-        let finished = matches!(st.phase, OperationPhase::Completed | OperationPhase::Cancelled);
+        let finished = matches!(
+            st.phase,
+            OperationPhase::Completed | OperationPhase::Cancelled
+        );
         let ref_time = if finished && st.executing {
             st.execution_at
         } else {
@@ -265,13 +269,46 @@ impl Default for OperationMetrics {
 
 pub type ProgressCallback = Arc<dyn Fn(OperationProgress) + Send + Sync>;
 
-/// Periodic snapshot publisher driven by a dedicated lightweight timer thread (1s or 2s cadence).
+/// O fechamento do canal acorda a thread sem esperar o próximo intervalo.
+/// A queda do guard garante que nenhuma atualização atrase o resultado final.
+pub(crate) struct PeriodicReporter {
+    stop: Option<mpsc::Sender<()>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl PeriodicReporter {
+    pub(crate) fn start(name: &str, seconds: u64, publish: impl Fn() + Send + 'static) -> Self {
+        let interval = Duration::from_secs(seconds.clamp(1, 2));
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(interval) {
+                    publish();
+                }
+            })
+            .ok();
+        Self {
+            stop: Some(tx),
+            handle,
+        }
+    }
+}
+
+impl Drop for PeriodicReporter {
+    fn drop(&mut self) {
+        self.stop.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 pub struct OperationReporter {
     metrics: Arc<OperationMetrics>,
     callback: Option<ProgressCallback>,
     publish_lock: Arc<Mutex<()>>,
-    stop_flag: Arc<(Mutex<bool>, Condvar)>,
-    thread: Option<JoinHandle<()>>,
+    timer: Option<PeriodicReporter>,
 }
 
 impl OperationReporter {
@@ -280,48 +317,29 @@ impl OperationReporter {
         callback: Option<ProgressCallback>,
         interval_seconds: u64,
     ) -> Self {
-        let interval = Duration::from_secs(interval_seconds.clamp(1, 2));
-        let publish_lock = Arc::new(Mutex::new(()));
-        let stop_flag = Arc::new((Mutex::new(false), Condvar::new()));
-
         let mut reporter = Self {
             metrics: Arc::clone(&metrics),
             callback: callback.clone(),
-            publish_lock: Arc::clone(&publish_lock),
-            stop_flag: Arc::clone(&stop_flag),
-            thread: None,
+            publish_lock: Arc::new(Mutex::new(())),
+            timer: None,
         };
         reporter.publish();
-
-        let handle = thread::Builder::new()
-            .name("gt-op-reporter".to_string())
-            .spawn(move || {
-                let (lock, cvar) = &*stop_flag;
-                let mut stopped = lock.lock().unwrap();
-                while !*stopped {
-                    let (guard, timeout) = cvar.wait_timeout(stopped, interval).unwrap();
-                    stopped = guard;
-                    if *stopped {
-                        break;
-                    }
-                    if timeout.timed_out() {
-                        drop(stopped);
-                        let _p = publish_lock.lock().unwrap();
-                        let snap = metrics.snapshot();
-                        if let Some(ref cb) = callback {
-                            cb(snap);
-                        }
-                        stopped = lock.lock().unwrap();
-                    }
-                }
-            })
-            .ok();
-        reporter.thread = handle;
+        if let Some(cb) = callback {
+            let lock = Arc::clone(&reporter.publish_lock);
+            reporter.timer = Some(PeriodicReporter::start(
+                "gt-op-reporter",
+                interval_seconds,
+                move || {
+                    let _guard = lock.lock().unwrap();
+                    cb(metrics.snapshot());
+                },
+            ));
+        }
         reporter
     }
 
     pub fn publish(&self) -> OperationProgress {
-        let _p = self.publish_lock.lock().unwrap();
+        let _guard = self.publish_lock.lock().unwrap();
         let snap = self.metrics.snapshot();
         if let Some(ref cb) = self.callback {
             cb(snap.clone());
@@ -330,21 +348,7 @@ impl OperationReporter {
     }
 
     pub fn stop(&mut self) {
-        let (lock, cvar) = &*self.stop_flag;
-        {
-            let mut stopped = lock.lock().unwrap();
-            *stopped = true;
-            cvar.notify_all();
-        }
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-impl Drop for OperationReporter {
-    fn drop(&mut self) {
-        self.stop();
+        self.timer = None;
     }
 }
 
@@ -354,7 +358,7 @@ pub struct CancelToken(Arc<AtomicBool>);
 
 impl CancelToken {
     pub fn new() -> Self {
-        Self(Arc::new(AtomicBool::new(false)))
+        Self::default()
     }
 
     pub fn cancel(&self) {

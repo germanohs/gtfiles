@@ -1,14 +1,16 @@
-use crate::platform::windows::copier::{on_local_disk, rename_noreplace};
-use crate::platform::windows::nt;
 use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
 use crate::core::paths::normalize_lexical;
-use std::ffi::{c_void, OsStr, OsString};
+pub use crate::platform::files::safe_rename;
+use crate::platform::windows::copier::on_local_disk;
+use crate::platform::windows::nt;
+use std::ffi::{OsStr, OsString, c_void};
 use std::fs::{self, File};
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
+#[cfg(test)]
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
     FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetDiskFreeSpaceExW,
@@ -112,26 +114,15 @@ pub fn check_exact_path(path: &Path) -> io::Result<()> {
 /// aberto, e abrir cada arquivo da varredura custaria mais que a própria cópia. Quem precisa do
 /// identificador usa `file_snapshot_from_open_file` ou `same_path`.
 pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSnapshot {
-    let attrs = meta.file_attributes();
-    let (dev, ino) = (0, 0);
-    let (mtime_sec, mtime_nsec) = windows_filetime_to_unix(meta.last_write_time());
-    let (atime_sec, atime_nsec) = windows_filetime_to_unix(meta.last_access_time());
-    FileSnapshot {
-        dev,
-        ino,
-        len: meta.file_size(),
-        mtime_sec,
-        mtime_nsec,
-        atime_sec,
-        atime_nsec,
-        mode: attrs,
-        read_only: (attrs & FILE_ATTRIBUTE_READONLY) != 0,
-    }
+    snapshot(meta, (0, 0))
 }
 
 pub fn file_snapshot_from_open_file(file: &File, meta: &fs::Metadata) -> FileSnapshot {
+    snapshot(meta, file_id_for_handle(file).unwrap_or_default())
+}
+
+fn snapshot(meta: &fs::Metadata, (dev, ino): (u64, u64)) -> FileSnapshot {
     let attrs = meta.file_attributes();
-    let (dev, ino) = file_id_for_handle(file).unwrap_or((0, 0));
     let (mtime_sec, mtime_nsec) = windows_filetime_to_unix(meta.last_write_time());
     let (atime_sec, atime_nsec) = windows_filetime_to_unix(meta.last_access_time());
     FileSnapshot {
@@ -162,34 +153,6 @@ pub fn same_path(left: &Path, right: &Path) -> bool {
         return ld == rd && li == ri && (ld != 0 || li != 0);
     }
     false
-}
-
-pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
-    if source == target {
-        return Ok(());
-    }
-    let _src_meta = fs::symlink_metadata(source)?;
-    if fs::symlink_metadata(target).is_ok() {
-        let same_case_only = source
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&target.to_string_lossy())
-            || same_path(source, target);
-        if same_case_only {
-            let parent = source.parent().unwrap_or_else(|| Path::new("C:\\"));
-            let temp = parent.join(format!(".gt-rename-{}", Uuid::new_v4().simple()));
-            fs::rename(source, &temp)?;
-            if let Err(err) = fs::rename(&temp, target) {
-                let _ = fs::rename(&temp, source);
-                return Err(err);
-            }
-            return Ok(());
-        }
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            t!("Já existe um item com esse nome.", "An item with that name already exists."),
-        ));
-    }
-    rename_noreplace(source, target)
 }
 
 /// Troca o destino pelo temporário em uma operação só, como o `rename` do Linux.
@@ -261,6 +224,10 @@ pub fn set_owner_rw_permissions(path: &Path) {
     if let Ok(meta) = fs::metadata(path) {
         let mut perms = meta.permissions();
         if perms.readonly() {
+            #[expect(
+                clippy::permissions_set_readonly_false,
+                reason = "No Windows apenas remove o atributo FILE_ATTRIBUTE_READONLY"
+            )]
             perms.set_readonly(false);
             let _ = fs::set_permissions(path, perms);
         }

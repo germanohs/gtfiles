@@ -2,6 +2,8 @@
 
 [English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório 0.0.13](../RELEASE-0.0.13.md)
 
+[Revisão local do motor no Linux · 18/12/2026](revisao-2026-12-18.md)
+
 ## macOS · 0.0.14
 
 [Como repetir](../macOS.md#repetir-os-testes-publicados) · [48 medições de cópia](v0.0.14/macos.csv) · [12 medições de busca](v0.0.14/macos-search.csv) · [Gerador dos gráficos](../../scripts/plot-macos.py)

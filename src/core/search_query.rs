@@ -1,15 +1,18 @@
 use crate::core::matcher::{
-    contains_ascii_case_insensitive, contains_case_insensitive, FileSearchMatcher, SinglePattern,
+    FileSearchMatcher, NeedleMatcher, SinglePattern, contains_case_insensitive,
 };
 use crate::core::models::{ContentMatchLine, ContentSearchSummary};
+use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::Timestamp;
 use regex::{Regex, RegexBuilder};
 use std::time::SystemTime;
 use thiserror::Error;
 
 pub const MAX_LITERAL_CHARACTERS: usize = 32_768;
+pub const MAX_PREVIEW_LINES: usize = 200;
+pub const MAX_PREVIEW_CHARACTERS: usize = 512;
+pub(crate) const PREVIEW_CONTEXT: usize = 128;
 pub const MAX_BOOLEAN_CHARACTERS: usize = 32_768;
 const MAX_PAREN_DEPTH: usize = 64;
 
@@ -62,7 +65,8 @@ impl DateRange {
             && a > b
         {
             return Err(SearchQueryError(tf!(
-                "O período de {label} é inválido: Depois de deve ser anterior ou igual a Antes de.", "The {label} date range is invalid: the start date must be earlier than or equal to the end date."
+                "O período de {label} é inválido: Depois de deve ser anterior ou igual a Antes de.",
+                "The {label} date range is invalid: the start date must be earlier than or equal to the end date."
             )));
         }
         Ok(*self)
@@ -125,9 +129,7 @@ pub struct SearchRequest {
 
 impl Default for SearchRequest {
     fn default() -> Self {
-        let cpus = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
+        let cpus = crate::core::parallel::available_threads()
             .clamp(1, crate::core::parallel::MAX_PARALLEL);
         Self {
             name_query: String::new(),
@@ -170,13 +172,7 @@ enum NameMatcher {
 #[derive(Debug, Clone)]
 enum ContentMatcher {
     Always,
-    Literal {
-        needle: String,
-        upper_needle: String,
-        match_case: bool,
-        whole_word: bool,
-        unicode_re: Option<Regex>,
-    },
+    Literal(LiteralPattern),
     Boolean(BooleanExpr),
     Regex(Regex),
 }
@@ -190,55 +186,47 @@ pub struct CompiledSearchQuery {
     modified: DateRange,
     created: DateRange,
     last_accessed: DateRange,
-    has_contents: bool,
-    is_literal_content: bool,
-    literal_content: String,
     whole_word: bool,
 }
 
 impl CompiledSearchQuery {
     pub fn compile(request: &SearchRequest) -> Result<Self, SearchQueryError> {
         if !(1..=crate::core::parallel::MAX_PARALLEL).contains(&request.content_workers) {
-            return Err(SearchQueryError(
-                tf!(
-                    "A quantidade de leitores de conteúdo deve estar entre 1 e {}.", "The number of content readers must be between 1 and {}.",
-                    crate::core::parallel::MAX_PARALLEL
-                ),
-            ));
+            return Err(SearchQueryError(tf!(
+                "A quantidade de leitores de conteúdo deve estar entre 1 e {}.",
+                "The number of content readers must be between 1 and {}.",
+                crate::core::parallel::MAX_PARALLEL
+            )));
         }
 
         let modified = request.modified.validate(t!("modificação", "modified"))?;
         let created = request.created.validate(t!("criação", "created"))?;
-        let last_accessed = request.last_accessed.validate(t!("último acesso", "last accessed"))?;
+        let last_accessed = request
+            .last_accessed
+            .validate(t!("último acesso", "last accessed"))?;
 
         if request.contents_mode == ContentSearchMode::Literal {
             validate_literal(&request.contents_query)?;
         }
 
         let has_contents = !request.contents_query.trim().is_empty();
-        let is_literal_content = has_contents && request.contents_mode == ContentSearchMode::Literal;
-        let literal_content = if is_literal_content {
-            request.contents_query.clone()
-        } else {
-            String::new()
-        };
-
         let name = if request.name_query.trim().is_empty() {
             NameMatcher::Always
         } else {
             match request.name_mode {
-                FileNameSearchMode::Wildcards => NameMatcher::Wildcards(FileSearchMatcher::compile(
-                    Some(&request.name_query),
-                    request.match_case,
-                )),
+                FileNameSearchMode::Wildcards => NameMatcher::Wildcards(
+                    FileSearchMatcher::compile(Some(&request.name_query), request.match_case),
+                ),
                 FileNameSearchMode::Boolean => NameMatcher::Boolean(parse_boolean(
                     &request.name_query,
                     request.match_case,
                     true,
                 )?),
-                FileNameSearchMode::RegularExpression => {
-                    NameMatcher::Regex(compile_regex(&request.name_query, request.match_case, t!("nome", "name"))?)
-                }
+                FileNameSearchMode::RegularExpression => NameMatcher::Regex(compile_regex(
+                    &request.name_query,
+                    request.match_case,
+                    t!("nome", "name"),
+                )?),
             }
         };
 
@@ -246,24 +234,11 @@ impl CompiledSearchQuery {
             ContentMatcher::Always
         } else {
             match request.contents_mode {
-                ContentSearchMode::Literal => {
-                    let unicode_re = if !request.match_case && !request.contents_query.is_ascii() {
-                        RegexBuilder::new(&regex::escape(&request.contents_query))
-                            .case_insensitive(true)
-                            .unicode(true)
-                            .build()
-                            .ok()
-                    } else {
-                        None
-                    };
-                    ContentMatcher::Literal {
-                        needle: request.contents_query.clone(),
-                        upper_needle: fold_upper(&request.contents_query),
-                        match_case: request.match_case,
-                        whole_word: request.whole_word,
-                        unicode_re,
-                    }
-                }
+                ContentSearchMode::Literal => ContentMatcher::Literal(LiteralPattern::new(
+                    &request.contents_query,
+                    request.match_case,
+                    request.whole_word,
+                )?),
                 ContentSearchMode::Boolean => ContentMatcher::Boolean(parse_boolean_with_word(
                     &request.contents_query,
                     request.match_case,
@@ -280,12 +255,23 @@ impl CompiledSearchQuery {
 
         // Case-sensitive ORs of plain substrings can be evaluated in one pass.
         let or_scan = if let ContentMatcher::Boolean(BooleanExpr::Or(terms)) = &content
-            && terms.len() >= 3 && request.match_case && !request.whole_word {
-            terms.iter().map(|term| match term {
-                BooleanExpr::Term(TermMatcher::Substring{needle,..}) => Some(needle.as_str()),
-                _ => None,
-            }).collect::<Option<Vec<_>>>().and_then(|words| aho_corasick::AhoCorasick::new(words).ok())
-        } else { None };
+            && terms.len() >= 3
+            && request.match_case
+            && !request.whole_word
+        {
+            terms
+                .iter()
+                .map(|term| match term {
+                    BooleanExpr::Term(TermMatcher::Substring(pattern)) => {
+                        Some(pattern.text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .and_then(|words| aho_corasick::AhoCorasick::new(words).ok())
+        } else {
+            None
+        };
         Ok(Self {
             or_scan,
             name,
@@ -293,23 +279,30 @@ impl CompiledSearchQuery {
             modified,
             created,
             last_accessed,
-            has_contents,
-            is_literal_content,
-            literal_content,
             whole_word: request.whole_word,
         })
     }
 
     pub fn has_contents(&self) -> bool {
-        self.has_contents
+        !matches!(self.content, ContentMatcher::Always)
     }
 
     pub fn is_literal_content(&self) -> bool {
-        self.is_literal_content
+        matches!(self.content, ContentMatcher::Literal(_))
     }
 
     pub fn literal_content(&self) -> &str {
-        &self.literal_content
+        match &self.content {
+            ContentMatcher::Literal(pattern) => &pattern.text,
+            _ => "",
+        }
+    }
+
+    pub(crate) fn literal_matcher(&self) -> Option<&NeedleMatcher> {
+        match &self.content {
+            ContentMatcher::Literal(pattern) => Some(&pattern.matcher),
+            _ => None,
+        }
     }
 
     pub fn whole_word(&self) -> bool {
@@ -328,37 +321,33 @@ impl CompiledSearchQuery {
     pub fn matches_content(&self, content: &str) -> bool {
         match &self.content {
             ContentMatcher::Always => true,
-            ContentMatcher::Literal {
-                needle,
-                upper_needle,
-                match_case,
-                whole_word,
-                unicode_re,
-            } => matches_literal_slice(
-                content,
-                needle,
-                upper_needle,
-                *match_case,
-                *whole_word,
-                unicode_re.as_ref(),
-            ),
-            ContentMatcher::Boolean(expr) => self.or_scan.as_ref().map_or_else(|| expr.is_match(content), |scan| scan.is_match(content)),
+            ContentMatcher::Literal(pattern) => pattern.is_match(content),
+            ContentMatcher::Boolean(expr) => self
+                .or_scan
+                .as_ref()
+                .map_or_else(|| expr.is_match(content), |scan| scan.is_match(content)),
             ContentMatcher::Regex(re) => re.is_match(content),
+        }
+    }
+
+    /// A expressão vale para o conteúdo completo, inclusive quando atravessa linhas.
+    pub(crate) fn preview_if_matched(&self, text: &str) -> Option<ContentSearchSummary> {
+        if self.matches_content(text) {
+            self.extract_content_preview(text)
+        } else {
+            None
         }
     }
 
     /// Extrai linhas correspondentes e intervalos de destaque para buscas Boolean/Regex
     /// (complementando o streaming linha-a-linha do modo Literal).
     pub fn extract_content_preview(&self, content: &str) -> Option<ContentSearchSummary> {
-        const MAX_LINES: usize = 200;
-        const MAX_CHARS: usize = 512;
-
         match &self.content {
-            ContentMatcher::Always | ContentMatcher::Literal { .. } => None,
+            ContentMatcher::Always | ContentMatcher::Literal(_) => None,
             ContentMatcher::Regex(re) => Some(build_preview_for_lines(
                 content,
-                MAX_LINES,
-                MAX_CHARS,
+                MAX_PREVIEW_LINES,
+                MAX_PREVIEW_CHARACTERS,
                 |line| {
                     let spans: Vec<(usize, usize)> =
                         re.find_iter(line).map(|m| (m.start(), m.end())).collect();
@@ -370,21 +359,15 @@ impl CompiledSearchQuery {
                 expr.collect_positive_terms(&mut positive_terms);
                 Some(build_preview_for_lines(
                     content,
-                    MAX_LINES,
-                    MAX_CHARS,
+                    MAX_PREVIEW_LINES,
+                    MAX_PREVIEW_CHARACTERS,
                     |line| {
                         let mut spans = Vec::new();
-                        let mut any = false;
                         for term in &positive_terms {
-                            let found = term.find_all(line);
-                            if !found.is_empty() {
-                                any = true;
-                                spans.extend(found);
-                            }
+                            term.append_matches(line, &mut spans);
                         }
-                        if !any && positive_terms.is_empty() && expr.is_match(line) {
-                            any = true;
-                        }
+                        let any =
+                            !spans.is_empty() || (positive_terms.is_empty() && expr.is_match(line));
                         (any, merge_spans(spans))
                     },
                 ))
@@ -415,10 +398,14 @@ impl CompiledSearchQuery {
     }
 }
 
-fn validate_literal(text: &str) -> Result<(), SearchQueryError> {
+pub(crate) fn validate_literal(text: &str) -> Result<(), SearchQueryError> {
     if text.chars().count() > MAX_LITERAL_CHARACTERS {
         return Err(SearchQueryError(
-            t!("O texto da pesquisa literal é muito longo (máximo de 32768 caracteres).", "The literal search text is too long (maximum of 32768 characters).").to_string(),
+            t!(
+                "O texto da pesquisa literal é muito longo (máximo de 32768 caracteres).",
+                "The literal search text is too long (maximum of 32768 characters)."
+            )
+            .to_string(),
         ));
     }
     if text.contains('\r') || text.contains('\n') {
@@ -438,73 +425,63 @@ fn compile_regex(pattern: &str, match_case: bool, field: &str) -> Result<Regex, 
         .build()
         .map_err(|err| {
             SearchQueryError(tf!(
-                "A expressão regular de {field} é inválida: {err}", "The {field} regular expression is invalid: {err}"
+                "A expressão regular de {field} é inválida: {err}",
+                "The {field} regular expression is invalid: {err}"
             ))
         })
 }
 
-fn fold_upper(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            let mut u = c.to_uppercase();
-            match (u.next(), u.next()) {
-                (Some(ch), None) => ch,
-                _ => c,
-            }
+#[derive(Debug, Clone)]
+struct LiteralPattern {
+    text: String,
+    matcher: NeedleMatcher,
+    whole_word: bool,
+}
+
+impl LiteralPattern {
+    fn new(text: &str, match_case: bool, whole_word: bool) -> Result<Self, SearchQueryError> {
+        Ok(Self {
+            text: text.to_owned(),
+            matcher: NeedleMatcher::new(text, match_case)?,
+            whole_word,
         })
-        .collect()
+    }
+
+    fn is_match(&self, value: &str) -> bool {
+        if self
+            .matcher
+            .find_first_bounded(value, self.whole_word, false)
+            .is_some()
+        {
+            return true;
+        }
+        // Compatibilidade com a caixa Unicode da busca booleana em texto já decodificado.
+        !self.whole_word
+            && matches!(self.matcher, NeedleMatcher::AsciiInsensitive { .. })
+            && value.contains(['ı', 'ſ'])
+            && contains_case_insensitive(value, &self.text.to_ascii_uppercase())
+    }
 }
 
 #[derive(Debug, Clone)]
 enum TermMatcher {
     Wildcard(SinglePattern),
-    Substring {
-        needle: String,
-        upper_needle: String,
-        match_case: bool,
-        whole_word: bool,
-        unicode_re: Option<Regex>,
-    },
+    Substring(LiteralPattern),
 }
 
 impl TermMatcher {
     fn is_match(&self, value: &str) -> bool {
         match self {
-            TermMatcher::Wildcard(p) => p.is_match(value),
-            TermMatcher::Substring {
-                needle,
-                upper_needle,
-                match_case,
-                whole_word,
-                unicode_re,
-            } => matches_literal_slice(
-                value,
-                needle,
-                upper_needle,
-                *match_case,
-                *whole_word,
-                unicode_re.as_ref(),
-            ),
+            Self::Wildcard(p) => p.is_match(value),
+            Self::Substring(pattern) => pattern.is_match(value),
         }
     }
 
-    fn find_all(&self, value: &str) -> Vec<(usize, usize)> {
-        match self {
-            TermMatcher::Wildcard(_) => Vec::new(),
-            TermMatcher::Substring {
-                needle,
-                upper_needle,
-                match_case,
-                whole_word,
-                unicode_re,
-            } => find_all_literal_spans(
-                value,
-                needle,
-                upper_needle,
-                *match_case,
-                *whole_word,
-                unicode_re.as_ref(),
-            ),
+    fn append_matches(&self, value: &str, spans: &mut Vec<(usize, usize)>) {
+        if let Self::Substring(pattern) = self {
+            pattern
+                .matcher
+                .append_matches(value, pattern.whole_word, 0, spans);
         }
     }
 }
@@ -586,7 +563,11 @@ fn parse_boolean_with_word(
     let chars: Vec<char> = query.chars().collect();
     if chars.len() > MAX_BOOLEAN_CHARACTERS {
         return Err(SearchQueryError(
-            t!("A pesquisa booleana é muito longa (máximo de 32768 caracteres).", "The boolean search is too long (maximum of 32768 characters).").to_string(),
+            t!(
+                "A pesquisa booleana é muito longa (máximo de 32768 caracteres).",
+                "The boolean search is too long (maximum of 32768 characters)."
+            )
+            .to_string(),
         ));
     }
     let mut parser = BooleanParser {
@@ -611,7 +592,10 @@ impl BooleanParser {
     fn parse(&mut self) -> Result<BooleanExpr, SearchQueryError> {
         let expr = self.parse_or()?;
         if self.current.kind != TokenKind::End {
-            return Err(self.error(t!("Termo ou parêntese inesperado", "Unexpected term or parenthesis")));
+            return Err(self.error(t!(
+                "Termo ou parêntese inesperado",
+                "Unexpected term or parenthesis"
+            )));
         }
         Ok(expr)
     }
@@ -655,28 +639,35 @@ impl BooleanParser {
         }
         let operand = match self.current.kind {
             TokenKind::Term => {
-                let term = self.make_term(&self.current);
+                let term = self.make_term(&self.current)?;
                 self.advance()?;
                 term
             }
             TokenKind::Open => {
                 self.depth += 1;
                 if self.depth > MAX_PAREN_DEPTH {
-                    return Err(self.error(t!("Há parênteses aninhados demais (máximo de 64 níveis)", "Too many nested parentheses (maximum of 64 levels)")));
+                    return Err(self.error(t!(
+                        "Há parênteses aninhados demais (máximo de 64 níveis)",
+                        "Too many nested parentheses (maximum of 64 levels)"
+                    )));
                 }
                 self.advance()?;
                 let inner = self.parse_or()?;
                 if self.current.kind != TokenKind::Close {
-                    return Err(self.error(t!("Falta fechar um parêntese", "Missing closing parenthesis")));
+                    return Err(self.error(t!(
+                        "Falta fechar um parêntese",
+                        "Missing closing parenthesis"
+                    )));
                 }
                 self.advance()?;
                 self.depth -= 1;
                 inner
             }
             _ => {
-                return Err(self.error(
-                    t!("Informe uma palavra, uma frase entre aspas ou uma expressão entre parênteses", "Enter a word, a quoted phrase or an expression in parentheses"),
-                ));
+                return Err(self.error(t!(
+                    "Informe uma palavra, uma frase entre aspas ou uma expressão entre parênteses",
+                    "Enter a word, a quoted phrase or an expression in parentheses"
+                )));
             }
         };
         if negate {
@@ -686,30 +677,17 @@ impl BooleanParser {
         }
     }
 
-    fn make_term(&self, token: &Token) -> BooleanExpr {
-        if self.allow_wildcards && !token.quoted {
-            BooleanExpr::Term(TermMatcher::Wildcard(SinglePattern::compile(
+    fn make_term(&self, token: &Token) -> Result<BooleanExpr, SearchQueryError> {
+        let term = if self.allow_wildcards && !token.quoted {
+            TermMatcher::Wildcard(SinglePattern::compile(&token.text, self.match_case))
+        } else {
+            TermMatcher::Substring(LiteralPattern::new(
                 &token.text,
                 self.match_case,
-            )))
-        } else {
-            let unicode_re = if !self.match_case && !token.text.is_ascii() {
-                RegexBuilder::new(&regex::escape(&token.text))
-                    .case_insensitive(true)
-                    .unicode(true)
-                    .build()
-                    .ok()
-            } else {
-                None
-            };
-            BooleanExpr::Term(TermMatcher::Substring {
-                needle: token.text.clone(),
-                upper_needle: fold_upper(&token.text),
-                match_case: self.match_case,
-                whole_word: self.whole_word,
-                unicode_re,
-            })
-        }
+                self.whole_word,
+            )?)
+        };
+        Ok(BooleanExpr::Term(term))
     }
 
     fn advance(&mut self) -> Result<(), SearchQueryError> {
@@ -755,7 +733,13 @@ impl BooleanParser {
                 self.pos += 1;
                 if c == '"' {
                     if phrase.is_empty() {
-                        return Err(Self::error_at(t!("A frase entre aspas está vazia", "The quoted phrase is empty"), start));
+                        return Err(Self::error_at(
+                            t!(
+                                "A frase entre aspas está vazia",
+                                "The quoted phrase is empty"
+                            ),
+                            start,
+                        ));
                     }
                     return Ok(Token {
                         kind: TokenKind::Term,
@@ -773,7 +757,13 @@ impl BooleanParser {
                 }
                 phrase.push(c);
             }
-            return Err(Self::error_at(t!("Falta fechar as aspas da frase", "Missing closing quote for the phrase"), start));
+            return Err(Self::error_at(
+                t!(
+                    "Falta fechar as aspas da frase",
+                    "Missing closing quote for the phrase"
+                ),
+                start,
+            ));
         }
 
         while self.pos < self.chars.len() {
@@ -804,7 +794,8 @@ impl BooleanParser {
 
     fn error_at(message: &str, position: usize) -> SearchQueryError {
         SearchQueryError(tf!(
-            "Pesquisa booleana inválida na posição {}: {message}.", "Invalid boolean search at position {}: {message}.",
+            "Pesquisa booleana inválida na posição {}: {message}.",
+            "Invalid boolean search at position {}: {message}.",
             position + 1
         ))
     }
@@ -828,126 +819,11 @@ pub fn has_word_boundaries(text: &str, start: usize, end: usize) -> bool {
     true
 }
 
-fn find_all_literal_spans(
-    value: &str,
-    needle: &str,
-    upper_needle: &str,
-    match_case: bool,
-    whole_word: bool,
-    unicode_re: Option<&Regex>,
-) -> Vec<(usize, usize)> {
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    if match_case {
-        let h = value.as_bytes();
-        let n = needle.as_bytes();
-        let finder = memchr::memmem::Finder::new(n);
-        let mut pos = 0usize;
-        while pos + n.len() <= h.len() {
-            let Some(rel) = finder.find(&h[pos..]) else {
-                break;
-            };
-            let start = pos + rel;
-            let end = start + n.len();
-            if !whole_word || has_word_boundaries(value, start, end) {
-                out.push((start, end));
-                pos = end.max(start + 1);
-            } else {
-                let step = value[start..]
-                    .chars()
-                    .next()
-                    .map_or(1, char::len_utf8);
-                pos = start + step;
-            }
-        }
-        return out;
-    }
-
-    if needle.is_ascii() {
-        let h = value.as_bytes();
-        let n = upper_needle.as_bytes();
-        let first_u = n[0];
-        let first_l = first_u.to_ascii_lowercase();
-        let mut pos = 0usize;
-        while pos + n.len() <= h.len() {
-            let limit = h.len() - n.len();
-            let rel = if first_u == first_l {
-                memchr::memchr(first_u, &h[pos..=limit])
-            } else {
-                memchr::memchr2(first_u, first_l, &h[pos..=limit])
-            };
-            let Some(off) = rel else {
-                break;
-            };
-            let start = pos + off;
-            let end = start + n.len();
-            if h[start..end].eq_ignore_ascii_case(n)
-                && value.is_char_boundary(start)
-                && value.is_char_boundary(end)
-                && (!whole_word || has_word_boundaries(value, start, end))
-            {
-                out.push((start, end));
-                pos = end;
-            } else {
-                pos = start + 1;
-            }
-        }
-        return out;
-    }
-
-    if let Some(re) = unicode_re {
-        for m in re.find_iter(value) {
-            if !whole_word || has_word_boundaries(value, m.start(), m.end()) {
-                out.push((m.start(), m.end()));
-            }
-        }
-    }
-    out
-}
-
-fn matches_literal_slice(
-    value: &str,
-    needle: &str,
-    upper_needle: &str,
-    match_case: bool,
-    whole_word: bool,
-    unicode_re: Option<&Regex>,
-) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    if !whole_word {
-        if match_case {
-            return memchr::memmem::find(value.as_bytes(), needle.as_bytes()).is_some();
-        }
-        if needle.is_ascii() {
-            // Como no modo Literal: só a caixa das letras ASCII é ignorada, direto nos bytes,
-            // sem converter o arquivo inteiro para maiúsculas a cada termo.
-            // ı (U+0131) e ſ (U+017F) são as únicas letras não ASCII cuja maiúscula é ASCII;
-            // só um texto com elas precisa da comparação caractere a caractere.
-            return contains_ascii_case_insensitive(value.as_bytes(), upper_needle.as_bytes())
-                || (value.contains(['ı', 'ſ']) && contains_case_insensitive(value, upper_needle));
-        }
-        if let Some(re) = unicode_re {
-            return re.is_match(value);
-        }
-        return contains_case_insensitive(value, upper_needle);
-    }
-    !find_all_literal_spans(
-        value,
-        needle,
-        upper_needle,
-        match_case,
-        true,
-        unicode_re,
-    )
-    .is_empty()
-}
-
 fn merge_spans(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     spans.retain(|&(s, e)| s < e);
+    if spans.len() < 2 {
+        return spans;
+    }
     spans.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
     for (s, e) in spans {
@@ -978,10 +854,7 @@ where
     let mut pos = 0usize;
     let mut line_number = 1u64;
 
-    while pos < bytes.len() || (pos == 0 && bytes.is_empty()) {
-        if bytes.is_empty() {
-            break;
-        }
+    while pos < bytes.len() {
         let (line_end, next_pos) = match memchr::memchr2(b'\r', b'\n', &bytes[pos..]) {
             Some(rel) => {
                 let end = pos + rel;
@@ -999,12 +872,8 @@ where
         if matched {
             matching_lines += 1;
             if lines.len() < max_lines {
-                let (snippet, clipped, shifted_spans) = truncate_line_around_span(
-                    line,
-                    spans.first().copied(),
-                    &spans,
-                    max_chars,
-                );
+                let (snippet, clipped, shifted_spans) =
+                    truncate_line_around_span(line, spans.first().copied(), &spans, max_chars);
                 preview_truncated |= clipped;
                 lines.push(ContentMatchLine {
                     line_number,
@@ -1016,9 +885,6 @@ where
             }
         }
         line_number += 1;
-        if next_pos <= pos {
-            break;
-        }
         pos = next_pos;
     }
 
@@ -1041,7 +907,7 @@ fn truncate_line_around_span(
     }
     let anchor_byte = anchor.map_or(0, |(s, _)| s.min(line.len()));
     let anchor_char = line[..anchor_byte].chars().count();
-    let start_char = anchor_char.saturating_sub(128);
+    let start_char = anchor_char.saturating_sub(PREVIEW_CONTEXT);
     let has_lead = start_char > 0;
     let body_cap = max_chars.saturating_sub(usize::from(has_lead) + 1);
     let start_byte = line

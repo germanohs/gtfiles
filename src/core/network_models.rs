@@ -236,6 +236,27 @@ pub struct NetworkConnectRequest {
 }
 
 impl NetworkConnectRequest {
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn validate_connection(&self) -> Result<(), String> {
+        if split_host_port(&self.host, self.port).0.is_empty() {
+            return Err(t!(
+                "Informe o endereço IP ou nome do computador na rede.",
+                "Enter the IP address or name of the computer on the network."
+            )
+            .to_string());
+        }
+        for (label, value) in [
+            (t!("usuário", "username"), &self.username),
+            (t!("senha", "password"), &self.password),
+            (t!("domínio", "domain"), &self.domain),
+        ] {
+            if let Some(value) = value {
+                validate_credential_value(label, value)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn build_uri(&self, include_password: bool) -> String {
         let scheme = self.protocol.scheme();
         let (clean_host, port) = split_host_port(&self.host, self.port);

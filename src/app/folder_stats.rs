@@ -1,11 +1,12 @@
-use crate::core::operation_progress::CancelToken;
-use crossbeam_channel::{unbounded, RecvTimeoutError};
+use crate::core::operation_progress::{CancelToken, PeriodicReporter};
+use crate::core::parallel::{IoJob, ScanErrors, WalkDecision, walk_roots};
+use crate::core::paths::absolute_path;
+use crate::platform::fs_ops::{file_mode, is_link_or_reparse};
 use jiff::Timestamp;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,10 +47,46 @@ impl FolderStatistics {
     }
 }
 
+#[derive(Default)]
+struct Counters {
+    files: AtomicU64,
+    folders: AtomicU64,
+    bytes: AtomicU64,
+    links: AtomicU64,
+    errors: ScanErrors,
+    current: Mutex<PathBuf>,
+    metadata: Mutex<Option<FolderMetadata>>,
+}
+
+impl Counters {
+    fn add_file(&self, meta: &fs::Metadata) {
+        self.files.fetch_add(1, Ordering::Relaxed);
+        self.bytes.fetch_add(meta.len(), Ordering::Relaxed);
+    }
+
+    fn enter(&self, dir: &Path) -> bool {
+        if let Ok(mut current) = self.current.try_lock() {
+            dir.clone_into(&mut current);
+        }
+        // A pasta pode ter sido substituída por um link enquanto estava na fila.
+        match fs::symlink_metadata(dir) {
+            Ok(meta) if is_link_or_reparse(&meta) => {
+                self.links.fetch_add(1, Ordering::Relaxed);
+                false
+            }
+            Ok(_) => true,
+            Err(err) => {
+                self.errors.record(dir, err);
+                false
+            }
+        }
+    }
+}
+
 pub struct FolderStatisticsService;
 
 impl FolderStatisticsService {
-    /// Read-only metadata aggregation with 1..=32 dedicated worker threads and no per-file inventory.
+    /// Estatísticas de uma pasta ou de um arquivo, sem inventário por arquivo.
     pub fn scan<F>(
         path: &Path,
         workers: usize,
@@ -60,364 +97,180 @@ impl FolderStatisticsService {
     where
         F: Fn(FolderStatistics) + Send + Sync + 'static,
     {
-        let workers = workers.clamp(1, crate::core::parallel::MAX_PARALLEL);
-        let interval = Duration::from_secs(refresh_interval_seconds.clamp(1, 2));
+        Self::scan_roots(
+            vec![path.to_owned()],
+            workers,
+            cancel,
+            refresh_interval_seconds,
+            on_progress,
+        )
+    }
+
+    /// O limite de threads vale para a seleção inteira, independentemente do número de pastas.
+    pub(crate) fn scan_roots<F>(
+        paths: Vec<PathBuf>,
+        workers: usize,
+        cancel: CancelToken,
+        refresh_interval_seconds: u64,
+        on_progress: Option<F>,
+    ) -> FolderStatistics
+    where
+        F: Fn(FolderStatistics) + Send + Sync + 'static,
+    {
+        let job = IoJob::start();
         let started_at = Timestamp::now();
         let clock = Instant::now();
-
-        let files = Arc::new(AtomicU64::new(0));
-        let folders = Arc::new(AtomicU64::new(0));
-        let bytes = Arc::new(AtomicU64::new(0));
-        let links = Arc::new(AtomicU64::new(0));
-        let errors = Arc::new(AtomicU64::new(0));
-        let error_samples = Arc::new(Mutex::new(Vec::<String>::new()));
-        let current_folder = Arc::new(Mutex::new(path.to_string_lossy().into_owned()));
-        let metadata_slot = Arc::new(Mutex::new(None::<FolderMetadata>));
-        let cb: Option<Arc<dyn Fn(FolderStatistics) + Send + Sync>> =
-            on_progress.map(|f| Arc::new(f) as _);
-
-        let make_snapshot = {
-            let files = Arc::clone(&files);
-            let folders = Arc::clone(&folders);
-            let bytes = Arc::clone(&bytes);
-            let links = Arc::clone(&links);
-            let errors = Arc::clone(&errors);
-            let error_samples = Arc::clone(&error_samples);
-            let current_folder = Arc::clone(&current_folder);
-            let metadata_slot = Arc::clone(&metadata_slot);
-            move |state: FolderScanState| FolderStatistics {
-                metadata: metadata_slot.lock().unwrap().clone(),
-                files: files.load(Ordering::Relaxed),
-                folders: folders.load(Ordering::Relaxed),
-                bytes: bytes.load(Ordering::Relaxed),
-                skipped_links: links.load(Ordering::Relaxed),
-                errors: errors.load(Ordering::Relaxed),
-                error_samples: error_samples.lock().unwrap().clone(),
-                current_folder: current_folder.lock().unwrap().clone(),
+        let stats = Arc::new(Counters {
+            current: Mutex::new(paths.first().cloned().unwrap_or_default()),
+            ..Default::default()
+        });
+        let snapshot = {
+            let stats = Arc::clone(&stats);
+            move |state| FolderStatistics {
+                metadata: stats.metadata.lock().unwrap().clone(),
+                files: stats.files.load(Ordering::Relaxed),
+                folders: stats.folders.load(Ordering::Relaxed),
+                bytes: stats.bytes.load(Ordering::Relaxed),
+                skipped_links: stats.links.load(Ordering::Relaxed),
+                errors: stats.errors.count(),
+                error_samples: stats.errors.samples(),
+                current_folder: stats.current.lock().unwrap().to_string_lossy().into_owned(),
                 started_at,
-                finished_at: if state == FolderScanState::Reading {
-                    None
-                } else {
-                    Some(Timestamp::now())
-                },
+                finished_at: (state != FolderScanState::Reading).then(Timestamp::now),
                 elapsed: clock.elapsed(),
                 state,
             }
         };
-
-        let record_error = |item: &Path, msg: String| {
-            let count = errors.fetch_add(1, Ordering::Relaxed) + 1;
-            if count <= 12 {
-                let mut guard = error_samples.lock().unwrap();
-                if guard.len() < 12 {
-                    guard.push(format!("{}: {msg}", item.display()));
-                }
-            }
-        };
-
-        if let Some(ref f) = cb {
-            f(make_snapshot(FolderScanState::Reading));
-        }
-
-        // Periodic reporting thread.
-        let report_stop = Arc::new((Mutex::new(false), Condvar::new()));
-        let report_thread = cb.as_ref().map(|cb_arc| {
-            let cb_arc = Arc::clone(cb_arc);
-            let snap_fn = make_snapshot.clone();
-            let stop = Arc::clone(&report_stop);
-            thread::Builder::new()
-                .name("gt-stats-reporter".to_string())
-                .spawn(move || {
-                    let (lock, cvar) = &*stop;
-                    let mut stopped = lock.lock().unwrap();
-                    while !*stopped {
-                        let (guard, timeout) = cvar.wait_timeout(stopped, interval).unwrap();
-                        stopped = guard;
-                        if *stopped {
-                            break;
-                        }
-                        if timeout.timed_out() {
-                            drop(stopped);
-                            cb_arc(snap_fn(FolderScanState::Reading));
-                            stopped = lock.lock().unwrap();
-                        }
-                    }
-                })
-                .ok()
+        let callback = on_progress.map(Arc::new);
+        let reporter = callback.as_ref().map(|cb| {
+            let cb = Arc::clone(cb);
+            let snapshot = snapshot.clone();
+            cb(snapshot(FolderScanState::Reading));
+            PeriodicReporter::start("gt-stats-reporter", refresh_interval_seconds, move || {
+                cb(snapshot(FolderScanState::Reading));
+            })
         });
 
-        let mut cancelled = false;
-        if cancel.is_cancelled() {
-            cancelled = true;
-        } else {
-            let full_path = fs::canonicalize(path)
-                .ok()
-                // Keep symlink path intact if root itself is a symlink!
-                .filter(|_| {
-                    fs::symlink_metadata(path)
-                        .map(|m| !m.file_type().is_symlink())
-                        .unwrap_or(false)
-                })
-                .unwrap_or_else(|| normalize_absolute(path));
-
-            match fs::symlink_metadata(&full_path) {
-                Err(err) => record_error(path, err.to_string()),
-                Ok(meta) => {
-                    let is_symlink = crate::platform::fs_ops::is_link_or_reparse(&meta);
-                    let is_directory = meta.is_dir();
-                    *metadata_slot.lock().unwrap() = Some(FolderMetadata {
-                        path: full_path.clone(),
-                        is_directory,
-                        created: meta.created().ok().and_then(|t| Timestamp::try_from(t).ok()),
-                        modified: meta.modified().ok().and_then(|t| Timestamp::try_from(t).ok()),
-                        mode: crate::platform::fs_ops::file_mode(&meta),
-                    });
-
-                    if is_symlink {
-                        links.fetch_add(1, Ordering::Relaxed);
-                    } else if !is_directory {
-                        bytes.fetch_add(meta.len(), Ordering::Relaxed);
-                        files.fetch_add(1, Ordering::Relaxed);
-                    } else {
-                        let (tx, rx) = unbounded::<Option<PathBuf>>();
-                        let pending = Arc::new(AtomicUsize::new(1));
-                        let done = Arc::new(AtomicBoolFlag::new());
-                        let _ = tx.send(Some(full_path));
-
-                        let mut handles = Vec::with_capacity(workers);
-                        for worker_idx in 0..workers {
-                            let tx = tx.clone();
-                            let rx = rx.clone();
-                            let pending = Arc::clone(&pending);
-                            let done = Arc::clone(&done);
-                            let cancel = cancel.clone();
-                            let files = Arc::clone(&files);
-                            let folders = Arc::clone(&folders);
-                            let bytes = Arc::clone(&bytes);
-                            let links = Arc::clone(&links);
-                            let errors = Arc::clone(&errors);
-                            let error_samples = Arc::clone(&error_samples);
-                            let current_folder = Arc::clone(&current_folder);
-
-                            if let Ok(h) = thread::Builder::new()
-                                .name(format!("gt-stats-{worker_idx}"))
-                                .spawn(move || {
-                                    while !cancel.is_cancelled() && !done.is_set() {
-                                        let dir = match rx.recv_timeout(Duration::from_millis(25)) {
-                                            Ok(Some(d)) => d,
-                                            Ok(None) => break,
-                                            Err(RecvTimeoutError::Timeout) => continue,
-                                            Err(RecvTimeoutError::Disconnected) => break,
-                                        };
-                                        // RAII guard guarantees `pending` is decremented and idle workers wake immediately.
-                                        struct PendingGuard {
-                                            pending: Arc<AtomicUsize>,
-                                            done: Arc<AtomicBoolFlag>,
-                                            tx: crossbeam_channel::Sender<Option<PathBuf>>,
-                                            wake_count: usize,
-                                        }
-                                        impl Drop for PendingGuard {
-                                            fn drop(&mut self) {
-                                                if self.pending.fetch_sub(1, Ordering::AcqRel) == 1
-                                                {
-                                                    self.done.set();
-                                                    for _ in 0..self.wake_count {
-                                                        let _ = self.tx.send(None);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        let _guard = PendingGuard {
-                                            pending: Arc::clone(&pending),
-                                            done: Arc::clone(&done),
-                                            tx: tx.clone(),
-                                            wake_count: workers,
-                                        };
-
-                                        if cancel.is_cancelled() {
-                                            break;
-                                        }
-                                        if let Ok(mut cur) = current_folder.try_lock() {
-                                            *cur = dir.to_string_lossy().into_owned();
-                                        }
-
-                                        // Re-verify queued dir isn't a symlink.
-                                        match fs::symlink_metadata(&dir) {
-                                            Ok(m) if m.file_type().is_symlink() => {
-                                                links.fetch_add(1, Ordering::Relaxed);
-                                                continue;
-                                            }
-                                            Err(err) => {
-                                                let count =
-                                                    errors.fetch_add(1, Ordering::Relaxed) + 1;
-                                                if count <= 12 {
-                                                    let mut guard = error_samples.lock().unwrap();
-                                                    if guard.len() < 12 {
-                                                        guard.push(format!(
-                                                            "{}: {err}",
-                                                            dir.display()
-                                                        ));
-                                                    }
-                                                }
-                                                continue;
-                                            }
-                                            Ok(_) => {}
-                                        }
-
-                                        let entries = match fs::read_dir(&dir) {
-                                            Ok(rd) => rd,
-                                            Err(err) => {
-                                                let count =
-                                                    errors.fetch_add(1, Ordering::Relaxed) + 1;
-                                                if count <= 12 {
-                                                    let mut guard = error_samples.lock().unwrap();
-                                                    if guard.len() < 12 {
-                                                        guard.push(format!(
-                                                            "{}: {err}",
-                                                            dir.display()
-                                                        ));
-                                                    }
-                                                }
-                                                continue;
-                                            }
-                                        };
-
-                                        for entry_res in entries {
-                                            if cancel.is_cancelled() {
-                                                break;
-                                            }
-                                            let entry = match entry_res {
-                                                Ok(e) => e,
-                                                Err(err) => {
-                                                    let count =
-                                                        errors.fetch_add(1, Ordering::Relaxed) + 1;
-                                                    if count <= 12 {
-                                                        let mut guard =
-                                                            error_samples.lock().unwrap();
-                                                        if guard.len() < 12 {
-                                                            guard.push(format!(
-                                                                "{}: {err}",
-                                                                dir.display()
-                                                            ));
-                                                        }
-                                                    }
-                                                    continue;
-                                                }
-                                            };
-                                            let entry_path = entry.path();
-                                            match entry.file_type() {
-                                                Ok(ft) if ft.is_symlink() => {
-                                                    links.fetch_add(1, Ordering::Relaxed);
-                                                }
-                                                Ok(ft) if ft.is_dir() => {
-                                                    folders.fetch_add(1, Ordering::Relaxed);
-                                                    pending.fetch_add(1, Ordering::AcqRel);
-                                                    if tx.send(Some(entry_path)).is_err() {
-                                                        pending.fetch_sub(1, Ordering::AcqRel);
-                                                    }
-                                                }
-                                                Ok(_) => match entry.metadata() {
-                                                    Ok(meta) => {
-                                                        bytes.fetch_add(
-                                                            meta.len(),
-                                                            Ordering::Relaxed,
-                                                        );
-                                                        files.fetch_add(1, Ordering::Relaxed);
-                                                    }
-                                                    Err(err) => {
-                                                        let count =
-                                                            errors.fetch_add(1, Ordering::Relaxed)
-                                                                + 1;
-                                                        if count <= 12 {
-                                                            let mut guard =
-                                                                error_samples.lock().unwrap();
-                                                            if guard.len() < 12 {
-                                                                guard.push(format!(
-                                                                    "{}: {err}",
-                                                                    entry_path.display()
-                                                                ));
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                Err(err) => {
-                                                    let count =
-                                                        errors.fetch_add(1, Ordering::Relaxed) + 1;
-                                                    if count <= 12 {
-                                                        let mut guard =
-                                                            error_samples.lock().unwrap();
-                                                        if guard.len() < 12 {
-                                                            guard.push(format!(
-                                                                "{}: {err}",
-                                                                entry_path.display()
-                                                            ));
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                })
-                            {
-                                handles.push(h);
-                            }
-                        }
-                        drop(tx);
-                        for h in handles {
-                            let _ = h.join();
-                        }
-                        if cancel.is_cancelled() {
-                            cancelled = true;
-                        }
-                    }
+        let single = paths.len() == 1;
+        let mut dirs = Vec::new();
+        for path in paths {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(err) => {
+                    stats.errors.record(&path, err);
+                    continue;
                 }
+            };
+            let link = is_link_or_reparse(&meta);
+            if single {
+                *stats.metadata.lock().unwrap() = Some(FolderMetadata {
+                    path: if link {
+                        absolute_path(&path)
+                    } else {
+                        path.canonicalize().unwrap_or_else(|_| absolute_path(&path))
+                    },
+                    is_directory: meta.is_dir(),
+                    created: meta
+                        .created()
+                        .ok()
+                        .and_then(|t| Timestamp::try_from(t).ok()),
+                    modified: meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| Timestamp::try_from(t).ok()),
+                    mode: file_mode(&meta),
+                });
+            }
+            if link {
+                stats.links.fetch_add(1, Ordering::Relaxed);
+            } else if meta.is_dir() {
+                dirs.push(path);
+            } else {
+                stats.add_file(&meta);
             }
         }
+        walk_roots(
+            dirs,
+            job.budget(workers),
+            true,
+            &cancel,
+            |dir| stats.enter(dir),
+            |entry, _: &mut ()| {
+                if entry.file_type.is_symlink() {
+                    stats.links.fetch_add(1, Ordering::Relaxed);
+                } else if entry.file_type.is_dir() {
+                    stats.folders.fetch_add(1, Ordering::Relaxed);
+                    return WalkDecision::Descend;
+                } else {
+                    match entry.entry.metadata() {
+                        Ok(meta) => stats.add_file(&meta),
+                        Err(err) => stats.errors.record(&entry.path(), err),
+                    }
+                }
+                WalkDecision::Skip
+            },
+            |path, err| stats.errors.record(path, err),
+        );
 
-        // Stop reporting thread before publishing authoritative final snapshot.
-        {
-            let (lock, cvar) = &*report_stop;
-            let mut stopped = lock.lock().unwrap();
-            *stopped = true;
-            cvar.notify_all();
-        }
-        if let Some(Some(handle)) = report_thread {
-            let _ = handle.join();
-        }
-
-        let final_state = if cancelled || cancel.is_cancelled() {
+        drop(reporter);
+        let result = snapshot(if cancel.is_cancelled() {
             FolderScanState::Cancelled
         } else {
             FolderScanState::Completed
-        };
-        let result = make_snapshot(final_state);
-        if let Some(ref f) = cb {
-            f(result.clone());
+        });
+        if let Some(cb) = callback {
+            cb(result.clone());
         }
         result
     }
 }
 
-struct AtomicBoolFlag(std::sync::atomic::AtomicBool);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl AtomicBoolFlag {
-    fn new() -> Self {
-        Self(std::sync::atomic::AtomicBool::new(false))
+    #[test]
+    fn many_roots_share_totals_and_one_final_update() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut roots = Vec::new();
+        for i in 0..128 {
+            let root = temp.path().join(i.to_string());
+            fs::create_dir_all(root.join("sub")).unwrap();
+            fs::write(root.join("sub/file"), b"abc").unwrap();
+            roots.push(root);
+        }
+        roots.extend((0..20).map(|i| temp.path().join(format!("missing{i}"))));
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let seen = updates.clone();
+        let stats = FolderStatisticsService::scan_roots(
+            roots,
+            4,
+            CancelToken::new(),
+            1,
+            Some(move |s: FolderStatistics| seen.lock().unwrap().push(s.state)),
+        );
+        assert_eq!((stats.files, stats.folders, stats.bytes), (128, 128, 384));
+        assert_eq!((stats.errors, stats.error_samples.len()), (20, 12));
+        let states = updates.lock().unwrap();
+        assert_eq!(states.last(), Some(&FolderScanState::Completed));
+        assert!(
+            states.len() >= 2
+                && states[..states.len() - 1]
+                    .iter()
+                    .all(|s| *s == FolderScanState::Reading)
+        );
     }
-    fn set(&self) {
-        self.0.store(true, Ordering::Release);
-    }
-    fn is_set(&self) -> bool {
-        self.0.load(Ordering::Acquire)
-    }
-}
 
-fn normalize_absolute(path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| crate::platform::paths::fallback_root())
-            .join(path)
+    #[test]
+    fn cancelled_before_scan_never_enters_a_root() {
+        let token = CancelToken::new();
+        token.cancel();
+        let stats = FolderStatisticsService::scan::<fn(_)>(Path::new("missing"), 4, token, 1, None);
+        assert_eq!(stats.state, FolderScanState::Cancelled);
+        assert_eq!((stats.files, stats.errors), (0, 0));
+        assert!(stats.metadata.is_none());
     }
 }

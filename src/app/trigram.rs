@@ -20,6 +20,7 @@ const LIMIT: usize = 150_000;
 const SEGMENTS: usize = 12;
 type Key = [u64; 5];
 type Row = [u64; BINS / 64];
+type PendingRows = Mutex<Vec<(Key, Box<Row>)>>;
 fn key(m: &Metadata) -> Key {
     [
         m.dev(),
@@ -42,7 +43,7 @@ pub struct Index {
     base: PathBuf,
     columns: Vec<usize>,
     candidates: HashMap<Key, bool>,
-    updates: Vec<Mutex<Vec<(Key, Box<Row>)>>>,
+    updates: Vec<PendingRows>,
     remaining: AtomicUsize,
     segment: usize,
     compact: bool,
@@ -270,7 +271,7 @@ fn read_segment(f: &mut File, columns: &[usize], map: &mut HashMap<Key, bool>) -
             *v &= b
         }
     }
-    for (i, k) in keys.chunks_exact(40).enumerate() {
+    for (i, k) in keys.as_chunks::<40>().0.iter().enumerate() {
         let id =
             std::array::from_fn(|j| u64::from_le_bytes(k[j * 8..j * 8 + 8].try_into().unwrap()));
         map.insert(id, mask[i / 8] & (1 << (i % 8)) != 0);

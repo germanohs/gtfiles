@@ -35,7 +35,10 @@ pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
         return true;
     }
     let attempts: Vec<(&str, Vec<&str>)> = vec![
-        ("xclip", vec!["-selection", "clipboard", "-t", "text/uri-list", "-i"]),
+        (
+            "xclip",
+            vec!["-selection", "clipboard", "-t", "text/uri-list", "-i"],
+        ),
         ("wl-copy", vec!["--type", "text/uri-list"]),
     ];
     for (cmd, args) in attempts {
@@ -49,12 +52,12 @@ pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
             .stderr(Stdio::null())
             .spawn()
         {
-            if let Some(mut stdin) = child.stdin.take() {
-                if stdin.write_all(uris.as_bytes()).is_err() {
-                    drop(stdin);
-                    let _ = child.wait();
-                    continue;
-                }
+            if let Some(mut stdin) = child.stdin.take()
+                && stdin.write_all(uris.as_bytes()).is_err()
+            {
+                drop(stdin);
+                let _ = child.wait();
+                continue;
             }
             std::thread::spawn(move || {
                 let _ = child.wait();
@@ -216,15 +219,6 @@ pub(super) fn run_dialog(
     });
 }
 
-fn xdg_data_home() -> PathBuf {
-    if let Ok(dir) = std::env::var("XDG_DATA_HOME")
-        && !dir.trim().is_empty()
-    {
-        return PathBuf::from(dir);
-    }
-    crate::platform::paths::home_dir().join(".local").join("share")
-}
-
 fn write_if_changed(path: &Path, bytes: &[u8]) {
     if let Ok(existing) = std::fs::read(path)
         && existing == bytes
@@ -245,12 +239,24 @@ const ICON_64: &[u8] = include_bytes!("../../../assets/icons/br.gt.Files-64.png"
 /// Roda em segundo plano para não atrasar a abertura da janela.
 pub fn install_desktop_integration() {
     std::thread::spawn(|| {
-        let data_home = xdg_data_home();
+        let data_home = crate::platform::paths::xdg_data_home();
         let hicolor = data_home.join("icons").join("hicolor");
-        write_if_changed(&hicolor.join("scalable/apps").join(format!("{APP_ID}.svg")), ICON_SVG);
-        write_if_changed(&hicolor.join("256x256/apps").join(format!("{APP_ID}.png")), ICON_256);
-        write_if_changed(&hicolor.join("128x128/apps").join(format!("{APP_ID}.png")), ICON_128);
-        write_if_changed(&hicolor.join("64x64/apps").join(format!("{APP_ID}.png")), ICON_64);
+        write_if_changed(
+            &hicolor.join("scalable/apps").join(format!("{APP_ID}.svg")),
+            ICON_SVG,
+        );
+        write_if_changed(
+            &hicolor.join("256x256/apps").join(format!("{APP_ID}.png")),
+            ICON_256,
+        );
+        write_if_changed(
+            &hicolor.join("128x128/apps").join(format!("{APP_ID}.png")),
+            ICON_128,
+        );
+        write_if_changed(
+            &hicolor.join("64x64/apps").join(format!("{APP_ID}.png")),
+            ICON_64,
+        );
         if let Ok(exe) = std::env::current_exe() {
             let s = exe.to_string_lossy();
             if s.contains("/deps/") || s.contains("/examples/") || s.contains("/debug/") {
@@ -282,24 +288,15 @@ pub fn install_desktop_integration() {
     });
 }
 
-/// No Wayland nativo o compositor (KWin, Mutter…) NÃO permite ao aplicativo ler nem definir a
-/// posição da própria janela — só o tamanho. Para lembrar X/Y, a janela abre via X11 (XWayland)
-/// sempre que houver um display X. `GT_WAYLAND=1` (ou a opção em Preferências) força Wayland nativo.
-/// O `on_exit` do eframe muda de assinatura com o motor de desenho: com OpenGL (o daqui) ele
-/// recebe o contexto gráfico. Gera o método chamando o método sem argumentos indicado.
-macro_rules! on_exit_hook {
-    ($method:ident) => {
-        fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-            self.$method();
-        }
-    };
+/// O XWayland só é solicitado quando há um display X e o usuário o prefere.
+fn prefer_x11_display(prefer_x11: bool) -> bool {
+    prefer_x11
+        && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+        && !std::env::var("GT_WAYLAND").is_ok_and(|v| v == "1")
 }
-pub(crate) use on_exit_hook;
 
 pub fn event_loop_hook(prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
-    let force_wayland = std::env::var("GT_WAYLAND").is_ok_and(|v| v == "1");
-    let has_x_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-    if force_wayland || !prefer_x11 || !has_x_display {
+    if !prefer_x11_display(prefer_x11) {
         return None;
     }
     Some(Box::new(|builder| {
@@ -310,10 +307,8 @@ pub fn event_loop_hook(prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook>
 
 /// `true` quando a janela está rodando em X11/XWayland (posição pode ser salva/restaurada).
 pub fn running_on_x11(prefer_x11: bool) -> bool {
-    let force_wayland = std::env::var("GT_WAYLAND").is_ok_and(|v| v == "1");
-    let has_x_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-    !has_wayland || (prefer_x11 && has_x_display && !force_wayland)
+    std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty())
+        || prefer_x11_display(prefer_x11)
 }
 
 fn kwinrules_path() -> PathBuf {

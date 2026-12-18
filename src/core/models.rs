@@ -102,6 +102,13 @@ pub struct ExplorerItem {
 }
 
 impl ExplorerItem {
+    pub(crate) fn file_extension(path: &Path) -> String {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_uppercase()
+    }
+
     pub fn from_metadata(full_path: PathBuf, name: String, lstat_meta: &Metadata) -> Self {
         let is_symlink = lstat_meta.file_type().is_symlink();
         let is_directory = if is_symlink {
@@ -112,11 +119,7 @@ impl ExplorerItem {
         let extension = if is_directory {
             String::new()
         } else {
-            Path::new(&name)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_uppercase()
+            Self::file_extension(Path::new(&name))
         };
         let size = if is_directory { 0 } else { lstat_meta.len() };
         Self {
@@ -265,7 +268,12 @@ pub fn sort_items(items: &mut [ExplorerItem], column: SortColumn, ascending: boo
 }
 
 /// Comparador canônico do explorador: pastas sempre no topo, coluna escolhida, desempate por nome.
-pub fn compare_items(a: &ExplorerItem, b: &ExplorerItem, column: SortColumn, ascending: bool) -> Ordering {
+pub fn compare_items(
+    a: &ExplorerItem,
+    b: &ExplorerItem,
+    column: SortColumn,
+    ascending: bool,
+) -> Ordering {
     match b.is_directory.cmp(&a.is_directory) {
         Ordering::Equal => {}
         ord => return ord,
@@ -276,18 +284,26 @@ pub fn compare_items(a: &ExplorerItem, b: &ExplorerItem, column: SortColumn, asc
         SortColumn::Created => a.created.cmp(&b.created),
         SortColumn::Extension => compare_ci(&a.extension, &b.extension),
         SortColumn::Size => a.size.cmp(&b.size),
-        // Sem alocação por comparação (antes: `location()` criava 2 `String` por comparação).
-        SortColumn::Location => compare_ci(
-            &a.full_path.parent().map(|p| p.to_string_lossy()).unwrap_or_default(),
-            &b.full_path.parent().map(|p| p.to_string_lossy()).unwrap_or_default(),
-        ),
+        SortColumn::Location => {
+            let left = a.full_path.parent().unwrap_or(Path::new(""));
+            let right = b.full_path.parent().unwrap_or(Path::new(""));
+            if left.as_os_str() == right.as_os_str() {
+                Ordering::Equal
+            } else {
+                compare_ci(&left.to_string_lossy(), &right.to_string_lossy())
+            }
+        }
     };
     let ordered = if ascending {
         primary
     } else {
         primary.reverse()
     };
-    ordered.then_with(|| compare_ci(&a.name, &b.name))
+    if column == SortColumn::Name {
+        ordered
+    } else {
+        ordered.then_with(|| compare_ci(&a.name, &b.name))
+    }
 }
 
 /// Ordena um vetor de índices sobre `items` (sem mover/clonar os itens).
@@ -303,24 +319,26 @@ pub fn sort_indices(items: &[ExplorerItem], indices: &mut [usize], column: SortC
 }
 
 pub fn compare_ci(left: &str, right: &str) -> Ordering {
-    if left.is_ascii() && right.is_ascii() {
-        return left.bytes().map(|c| c.to_ascii_lowercase())
-            .cmp(right.bytes().map(|c| c.to_ascii_lowercase()))
-            .then_with(|| left.cmp(right));
-    }
-    let mut l_chars = left.chars().flat_map(|c| c.to_lowercase());
-    let mut r_chars = right.chars().flat_map(|c| c.to_lowercase());
-    loop {
-        match (l_chars.next(), r_chars.next()) {
-            (Some(a), Some(b)) => match a.cmp(&b) {
-                Ordering::Equal => continue,
-                ord => return ord,
-            },
-            (None, None) => return left.cmp(right),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
+    // Caminhos quase sempre compartilham um prefixo longo. Ignore bytes iguais
+    // e só decodifique Unicode quando uma diferença exigir a conversão de caixa.
+    for (i, (a, b)) in left.bytes().zip(right.bytes()).enumerate() {
+        if a == b {
+            continue;
+        }
+        if !a.is_ascii() || !b.is_ascii() {
+            let start = left.floor_char_boundary(i);
+            return left[start..]
+                .chars()
+                .flat_map(char::to_lowercase)
+                .cmp(right[start..].chars().flat_map(char::to_lowercase))
+                .then_with(|| left.cmp(right));
+        }
+        let ord = a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase());
+        if ord != Ordering::Equal {
+            return ord;
         }
     }
+    left.len().cmp(&right.len()).then_with(|| left.cmp(right))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -409,30 +427,27 @@ pub fn format_decimal(value: f64, decimals: usize) -> String {
 }
 
 pub fn format_size(size: u64) -> String {
-    const KIB: u64 = 1024;
-    const MIB: u64 = 1024 * 1024;
-    const GIB: u64 = 1024 * 1024 * 1024;
-    if size < KIB {
-        format!("{} B", format_integer(size))
-    } else if size < MIB {
-        format!("{} KB", format_decimal(size as f64 / 1024.0, 1))
-    } else if size < GIB {
-        format!("{} MB", format_decimal(size as f64 / 1_048_576.0, 1))
-    } else {
-        format!("{} GB", format_decimal(size as f64 / 1_073_741_824.0, 2))
-    }
+    format_bytes(size, 1024)
 }
 
 pub fn format_operation_bytes(bytes: u64) -> String {
-    if bytes < 1_000 {
-        format!("{} B", format_integer(bytes))
-    } else if bytes < 1_000_000 {
-        format!("{} KB", format_decimal(bytes as f64 / 1_000.0, 1))
-    } else if bytes < 1_000_000_000 {
-        format!("{} MB", format_decimal(bytes as f64 / 1_000_000.0, 1))
+    format_bytes(bytes, 1000)
+}
+
+fn format_bytes(bytes: u64, base: u64) -> String {
+    let (unit, label, decimals) = if bytes < base {
+        return format!("{} B", format_integer(bytes));
+    } else if bytes < base.pow(2) {
+        (base, "KB", 1)
+    } else if bytes < base.pow(3) {
+        (base.pow(2), "MB", 1)
     } else {
-        format!("{} GB", format_decimal(bytes as f64 / 1_000_000_000.0, 2))
-    }
+        (base.pow(3), "GB", 2)
+    };
+    format!(
+        "{} {label}",
+        format_decimal(bytes as f64 / unit as f64, decimals)
+    )
 }
 
 pub fn format_duration(duration: Duration) -> String {
@@ -460,20 +475,18 @@ pub fn format_elapsed_precise(duration: Duration) -> String {
 }
 
 pub fn format_datetime_short(dt: Option<Timestamp>) -> String {
-    dt.map(|ts| {
-        TimeZone::system()
-            .to_datetime(ts)
-            .strftime("%d/%m/%Y %H:%M")
-            .to_string()
-    })
-    .unwrap_or_else(|| "—".to_string())
+    format_datetime(dt, "%d/%m/%Y %H:%M")
 }
 
 pub fn format_datetime_full(dt: Option<Timestamp>) -> String {
+    format_datetime(dt, "%d/%m/%Y  %H:%M:%S")
+}
+
+fn format_datetime(dt: Option<Timestamp>, format: &str) -> String {
     dt.map(|ts| {
         TimeZone::system()
             .to_datetime(ts)
-            .strftime("%d/%m/%Y  %H:%M:%S")
+            .strftime(format)
             .to_string()
     })
     .unwrap_or_else(|| "—".to_string())
@@ -483,4 +496,27 @@ pub fn system_time_to_local(st: SystemTime) -> ZonedDateTime {
     Timestamp::try_from(st)
         .unwrap_or(Timestamp::UNIX_EPOCH)
         .to_zoned_datetime(TimeZone::system())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn case_order_matches_unicode_reference() {
+        let names = [
+            "", "A", "a", "ab", "Ab", "aB", "aç", "aá", "AÇ", "Aé", "á", "ä", "áa", "áñ", "ÁN",
+            "İ", "i", "i\u{307}", "ß", "💾", "💿", "ς", "Σ", "σ", "ſ", "S",
+        ];
+        for a in names {
+            for b in names {
+                let expected = a
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .cmp(b.chars().flat_map(char::to_lowercase))
+                    .then_with(|| a.cmp(b));
+                assert_eq!(compare_ci(a, b), expected, "{a} vs {b}");
+            }
+        }
+    }
 }

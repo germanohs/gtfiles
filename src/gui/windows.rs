@@ -12,8 +12,7 @@ use super::icons as I;
 use crate::app::folder_stats::{FolderScanState, FolderStatistics, FolderStatisticsService};
 use crate::build_info;
 use crate::core::models::{
-    folder_display_name, format_datetime_full, format_elapsed_precise, format_integer,
-    format_size, ExplorerItem,
+    ExplorerItem, format_datetime_full, format_elapsed_precise, format_integer, format_size,
 };
 use crate::core::network_models::{
     DiscoveredHost, NetworkBookmark, NetworkConnectRequest, NetworkProtocol, NetworkShare,
@@ -94,6 +93,7 @@ pub struct PropertiesWindow {
     cancel: CancelToken,
     workers: usize,
     has_dirs: bool,
+    scan_error: Option<String>,
     /// Propriedades de uma unidade/partição (painel "Este computador"): mostra capacidade,
     /// usado e livre em vez de varrer o disco inteiro.
     volume: Option<VolumeProps>,
@@ -123,6 +123,7 @@ impl PropertiesWindow {
             cancel: CancelToken::new(),
             workers,
             has_dirs,
+            scan_error: None,
             volume: None,
             tab: 0,
             share: None,
@@ -163,6 +164,7 @@ impl PropertiesWindow {
             cancel: CancelToken::new(),
             workers: 0,
             has_dirs: false,
+            scan_error: None,
             volume: Some(VolumeProps { volume, space }),
             tab: 0,
             share: None,
@@ -170,84 +172,56 @@ impl PropertiesWindow {
         }
     }
 
-    /// Varredura multithread de TODAS as pastas selecionadas ao mesmo tempo (uma thread
-    /// coordenadora por raiz, cada uma com N workers); resultados somados ao vivo.
     fn start_scan(&mut self) {
-        let dirs: Vec<PathBuf> = self.items.iter().filter(|i| i.is_directory && !i.is_symlink).map(|i| i.full_path.clone()).collect();
-        let extra_files: u64 = self.items.iter().filter(|i| !i.is_directory).count() as u64;
-        let extra_bytes: u64 = self.items.iter().filter(|i| !i.is_directory).map(|i| i.size).sum();
+        let dirs: Vec<_> = self
+            .items
+            .iter()
+            .filter(|i| i.is_directory && !i.is_symlink)
+            .map(|i| i.full_path.clone())
+            .collect();
+        let extra_files = self.items.iter().filter(|i| !i.is_directory).count() as u64;
+        let extra_bytes: u64 = self
+            .items
+            .iter()
+            .filter(|i| !i.is_directory)
+            .map(|i| i.size)
+            .sum();
         let slot = Arc::clone(&self.stats);
         let cancel = self.cancel.clone();
         let workers = self.workers;
-        std::thread::Builder::new()
+        if let Err(err) = std::thread::Builder::new()
             .name("gt-props".into())
             .spawn(move || {
-                let partials: Arc<Mutex<Vec<Option<FolderStatistics>>>> = Arc::new(Mutex::new(vec![None; dirs.len()]));
-                let merge = {
-                    let partials = Arc::clone(&partials);
-                    let slot = Arc::clone(&slot);
-                    move || {
-                        let parts = partials.lock().unwrap();
-                        let mut acc: Option<FolderStatistics> = None;
-                        for s in parts.iter().flatten() {
-                            match acc.as_mut() {
-                                None => acc = Some(s.clone()),
-                                Some(a) => {
-                                    a.files += s.files;
-                                    a.folders += s.folders;
-                                    a.bytes += s.bytes;
-                                    a.skipped_links += s.skipped_links;
-                                    a.errors += s.errors;
-                                    a.elapsed = a.elapsed.max(s.elapsed);
-                                    if s.state == FolderScanState::Reading {
-                                        a.state = FolderScanState::Reading;
-                                        a.current_folder = s.current_folder.clone();
-                                    }
-                                    if a.error_samples.len() < 12 {
-                                        a.error_samples.extend(s.error_samples.iter().take(12 - a.error_samples.len()).cloned());
-                                    }
-                                }
-                            }
-                        }
-                        if let Some(a) = acc.as_mut()
-                            && parts.iter().any(|p| p.is_none())
-                        {
-                            a.state = FolderScanState::Reading;
-                        }
-                        if let Some(mut a) = acc {
-                            a.files += extra_files;
-                            a.bytes += extra_bytes;
-                            *slot.lock().unwrap() = Some(a);
-                        }
-                    }
-                };
-                std::thread::scope(|s| {
-                    for (i, dir) in dirs.iter().enumerate() {
-                        let partials = Arc::clone(&partials);
-                        let merge = merge.clone();
-                        let cancel = cancel.clone();
-                        s.spawn(move || {
-                            let partials2 = Arc::clone(&partials);
-                            let merge2 = merge.clone();
-                            let res = FolderStatisticsService::scan(dir, workers, cancel, 1, Some(move |st: FolderStatistics| {
-                                partials2.lock().unwrap()[i] = Some(st);
-                                merge2();
-                            }));
-                            partials.lock().unwrap()[i] = Some(res);
-                            merge();
-                        });
-                    }
-                });
+                FolderStatisticsService::scan_roots(
+                    dirs,
+                    workers,
+                    cancel,
+                    1,
+                    Some(move |mut stats: FolderStatistics| {
+                        stats.files += extra_files;
+                        stats.bytes += extra_bytes;
+                        *slot.lock().unwrap() = Some(stats);
+                    }),
+                );
             })
-            .ok();
+        {
+            self.scan_error = Some(tf!(
+                "Falha ao calcular o tamanho das pastas: {err}",
+                "Failed to calculate folder sizes: {err}"
+            ));
+        }
     }
 
     pub fn is_running(&self) -> bool {
         self.has_dirs
+            && self.scan_error.is_none()
             && self
                 .stats
                 .lock()
-                .map(|s| s.as_ref().is_none_or(|st| st.state == FolderScanState::Reading))
+                .map(|s| {
+                    s.as_ref()
+                        .is_none_or(|st| st.state == FolderScanState::Reading)
+                })
                 .unwrap_or(false)
     }
 
@@ -328,8 +302,12 @@ impl PropertiesWindow {
                             self.items.iter().filter(|i| !i.is_directory).map(|i| i.size).sum(),
                         ),
                     };
-                    fluent::kv_row(ui, t!("Tamanho", "Size"), &format!("{}  ({} bytes)", format_size(bytes), format_integer(bytes)));
-                    if self.has_dirs {
+                    if let Some(error) = &self.scan_error {
+                        ui.colored_label(p.caution, error);
+                    } else {
+                        fluent::kv_row(ui, t!("Tamanho", "Size"), &format!("{}  ({} bytes)", format_size(bytes), format_integer(bytes)));
+                    }
+                    if self.has_dirs && self.scan_error.is_none() {
                         fluent::kv_row(ui, t!("Conteúdo", "Contents"), &tf!("{} arquivos · {} pastas", "{} files · {} folders", format_integer(files), format_integer(folders)));
                     }
                     if self.items.len() == 1 {
@@ -349,7 +327,7 @@ impl PropertiesWindow {
                         }
                     }
                 });
-                if self.has_dirs {
+                if self.has_dirs && self.scan_error.is_none() {
                     ui.add_space(10.0);
                     fluent::card_frame().show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -373,7 +351,7 @@ impl PropertiesWindow {
                             let rate = (s.files + s.folders) as f64 / secs;
                             fluent::kv_row(ui, t!("Tempo", "Time"), &format_elapsed_precise(s.elapsed));
                             fluent::kv_row(ui, t!("Velocidade", "Speed"), &tf!("{} itens/s", "{} items/s", format_integer(rate as u64)));
-                            fluent::kv_row(ui, "Threads", &tf!("{} workers por pasta", "{} workers per folder", self.workers));
+                            fluent::kv_row(ui, "Threads", &tf!("até {} workers", "up to {} workers", self.workers));
                             if s.skipped_links > 0 {
                                 fluent::kv_row(ui, t!("Links ignorados", "Links skipped"), &format_integer(s.skipped_links));
                             }
@@ -671,6 +649,8 @@ impl PrefsDraft {
 
 // ═════════════════════════════ Rede ═════════════════════════════
 
+type ShareList = Result<Vec<NetworkShare>, String>;
+
 pub struct NetworkForm {
     pub name: String,
     pub protocol: NetworkProtocol,
@@ -685,7 +665,7 @@ pub struct NetworkForm {
     pub error: Option<String>,
     discovery: Arc<Mutex<Option<Vec<DiscoveredHost>>>>,
     discovering: bool,
-    shares: Arc<Mutex<Option<Result<Vec<NetworkShare>, String>>>>,
+    shares: Arc<Mutex<Option<ShareList>>>,
     listing: bool,
 }
 
@@ -987,9 +967,4 @@ impl GtApp {
             self.network = None;
         }
     }
-}
-
-#[allow(dead_code)]
-fn _keep(_: &str) -> String {
-    folder_display_name(std::path::Path::new(""))
 }

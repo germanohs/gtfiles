@@ -43,3 +43,32 @@ pub enum PdfExtractError {
     NotSupported(String),
     Io(std::io::Error),
 }
+
+/// Nível de acesso de um usuário (letra da ACL do usershare).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareAccess {
+    /// Sem entrada na ACL.
+    None,
+    Read,
+    Full,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserShare {
+    pub name: String,
+    pub path: PathBuf,
+    pub comment: String,
+    /// (principal sem o domínio, acesso). "Everyone" = todos.
+    pub acl: Vec<(String, ShareAccess)>,
+    pub guest_ok: bool,
+}
+
+/// Uma pasta que precisa de permissão extra para "outros" (convidados e outros usuários).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionIssue {
+    pub path: PathBuf,
+    /// Bits que faltam para "outros" (0o1 = entrar, 0o4 = ler).
+    pub missing: u32,
+    pub owned_by_me: bool,
+}

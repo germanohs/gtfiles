@@ -8,7 +8,22 @@ use super::app::GtApp;
 use super::icons as I;
 use super::modals::Modal;
 use super::windows::NetworkForm;
-use crate::core::models::{format_size, IconKind};
+use crate::core::models::{IconKind, format_size};
+
+fn paint_row_background(ui: &egui::Ui, rect: Rect, active: bool, hovered: bool, fill: Color32) {
+    if active || hovered {
+        ui.painter()
+            .rect_filled(rect, fluent::cr(fluent::RADIUS_CONTROL), fill);
+    }
+    if active {
+        let bar = Rect::from_center_size(
+            Pos2::new(rect.left() + 1.5, rect.center().y),
+            Vec2::new(3.0, 16.0),
+        );
+        ui.painter()
+            .rect_filled(bar, fluent::cr(2), fluent::accent().fill);
+    }
+}
 
 impl GtApp {
     fn sidebar_row(
@@ -25,18 +40,7 @@ impl GtApp {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
         if ui.is_rect_visible(rect) {
             // NavigationView Fluent: item selecionado = preenchimento sutil + pílula de acento 3×16.
-            let bg = if active {
-                p.subtle
-            } else if resp.hovered() {
-                p.subtle
-            } else {
-                Color32::TRANSPARENT
-            };
-            ui.painter().rect_filled(rect, fluent::cr(fluent::RADIUS_CONTROL), bg);
-            if active {
-                let bar = Rect::from_center_size(Pos2::new(rect.left() + 1.5, rect.center().y), Vec2::new(3.0, 16.0));
-                ui.painter().rect_filled(bar, fluent::cr(2), fluent::accent().fill);
-            }
+            paint_row_background(ui, rect, active, resp.hovered(), p.subtle);
             ui.painter().text(
                 Pos2::new(rect.left() + 18.0, rect.center().y),
                 Align2::CENTER_CENTER,
@@ -166,18 +170,7 @@ impl GtApp {
         let indent = 6.0 + depth as f32 * 14.0;
         let active = path == current;
         if ui.is_rect_visible(rect) {
-            let bg = if active {
-                p.subtle
-            } else if resp.hovered() {
-                p.subtle
-            } else {
-                Color32::TRANSPARENT
-            };
-            ui.painter().rect_filled(rect, fluent::cr(fluent::RADIUS_CONTROL), bg);
-            if active {
-                let bar = Rect::from_center_size(Pos2::new(rect.left() + 1.5, rect.center().y), Vec2::new(3.0, 16.0));
-                ui.painter().rect_filled(bar, fluent::cr(2), fluent::accent().fill);
-            }
+            paint_row_background(ui, rect, active, resp.hovered(), p.subtle);
             let has_kids = self.tree_children.get(path).is_none_or(|c| !c.is_empty());
             if has_kids {
                 ui.painter().text(
@@ -444,7 +437,7 @@ impl GtApp {
     }
 
     fn path_context_menu(&mut self, r: &egui::Response, path: &Path) {
-        fluent::context_menu(&r, |ui| {
+        fluent::context_menu(r, |ui| {
             if fluent::menu_item(ui, Some(I::SCISSORS), shortcut!("Recortar", "Cut", "X"), "").clicked() {
                 self.put_paths_on_clipboard(vec![path.to_path_buf()], true);
                 ui.close();

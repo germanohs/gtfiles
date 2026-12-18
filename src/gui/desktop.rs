@@ -17,13 +17,42 @@ mod windows;
 use windows as os;
 
 pub use os::{
-    clipboard_copy_paths, clipboard_read_files, create_kwin_rule, event_loop_hook,
-    EGUI_CLIPBOARD_KEYS, install_desktop_integration, is_kde, kwin_rule_state, running_on_x11,
+    EGUI_CLIPBOARD_KEYS, clipboard_copy_paths, clipboard_read_files, install_desktop_integration,
 };
-
 #[cfg(windows)]
 pub use os::drag_out_of_window;
-pub(crate) use os::on_exit_hook;
+#[cfg(target_os = "linux")]
+pub use os::{create_kwin_rule, event_loop_hook, is_kde, kwin_rule_state, running_on_x11};
+
+#[cfg(not(target_os = "linux"))]
+pub fn event_loop_hook(_prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
+    None
+}
+
+/// No Windows a própria janela pode definir a posição, como no X11.
+#[cfg(not(target_os = "linux"))]
+pub fn running_on_x11(_prefer_x11: bool) -> bool {
+    cfg!(windows)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn kwin_rule_state() -> KwinRule {
+    KwinRule::Missing
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn is_kde() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn create_kwin_rule(_title_prefix: &str, _x: i32, _y: i32) -> Result<bool, String> {
+    Err(t!(
+        "Esta opção usa as regras de janela do KDE Plasma.",
+        "This option uses KDE Plasma window rules."
+    )
+    .into())
+}
 
 pub const APP_ID: &str = "br.gt.Files";
 

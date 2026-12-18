@@ -50,7 +50,7 @@ fn move_replace_merges_folders_then_removes_source() {
     fs::create_dir_all(dest.join("pasta")).unwrap();
     fs::write(dest.join("pasta/a.txt"), b"velho").unwrap();
     fs::write(dest.join("pasta/c.txt"), b"fica").unwrap();
-    let res = mv(&[src.clone()], &dest, CopyConflictMode::Replace);
+    let res = mv(std::slice::from_ref(&src), &dest, CopyConflictMode::Replace);
     assert!(res.errors.is_empty(), "{:?}", res.errors);
     assert!(!src.exists());
     assert_eq!(fs::read(dest.join("pasta/a.txt")).unwrap(), b"novo");
@@ -63,10 +63,18 @@ fn move_into_itself_or_same_folder_is_refused() {
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("pasta");
     fs::create_dir_all(src.join("dentro")).unwrap();
-    let res = mv(&[src.clone()], &src.join("dentro"), CopyConflictMode::Rename);
+    let res = mv(
+        std::slice::from_ref(&src),
+        &src.join("dentro"),
+        CopyConflictMode::Rename,
+    );
     assert!(!res.errors.is_empty());
     assert!(src.exists());
-    let res = mv(&[src.clone()], tmp.path(), CopyConflictMode::Rename);
+    let res = mv(
+        std::slice::from_ref(&src),
+        tmp.path(),
+        CopyConflictMode::Rename,
+    );
     assert!(!res.errors.is_empty());
     assert!(src.exists());
 }

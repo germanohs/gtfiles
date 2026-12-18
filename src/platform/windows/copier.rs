@@ -11,10 +11,11 @@
 //! o nome temporário + renomear pelo identificador.
 use crate::core::file_snapshot::FileSnapshot;
 use crate::core::operation_progress::CancelToken;
+pub use crate::platform::files::cancelled_error;
 use crate::platform::windows::fs_ops::{to_wide_long_path, to_wide_null, windows_filetime_to_unix};
 use crate::platform::windows::nt;
 use std::cell::Cell;
-use std::ffi::{c_void, OsStr};
+use std::ffi::{OsStr, c_void};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
@@ -69,10 +70,7 @@ pub type LinuxNativeCopier = WindowsNativeCopier;
 /// Copiador nativo do Windows (uma instância por thread).
 pub struct WindowsNativeCopier {
     buffer: Vec<u8>,
-    /// Pasta de destino do arquivo anterior, ainda aberta: o próximo arquivo da mesma pasta não
-    /// abre a pasta de novo.
-    dest_dir: Option<File>,
-    dest_dir_path: PathBuf,
+    pub(in crate::platform) dest_dir: crate::platform::files::DestinationDir,
     /// O sistema de arquivos do destino sabe retirar o "apagar ao fechar"? `None`: ainda não se
     /// sabe (um arquivo vazio à parte descobre). Um copiador serve a um destino só.
     direct: Option<bool>,
@@ -119,53 +117,20 @@ fn create_in(dir: &File, name: &[u16], len: u64, share: u32, options: u32) -> io
 
 impl WindowsNativeCopier {
     pub fn new() -> Self {
-        Self { buffer: vec![0u8; BUF_SIZE], dest_dir: None, dest_dir_path: PathBuf::new(), direct: None, streams: vec![0u64; 128], big: Vec::new() }
+        Self {
+            buffer: vec![0u8; BUF_SIZE],
+            dest_dir: Default::default(),
+            direct: None,
+            streams: vec![0u64; 128],
+            big: Vec::new(),
+        }
     }
 
     pub fn tmpfile_enabled(&self) -> bool {
         true
     }
 
-    /// A pasta de destino guardada por [`Self::keep_dest_dir`], se for `parent`.
-    pub fn take_dest_dir(&mut self, parent: &Path) -> Option<File> {
-        if self.dest_dir.is_some() && self.dest_dir_path.as_os_str() == parent.as_os_str() {
-            self.dest_dir.take()
-        } else {
-            None
-        }
-    }
-
-    pub fn keep_dest_dir(&mut self, parent: &Path, dir: File) {
-        if self.dest_dir_path.as_os_str() != parent.as_os_str() {
-            self.dest_dir_path.clear();
-            self.dest_dir_path.push(parent);
-        }
-        self.dest_dir = Some(dir);
-    }
-
-    /// Copia `src_file` para o arquivo novo `dst_path`, que não pode existir.
-    pub fn copy_to_new_file<F>(
-        &mut self,
-        src_file: &mut File,
-        src_meta: &FileSnapshot,
-        dst_path: &Path,
-        cancel: &CancelToken,
-        on_written: &mut F,
-    ) -> Result<bool, io::Error>
-    where
-        F: FnMut(u64) -> Result<(), io::Error>,
-    {
-        if cancel.is_cancelled() {
-            return Err(cancelled_error());
-        }
-        let mut dst_file = OpenOptions::new().write(true).create_new(true).open(dst_path)?;
-        // Reserva o tamanho final de uma vez (menos fragmentação); se não der, a cópia segue igual.
-        let _ = dst_file.set_len(src_meta.len);
-        self.fill(src_file, src_meta, &mut dst_file, cancel, on_written)?;
-        Ok(true)
-    }
-
-    /// A mesma cópia, para um arquivo criado dentro de `dir` (aberta por `open_dir_no_symlinks`)
+    /// Copia para um arquivo criado dentro de `dir` (aberta por `open_dir_no_symlinks`)
     /// que só passa a valer com `publish_tmpfile`. `AlreadyExists`: o nome `name` já está em uso e
     /// nada foi tocado. `Ok(None)`: não deu para criar o arquivo por aqui e nada foi feito; o
     /// caminho comum tenta e dá a mensagem certa.
@@ -225,7 +190,7 @@ impl WindowsNativeCopier {
     }
 
     /// Conteúdo, datas e atributos de `src_file` para o arquivo novo e vazio `dst_file`.
-    fn fill<F>(
+    pub(in crate::platform) fn fill<F>(
         &mut self,
         src_file: &mut File,
         src_meta: &FileSnapshot,
@@ -236,27 +201,14 @@ impl WindowsNativeCopier {
     where
         F: FnMut(u64) -> Result<(), io::Error>,
     {
-        let mut total = 0u64;
-        while total < src_meta.len {
-            if cancel.is_cancelled() {
-                return Err(cancelled_error());
-            }
-            let want = (src_meta.len - total).min(self.buffer.len() as u64) as usize;
-            let read = match src_file.read(&mut self.buffer[..want]) {
-                Ok(0) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        t!("O arquivo foi truncado durante a cópia.", "The file was truncated during the copy."),
-                    ));
-                }
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e),
-            };
-            dst_file.write_all(&self.buffer[..read])?;
-            total += read as u64;
-            on_written(read as u64)?;
-        }
+        crate::platform::files::copy_buffered(
+            src_file,
+            dst_file,
+            src_meta.len,
+            &mut self.buffer,
+            cancel,
+            on_written,
+        )?;
         self.finish(src_file, src_meta, dst_file, cancel)
     }
 
@@ -722,10 +674,6 @@ pub fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
 /// Segundos e nanossegundos desde 1970 para unidades de 100 ns desde 1601.
 fn unix_to_filetime(secs: i64, nsecs: i64) -> i64 {
     secs.saturating_mul(10_000_000).saturating_add(nsecs / 100).saturating_add(EPOCH_DIFF_100NS).max(1)
-}
-
-pub fn cancelled_error() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, t!("Operação cancelada.", "Operation canceled."))
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use crate::{
     content_reader::{ContentReadError, ResolvedEncoding, binary_file_error, resolve_encoding},
     models::ContentSearchSummary,
     operation_progress::CancelToken,
-    search_query::{CompiledSearchQuery, ContentEncoding},
+    search_query::{CompiledSearchQuery, ContentEncoding, MAX_PREVIEW_LINES},
 };
 use regex_syntax::hir::{Class, Hir, HirKind};
 use std::{fs::File, io::Read, path::Path};
@@ -17,11 +17,9 @@ pub fn line_local(pattern: &str, case: bool) -> bool {
                     .iter()
                     .any(|v| r.start() <= *v && *v <= r.end())
             }),
-            HirKind::Class(Class::Bytes(c)) => !c.iter().any(|r| {
-                [b'\r', b'\n']
-                    .iter()
-                    .any(|v| r.start() <= *v && *v <= r.end())
-            }),
+            HirKind::Class(Class::Bytes(c)) => !c
+                .iter()
+                .any(|r| b"\r\n".iter().any(|v| r.start() <= *v && *v <= r.end())),
             HirKind::Look(_) => false,
             _ => h.kind().subs().iter().all(safe),
         }
@@ -39,9 +37,10 @@ pub fn scan(
     encoding: ContentEncoding,
     query: &CompiledSearchQuery,
     cancel: &CancelToken,
+    buf: &mut Vec<u8>,
 ) -> Result<Option<ContentSearchSummary>, ContentReadError> {
     let mut f = File::open(path)?;
-    let mut buf = vec![0; 256 * 1024];
+    buf.resize(256 * 1024, 0);
     let mut used = 0;
     let mut line = 0;
     let mut chars = 0;
@@ -86,22 +85,23 @@ pub fn scan(
         let (nc, ctrl) = crate::binary_filter::count_disallowed_utf8_controls(text);
         chars += nc;
         controls += ctrl;
-        if query.matches_content(text)
-            && let Some(mut summary) = query.extract_content_preview(text)
-        {
+        if let Some(mut summary) = query.preview_if_matched(text) {
             result.matching_lines += summary.matching_lines;
             for item in &mut summary.lines {
                 item.line_number += line;
             }
-            result.preview_truncated |=
-                summary.preview_truncated || summary.lines.len() + result.lines.len() > 200;
-            result
-                .lines
-                .extend(summary.lines.into_iter().take(200 - result.lines.len()));
+            result.preview_truncated |= summary.preview_truncated
+                || summary.lines.len() + result.lines.len() > MAX_PREVIEW_LINES;
+            result.lines.extend(
+                summary
+                    .lines
+                    .into_iter()
+                    .take(MAX_PREVIEW_LINES - result.lines.len()),
+            );
         }
         line += memchr::memchr_iter(b'\n', text.as_bytes()).count() as u64;
         for i in memchr::memchr_iter(b'\r', text.as_bytes()) {
-            if buf.get(i + 1) != Some(&b'\n') {
+            if text.as_bytes().get(i + 1) != Some(&b'\n') {
                 line += 1
             }
         }

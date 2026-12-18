@@ -52,11 +52,15 @@ fn decode_png(bytes: &[u8]) -> Option<egui::IconData> {
     let rgba = match info.color_type {
         png::ColorType::Rgba => raw.to_vec(),
         png::ColorType::Rgb => raw
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[1], c[2], 255])
             .collect(),
         png::ColorType::GrayscaleAlpha => raw
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[0], c[0], c[1]])
             .collect(),
         png::ColorType::Grayscale => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
@@ -70,19 +74,16 @@ fn decode_png(bytes: &[u8]) -> Option<egui::IconData> {
 }
 
 pub(crate) fn app_icon() -> Arc<egui::IconData> {
-    Arc::new(decode_png(desktop::ICON_128).unwrap_or_default())
+    static ICON: std::sync::OnceLock<Arc<egui::IconData>> = std::sync::OnceLock::new();
+    Arc::clone(ICON.get_or_init(|| Arc::new(decode_png(desktop::ICON_128).unwrap_or_default())))
 }
 
 /// Ponto de entrada da interface.
 pub fn run() -> eframe::Result {
     desktop::install_desktop_integration();
-    let settings = crate::app::settings_store::load_settings();
+    let (settings, config_path) = crate::app::settings_store::load_with_path();
     crate::i18n::set(settings.language.lang());
-    let title = format!(
-        "{} · {}",
-        build_info::APP_NAME,
-        build_info::version_line()
-    );
+    let title = format!("{} · {}", build_info::APP_NAME, build_info::version_line());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(title)
         .with_app_id(desktop::APP_ID)
@@ -106,10 +107,11 @@ pub fn run() -> eframe::Result {
         event_loop_builder: desktop::event_loop_hook(settings.window_use_x11),
         ..Default::default()
     };
+    let state = crate::app::state::AppState::with_settings((settings, config_path));
     eframe::run_native(
         build_info::APP_NAME,
         options,
-        Box::new(|cc| Ok(Box::new(GtApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(GtApp::from_state(cc, state)))),
     )
 }
 

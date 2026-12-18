@@ -1,6 +1,5 @@
 use crate::core::operation_progress::CancelToken;
-use crate::core::paths::{is_same_or_child, normalize_lexical};
-use std::collections::HashSet;
+use crate::core::paths::{RootSet, normalize_lexical, sorted_selection, validate_operation_paths};
 use std::env;
 use std::fs;
 use std::io::{self, Read};
@@ -211,36 +210,11 @@ impl SevenZipIntegration {
         safe_name(&stem)
     }
 
-    pub fn suggest_archive_path(selection: &[PathBuf], format: CompressionFormat) -> io::Result<PathBuf> {
-        let (common, paths, dirs) = normalize_compression_selection(selection)?;
-        let base_name = if paths.len() == 1 {
-            if dirs.contains(&paths[0]) {
-                paths[0]
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
-            } else {
-                paths[0]
-                    .file_stem()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
-            }
-        } else {
-            common
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
-        };
-        let clean = safe_name(&base_name);
-        let ext = format.extension();
-        let mut destination = common.join(format!("{clean}.{ext}"));
-        let mut idx = 2u32;
-        while fs::symlink_metadata(&destination).is_ok() {
-            destination = common.join(format!("{clean} ({idx}).{ext}"));
-            idx += 1;
-        }
-        Ok(destination)
+    pub fn suggest_archive_path(
+        selection: &[PathBuf],
+        format: CompressionFormat,
+    ) -> io::Result<PathBuf> {
+        Ok(normalize_compression_selection(selection)?.suggest_path(format))
     }
 
     pub fn prepare_extraction(
@@ -324,7 +298,7 @@ impl SevenZipIntegration {
             Some(e) => e,
             None => Self::find_executable()?,
         };
-        let (common, paths, dirs) = normalize_compression_selection(selection)?;
+        let selection = normalize_compression_selection(selection)?;
 
         let destination = if let Some(ref custom) = options.archive_name {
             let trimmed = custom.trim();
@@ -340,37 +314,11 @@ impl SevenZipIntegration {
             } else {
                 format!("{trimmed}.{ext}")
             };
-            common.join(file_name)
+            selection.common.join(file_name)
         } else {
-            let name = if paths.len() == 1 {
-                if dirs.contains(&paths[0]) {
-                    paths[0]
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
-                } else {
-                    paths[0]
-                        .file_stem()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
-                }
-            } else {
-                common
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| t!("Arquivos", "Files").to_string())
-            };
-            let clean = safe_name(&name);
-            let ext = options.format.extension();
-            let mut dest = common.join(format!("{clean}.{ext}"));
-            let mut index = 2u32;
-            while fs::symlink_metadata(&dest).is_ok() {
-                dest = common.join(format!("{clean} ({index}).{ext}"));
-                index += 1;
-            }
-            dest
+            selection.suggest_path(options.format)
         };
+        let CompressionSelection { common, paths, .. } = selection;
 
         let temp_dir = env::temp_dir().join(format!("GTFiles-7zip-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&temp_dir)?;
@@ -420,26 +368,46 @@ impl SevenZipIntegration {
     }
 }
 
-fn normalize_compression_selection(
-    selection: &[PathBuf],
-) -> io::Result<(PathBuf, Vec<PathBuf>, HashSet<PathBuf>)> {
-    let mut seen = HashSet::new();
-    let mut sorted: Vec<PathBuf> = selection
-        .iter()
-        .map(|p| normalize_lexical(p))
-        .filter(|p| seen.insert(p.clone()))
-        .collect();
-    sorted.sort_by_key(|p| p.as_os_str().len());
+struct CompressionSelection {
+    common: PathBuf,
+    paths: Vec<PathBuf>,
+    single_dir: bool,
+}
 
+impl CompressionSelection {
+    fn suggest_path(&self, format: CompressionFormat) -> PathBuf {
+        let base = match self.paths.as_slice() {
+            [path] if self.single_dir => path.file_name(),
+            [path] => path.file_stem(),
+            _ => self.common.file_name(),
+        };
+        let clean = safe_name(&base.unwrap_or_default().to_string_lossy());
+        let ext = format.extension();
+        let mut destination = self.common.join(format!("{clean}.{ext}"));
+        let mut index = 2u32;
+        while fs::symlink_metadata(&destination).is_ok() {
+            destination = self.common.join(format!("{clean} ({index}).{ext}"));
+            index += 1;
+        }
+        destination
+    }
+}
+
+fn normalize_compression_selection(selection: &[PathBuf]) -> io::Result<CompressionSelection> {
+    validate_operation_paths(selection, None)
+        .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
     let mut paths = Vec::new();
-    let mut dirs: HashSet<PathBuf> = HashSet::new();
-    for path in sorted {
-        if dirs.iter().any(|d| is_same_or_child(&path, d.as_path())) {
+    let mut dirs = RootSet::default();
+    let mut seen = std::collections::HashSet::new();
+    let mut single_dir = false;
+    for path in sorted_selection(selection) {
+        if dirs.covers(&path) || !seen.insert(path.clone()) {
             continue;
         }
         let meta = fs::symlink_metadata(&path)?;
         if meta.is_dir() {
-            dirs.insert(path.clone());
+            dirs.insert(&path);
+            single_dir = true;
         }
         paths.push(path);
     }
@@ -447,7 +415,10 @@ fn normalize_compression_selection(
     if paths.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            t!("Selecione os arquivos ou pastas que deseja compactar.", "Select the files or folders you want to compress."),
+            t!(
+                "Selecione os arquivos ou pastas que deseja compactar.",
+                "Select the files or folders you want to compress."
+            ),
         ));
     }
 
@@ -456,7 +427,10 @@ fn normalize_compression_selection(
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                t!("Selecione uma pasta dentro do sistema de arquivos para compactar.", "Select a folder inside the file system to compress."),
+                t!(
+                    "Selecione uma pasta dentro do sistema de arquivos para compactar.",
+                    "Select a folder inside the file system to compress."
+                ),
             )
         })?
         .to_path_buf();
@@ -468,14 +442,21 @@ fn normalize_compression_selection(
                 .ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        t!("Não foi possível determinar uma pasta comum para compactar a seleção.", "Could not determine a common folder to compress the selection."),
+                        t!(
+                            "Não foi possível determinar uma pasta comum para compactar a seleção.",
+                            "Could not determine a common folder to compress the selection."
+                        ),
                     )
                 })?
                 .to_path_buf();
         }
     }
 
-    Ok((common, paths, dirs))
+    Ok(CompressionSelection {
+        common,
+        single_dir: paths.len() == 1 && single_dir,
+        paths,
+    })
 }
 
 fn safe_name(name: &str) -> String {

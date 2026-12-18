@@ -4,9 +4,7 @@ pub mod elevation;
 pub mod fs_ops;
 pub mod network;
 pub mod paths;
-#[path = "../samba_unavailable.rs"]
-pub mod samba;
+pub use super::samba_unavailable as samba;
 pub mod storage;
-#[path = "../unix_tools.rs"]
-pub mod tools;
+pub use super::tools;
 pub mod watch;

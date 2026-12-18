@@ -8,19 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub use super::samba_setup::{run_setup, setup_problems};
+pub use crate::platform::types::{PermissionIssue, ShareAccess, UserShare};
 
 /// A aba "Compartilhar" das propriedades existe neste sistema.
 pub const AVAILABLE: bool = true;
-
-/// Nível de acesso de um usuário (letra da ACL do usershare).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShareAccess {
-    /// Sem entrada na ACL.
-    None,
-    Read,
-    Full,
-    Deny,
-}
 
 impl ShareAccess {
     pub fn letter(self) -> Option<char> {
@@ -40,16 +31,6 @@ impl ShareAccess {
             _ => None,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserShare {
-    pub name: String,
-    pub path: PathBuf,
-    pub comment: String,
-    /// (principal sem o domínio, acesso). "Everyone" = todos.
-    pub acl: Vec<(String, ShareAccess)>,
-    pub guest_ok: bool,
 }
 
 /// Interpreta a saída de `net usershare info` (um ou vários blocos `[nome]`).
@@ -200,15 +181,6 @@ pub fn current_user() -> String {
             })
             .unwrap_or_default()
     })
-}
-
-/// Uma pasta que precisa de permissão extra para "outros" (convidados e outros usuários).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PermissionIssue {
-    pub path: PathBuf,
-    /// Bits que faltam para "outros" (0o1 = entrar, 0o4 = ler).
-    pub missing: u32,
-    pub owned_by_me: bool,
 }
 
 /// Como o Dolphin: a pasta precisa de `o+rx` e cada pasta acima dela de `o+x`.

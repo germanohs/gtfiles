@@ -110,7 +110,7 @@ pub enum UiEvent {
     DirectoryPreview { version: u64, items: Vec<ExplorerItem> },
     DirectoryLoaded {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        watch: Option<super::dir_cache::Watch>,
+        watch: Option<super::directory::Watch>,
         prepared: (Vec<usize>, (SortColumn, bool), String),
         version: u64,
         items: Vec<ExplorerItem>,
@@ -203,6 +203,7 @@ pub enum UiEvent {
 /// 100% UI-agnostic application state (egui frontend in v4; any future frontend).
 pub struct AppState {
     pub settings: ExplorerSettings,
+    pub config_path: PathBuf,
     pub current_path: PathBuf,
     pub back_stack: Vec<PathBuf>,
     pub forward_stack: Vec<PathBuf>,
@@ -260,7 +261,10 @@ impl Default for AppState {
 
 impl AppState {
     pub fn new() -> Self {
-        let settings = settings_store::load_settings();
+        Self::with_settings(settings_store::load_with_path())
+    }
+
+    pub(crate) fn with_settings((settings, config_path): (ExplorerSettings, PathBuf)) -> Self {
         let home = crate::platform::paths::home_dir();
         let places = crate::platform::paths::default_places();
         let mut favorites = Vec::new();
@@ -291,6 +295,7 @@ impl AppState {
 
         Self {
             settings,
+            config_path,
             current_path: home,
             back_stack: Vec::new(),
             forward_stack: Vec::new(),
@@ -489,36 +494,62 @@ impl AppState {
     }
 
     pub fn save_settings(&mut self) {
-        if let Err(err) = settings_store::save_settings(&mut self.settings) {
-            self.status = tf!("Não foi possível salvar preferências: {err}", "Could not save preferences: {err}");
+        match settings_store::save_with_path(&mut self.settings) {
+            Ok(path) => self.config_path = path,
+            Err(err) => {
+                self.status = tf!(
+                    "Não foi possível salvar preferências: {err}",
+                    "Could not save preferences: {err}"
+                )
+            }
         }
     }
 
-    pub fn recompute_visible(&mut self) {
-        let show_all = self.active_search_request.is_some()
-            || (self.settings.search_subfolders && !self.search_text.trim().is_empty());
-        let n = self.all_items.len();
-        self.visible = if show_all {
-            (0..n).collect()
-        } else if n > 50_000 {
-            use rayon::prelude::*;
-            let matcher = &self.simple_matcher;
-            (0..n)
+    pub(super) fn prepare_visible(
+        items: &[ExplorerItem],
+        matcher: Option<&FileSearchMatcher>,
+        order: (SortColumn, bool),
+    ) -> Vec<usize> {
+        use rayon::prelude::*;
+        let indices = 0..items.len();
+        let mut visible: Vec<_> = match matcher {
+            None => indices.collect(),
+            Some(m) if items.len() > 50_000 => indices
                 .into_par_iter()
-                .filter(|&i| matcher.matches(&self.all_items[i].name))
-                .collect()
-        } else {
-            (0..n)
-                .filter(|&i| self.simple_matcher.matches(&self.all_items[i].name))
-                .collect()
+                .filter(|&i| m.matches(&items[i].name))
+                .collect(),
+            Some(m) => indices.filter(|&i| m.matches(&items[i].name)).collect(),
         };
-        crate::core::models::sort_indices(
+        crate::core::models::sort_indices(items, &mut visible, order.0, order.1);
+        visible
+    }
+
+    pub fn recompute_visible(&mut self) {
+        let filter = self.active_search_request.is_none()
+            && !self.settings.search_subfolders
+            && !self.search_text.trim().is_empty();
+        self.visible = Self::prepare_visible(
             &self.all_items,
-            &mut self.visible,
-            self.sort_column,
-            self.sort_ascending,
+            filter.then_some(&self.simple_matcher),
+            (self.sort_column, self.sort_ascending),
         );
         self.update_counts();
+    }
+
+    pub(super) fn apply_visible(
+        &mut self,
+        visible: Vec<usize>,
+        order: (SortColumn, bool),
+        filter: Option<&str>,
+    ) {
+        if (self.sort_column, self.sort_ascending) == order
+            && filter.is_none_or(|f| f == self.search_text)
+        {
+            self.visible = visible;
+            self.update_counts();
+        } else {
+            self.recompute_visible();
+        }
     }
 
     pub(super) fn update_counts(&mut self) {

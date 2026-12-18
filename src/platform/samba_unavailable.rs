@@ -1,32 +1,10 @@
 //! Compartilhamento Samba: só existe no Linux.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Não existe aqui: a interface nem mostra a aba "Compartilhar".
 pub const AVAILABLE: bool = false;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShareAccess {
-    None,
-    Read,
-    Full,
-    Deny,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserShare {
-    pub name: String,
-    pub path: PathBuf,
-    pub comment: String,
-    pub acl: Vec<(String, ShareAccess)>,
-    pub guest_ok: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PermissionIssue {
-    pub path: PathBuf,
-    pub missing: u32,
-    pub owned_by_me: bool,
-}
+pub use crate::platform::types::{PermissionIssue, ShareAccess, UserShare};
 
 fn na() -> &'static str {
     t!("Compartilhamento Samba disponível só no Linux.", "Samba sharing is only available on Linux.")

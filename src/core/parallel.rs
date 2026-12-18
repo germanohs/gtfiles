@@ -11,7 +11,7 @@ use crate::core::operation_progress::CancelToken;
 use std::fs::{self, DirEntry, FileType};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
 /// Limite superior de threads de E/S configuráveis (scanners/workers).
@@ -36,16 +36,18 @@ static ACTIVE_JOBS: AtomicUsize = AtomicUsize::new(0);
 pub(crate) struct IoJob;
 impl IoJob {
     pub fn start() -> Self {
-        ACTIVE_JOBS.fetch_add(1,Ordering::Relaxed);
+        ACTIVE_JOBS.fetch_add(1, Ordering::Relaxed);
         Self
     }
-    pub fn budget(&self, requested:usize)->usize {
+    pub fn budget(&self, requested: usize) -> usize {
         let jobs = ACTIVE_JOBS.load(Ordering::Relaxed).max(1);
-        requested.clamp(1,MAX_PARALLEL).div_ceil(jobs)
+        requested.clamp(1, MAX_PARALLEL).div_ceil(jobs)
     }
 }
 impl Drop for IoJob {
-    fn drop(&mut self){ ACTIVE_JOBS.fetch_sub(1,Ordering::Relaxed); }
+    fn drop(&mut self) {
+        ACTIVE_JOBS.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Processa `items` com até `workers` threads em lotes de `batch` itens.
@@ -140,8 +142,34 @@ pub enum WalkDecision {
     Skip,
 }
 
-struct WalkQueue {
-    stack: Vec<(PathBuf, usize)>,
+/// Conta todas as falhas, limitando tanto as mensagens quanto a contenção entre leitores.
+#[derive(Default)]
+pub(crate) struct ScanErrors {
+    count: AtomicU64,
+    samples: Mutex<Vec<String>>,
+}
+
+impl ScanErrors {
+    pub fn record(&self, path: &Path, error: impl std::fmt::Display) {
+        if self.count.fetch_add(1, Ordering::Relaxed) < 12 {
+            self.samples
+                .lock()
+                .unwrap()
+                .push(format!("{}: {error}", path.display()));
+        }
+    }
+
+    pub fn count(&self) -> u64 {
+        self.count.load(Ordering::Relaxed)
+    }
+
+    pub fn samples(&self) -> Vec<String> {
+        self.samples.lock().unwrap().clone()
+    }
+}
+
+struct WalkQueue<T> {
+    stack: Vec<T>,
     active: usize,
 }
 
@@ -150,7 +178,7 @@ struct WalkQueue {
 /// * `visit` é chamado para TODA entrada (arquivos, pastas, links), em qualquer thread;
 ///   o retorno decide se uma pasta deve ser varrida (`recursive = false` nunca desce).
 /// * `on_error` recebe falhas de `read_dir`/entrada.
-/// * Links simbólicos nunca são seguidos; pastas com `depth >= max_depth` não descem.
+/// * Entradas identificadas como links simbólicos não entram na fila.
 pub fn par_walk<V, E>(
     root: &Path,
     threads: usize,
@@ -162,111 +190,159 @@ pub fn par_walk<V, E>(
     V: Fn(&WalkEntry<'_>) -> WalkDecision + Sync,
     E: Fn(&Path, &io::Error) + Sync,
 {
+    walk_roots(
+        vec![root.to_owned()],
+        threads,
+        recursive,
+        cancel,
+        |_| true,
+        |entry, _: &mut ()| visit(entry),
+        on_error,
+    );
+}
+
+/// Uma única fila para todas as raízes. `enter` permite revalidar uma pasta
+/// entre a descoberta da entrada e a leitura efetiva.
+pub(crate) fn walk_roots<S: Default + Send>(
+    roots: Vec<PathBuf>,
+    threads: usize,
+    recursive: bool,
+    cancel: &CancelToken,
+    enter: impl Fn(&Path) -> bool + Sync,
+    visit: impl Fn(&WalkEntry<'_>, &mut S) -> WalkDecision + Sync,
+    on_error: impl Fn(&Path, &io::Error) + Sync,
+) -> Vec<S> {
+    let roots = roots.into_iter().map(|p| (p, 0)).collect();
+    walk_jobs(
+        roots,
+        if recursive { threads } else { 1 },
+        cancel,
+        |worker_id, state, (dir, depth), enqueue| {
+            if !enter(&dir) {
+                return;
+            }
+            let entries = match fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(err) => return on_error(&dir, &err),
+            };
+            for entry in entries {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                let entry = match entry {
+                    Ok(e) => e,
+                    Err(err) => {
+                        on_error(&dir, &err);
+                        continue;
+                    }
+                };
+                let file_type = match entry.file_type() {
+                    Ok(ft) => ft,
+                    Err(err) => {
+                        on_error(&entry.path(), &err);
+                        continue;
+                    }
+                };
+                let decision = visit(
+                    &WalkEntry {
+                        entry: &entry,
+                        file_type,
+                        depth: depth + 1,
+                        worker_id,
+                    },
+                    state,
+                );
+                if recursive
+                    && file_type.is_dir()
+                    && !file_type.is_symlink()
+                    && decision == WalkDecision::Descend
+                {
+                    enqueue((entry.path(), depth + 1));
+                }
+            }
+        },
+    )
+}
+
+/// Uma fila recursiva para leitura comum e para o inventário nativo de operações.
+/// Cada leitor acumula seu próprio resultado. A fila só termina quando nenhum
+/// leitor ainda pode produzir subpastas. O chamador também participa da leitura.
+pub(crate) fn walk_jobs<T: Send, S: Send + Default>(
+    roots: Vec<T>,
+    threads: usize,
+    cancel: &CancelToken,
+    visit: impl Fn(usize, &mut S, T, &mut dyn FnMut(T)) + Sync,
+) -> Vec<S> {
+    if roots.is_empty() || cancel.is_cancelled() {
+        return Vec::new();
+    }
+    let threads = threads.clamp(1, MAX_PARALLEL);
     let queue = Mutex::new(WalkQueue {
-        stack: vec![(root.to_path_buf(), 0)],
+        stack: roots,
         active: 0,
     });
-    let cvar = Condvar::new();
-    let threads = if recursive {
-        threads.clamp(1, MAX_PARALLEL)
-    } else {
-        1
-    };
+    let ready = Condvar::new();
 
-    let worker = |worker_id| {
-        let mut local: Vec<(PathBuf, usize)> = Vec::new();
+    let worker = |id| {
+        // Um leitor em pânico não pode deixar os outros esperando por ele.
+        struct CancelOnPanic<'a>(&'a CancelToken);
+        impl Drop for CancelOnPanic<'_> {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    self.0.cancel();
+                }
+            }
+        }
+        let _guard = CancelOnPanic(cancel);
+        let mut result = S::default();
+        let mut local = Vec::new();
         loop {
-            // Pega trabalho (ou termina quando a pilha está vazia e ninguém mais produz).
-            let (dir, depth) = {
+            let job = {
                 let mut q = queue.lock().unwrap();
-                loop {
-                    if cancel.is_cancelled() {
-                        cvar.notify_all();
-                        return;
-                    }
-                    if let Some(job) = q.stack.pop() {
-                        q.active += 1;
-                        break job;
-                    }
-                    if q.active == 0 {
-                        cvar.notify_all();
-                        return;
-                    }
-                    q = cvar
+                while !cancel.is_cancelled() && q.stack.is_empty() && q.active > 0 {
+                    q = ready
                         .wait_timeout(q, std::time::Duration::from_millis(50))
                         .unwrap()
                         .0;
                 }
-            };
-
-            match fs::read_dir(&dir) {
-                Ok(rd) => {
-                    for entry_res in rd {
-                        if cancel.is_cancelled() {
-                            break;
-                        }
-                        let entry = match entry_res {
-                            Ok(e) => e,
-                            Err(err) => {
-                                on_error(&dir, &err);
-                                continue;
-                            }
-                        };
-                        let file_type = match entry.file_type() {
-                            Ok(ft) => ft,
-                            Err(err) => {
-                                on_error(&entry.path(), &err);
-                                continue;
-                            }
-                        };
-                        let we = WalkEntry {
-                            entry: &entry,
-                            file_type,
-                            depth: depth + 1,
-                            worker_id,
-                        };
-                        let decision = visit(&we);
-                        if recursive
-                            && file_type.is_dir()
-                            && !file_type.is_symlink()
-                            && decision == WalkDecision::Descend
-                        {
-                            local.push((entry.path(), depth + 1));
-                            if threads > 1 && local.len() == 16 {
-                                queue.lock().unwrap().stack.append(&mut local);
-                                cvar.notify_all();
-                            }
-                        }
-                    }
+                if cancel.is_cancelled() || q.stack.is_empty() {
+                    return result;
                 }
-                Err(err) => on_error(&dir, &err),
-            }
-
+                q.active += 1;
+                q.stack.pop().unwrap()
+            };
+            visit(id, &mut result, job, &mut |child| {
+                local.push(child);
+                if threads > 1 && local.len() == 16 {
+                    queue.lock().unwrap().stack.append(&mut local);
+                    ready.notify_all();
+                }
+            });
             let mut q = queue.lock().unwrap();
             q.active -= 1;
-            if !local.is_empty() {
+            if !local.is_empty() || q.active == 0 {
                 q.stack.append(&mut local);
-                cvar.notify_all();
-            } else if q.active == 0 && q.stack.is_empty() {
-                cvar.notify_all();
+                ready.notify_all();
             }
         }
     };
 
-    if threads == 1 {
-        worker(0);
-        return;
-    }
     std::thread::scope(|scope| {
-        for idx in 1..threads {
-            let worker = &worker;
-            let _ = std::thread::Builder::new()
-                .name(format!("gt-walk-{idx}"))
-                .spawn_scoped(scope, move || worker(idx));
+        let handles: Vec<_> = (1..threads)
+            .filter_map(|idx| {
+                let worker = &worker;
+                std::thread::Builder::new()
+                    .name(format!("gt-walk-{idx}"))
+                    .spawn_scoped(scope, move || worker(idx))
+                    .ok()
+            })
+            .collect();
+        let mut results = vec![worker(0)];
+        for handle in handles {
+            results.push(handle.join().expect("gt-walk"));
         }
-        // The caller participates even if no additional thread could start.
-        worker(0);
-    });
+        results
+    })
 }
 
 #[cfg(test)]
@@ -279,10 +355,18 @@ mod tests {
         let items: Vec<u64> = (0..10_000).collect();
         let sum = AtomicU64::new(0);
         let count = AtomicU64::new(0);
-        for_each_batched(&items, 16, 37, &CancelToken::new(), "t", || (), |_, v| {
-            sum.fetch_add(*v, Ordering::Relaxed);
-            count.fetch_add(1, Ordering::Relaxed);
-        });
+        for_each_batched(
+            &items,
+            16,
+            37,
+            &CancelToken::new(),
+            "t",
+            || (),
+            |_, v| {
+                sum.fetch_add(*v, Ordering::Relaxed);
+                count.fetch_add(1, Ordering::Relaxed);
+            },
+        );
         assert_eq!(count.load(Ordering::Relaxed), 10_000);
         assert_eq!(sum.load(Ordering::Relaxed), (0..10_000u64).sum::<u64>());
     }

@@ -59,7 +59,7 @@ impl RawPrefilter {
         } else {
             #[cfg(target_arch = "x86_64")]
             if run.len() >= 2 && std::is_x86_feature_detected!("avx2") {
-                let rank = |i: &usize| super::find_text_worker::ascii_freq_rank(run[*i]);
+                let rank = |i: &usize| crate::core::matcher::ascii_freq_rank(run[*i]);
                 let a = (0..run.len()).min_by_key(rank)?;
                 let b = (0..run.len())
                     .filter(|&i| i != a)

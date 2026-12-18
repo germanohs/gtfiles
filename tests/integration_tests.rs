@@ -2190,11 +2190,63 @@ fn test_search_elapsed_time_and_ui_agnostic_result_rows() {
 
 }
 
+#[test]
+fn empty_paths_never_select_the_working_directory() {
+    // Um processo separado mantém a pasta de trabalho dos demais testes intacta.
+    const CHILD: &str = "GT_TEST_EMPTY_PATHS_DIR";
+    let Some(dir) = std::env::var_os(CHILD) else {
+        let temp = TempDir::new().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "empty_paths_never_select_the_working_directory"])
+            .env(CHILD, temp.path())
+            .current_dir(temp.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fs::read(temp.path().join("item")).unwrap(), b"ok");
+        return;
+    };
+    assert_eq!(
+        fs::canonicalize(dir).unwrap(),
+        fs::canonicalize(".").unwrap()
+    );
+    assert!(fs::read_dir(".").unwrap().next().is_none());
+    let file = PathBuf::from("item");
+    let dest = Path::new("dest");
+    fs::write(&file, b"ok").unwrap();
+    fs::create_dir(dest).unwrap();
+    let paths = [file.clone(), PathBuf::new()];
+    let mode = CopyConflictMode::Rename;
+    let token = CancelToken::new;
+    for result in [
+        FileOperationService::copy::<fn(_)>(&paths, dest, 1, 1, token(), 1, mode, None),
+        FileOperationService::copy::<fn(_)>(
+            &paths[..1],
+            Path::new(""),
+            1,
+            1,
+            token(),
+            1,
+            mode,
+            None,
+        ),
+        FileOperationService::move_items::<fn(_)>(&paths, dest, 1, 1, token(), 1, mode, None),
+        FileOperationService::delete::<fn(_)>(&paths, 1, 1, token(), 1, None),
+    ] {
+        assert_eq!(result.processed, 0);
+        assert_eq!(result.final_progress.errors, 1);
+        assert_eq!(result.errors.len(), 1);
+    }
+    assert!(SevenZipIntegration::suggest_archive_path(&paths, CompressionFormat::Zip).is_err());
+    assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
+}
+
 /// Os argumentos de `cp`/`rm` são do Linux; no Windows a elevação reexecuta o próprio programa.
 #[cfg(target_os = "linux")]
 #[test]
 fn test_root_copy_and_delete_arg_builders_and_safety_guards() {
     use gt_files::file_operations::{build_root_copy_args, build_root_delete_args};
+    use gt_files::platform::elevation::build_root_move_args;
 
     let tmp = TempDir::new().unwrap();
     let dest = tmp.path().join("dest");
@@ -2223,7 +2275,38 @@ fn test_root_copy_and_delete_arg_builders_and_safety_guards() {
     assert_eq!(copy_rename[2], "--backup=numbered");
 
     assert!(build_root_copy_args(&[], &dest, CopyConflictMode::Replace).is_err());
-    assert!(build_root_copy_args(std::slice::from_ref(&dest), &dest, CopyConflictMode::Replace).is_err());
+    assert!(build_root_copy_args(&[PathBuf::new()], &dest, CopyConflictMode::Rename).is_err());
+    assert!(
+        build_root_copy_args(
+            std::slice::from_ref(&tricky),
+            Path::new(""),
+            CopyConflictMode::Rename
+        )
+        .is_err()
+    );
+    assert!(
+        build_root_copy_args(
+            std::slice::from_ref(&dest),
+            &dest,
+            CopyConflictMode::Replace
+        )
+        .is_err()
+    );
+
+    let moving = |paths: &[PathBuf]| build_root_move_args(paths, &dest, CopyConflictMode::Rename);
+    let args = moving(std::slice::from_ref(&tricky)).unwrap();
+    assert_eq!(args[0], "mv");
+    assert_eq!(args[1], "--backup=numbered");
+    assert_eq!(args[2], "--target-directory");
+    assert_eq!(args[3], dest);
+    assert_eq!(args[4], "--");
+    assert_eq!(args[5], tricky);
+    assert!(moving(&[]).is_err());
+    assert!(moving(&[PathBuf::new()]).is_err());
+    assert!(moving(&["/".into()]).is_err());
+    assert!(moving(&[tmp.path().into()]).is_err());
+    assert!(moving(&[dest.join("existing")]).is_err());
+    assert!(moving(&[dest.join("../dest")]).is_err());
 
     let del_args = build_root_delete_args(std::slice::from_ref(&tricky)).unwrap();
     assert_eq!(del_args[0], "rm");
@@ -2234,6 +2317,7 @@ fn test_root_copy_and_delete_arg_builders_and_safety_guards() {
     // Safety guard: never allow deleting `/`
     assert!(build_root_delete_args(&[PathBuf::from("/")]).is_err());
     assert!(build_root_delete_args(&[]).is_err());
+    assert!(build_root_delete_args(&[tricky, PathBuf::new()]).is_err());
 }
 
 #[test]
@@ -2286,4 +2370,148 @@ fn macos_preserves_application_bundles_and_volume_roots() {
     assert!(!delete.errors.is_empty());
     assert_eq!(fs::read_to_string(contents.join("atalho")).unwrap(), "preservar");
     assert!(contents.join("Info.plist").is_file());
+}
+
+#[test]
+fn cancellation_after_inventory_never_starts_copy_or_delete() {
+    use gt_files::operation_progress::OperationProgress;
+    let tmp = TempDir::new().unwrap();
+    let folder = tmp.path().join("data");
+    let dest = tmp.path().join("dst");
+    fs::create_dir_all(folder.join("a/b")).unwrap();
+    fs::write(folder.join("a/b/input"), b"preserve").unwrap();
+
+    for deleting in [false, true] {
+        let cancel = CancelToken::new();
+        let stop = cancel.clone();
+        let progress = Some(move |p: OperationProgress| {
+            if p.phase == OperationPhase::Preparing {
+                assert_eq!((p.total_files, p.total_directories), (1, 3));
+                stop.cancel();
+            }
+        });
+        let paths = std::slice::from_ref(&folder);
+        let result = if deleting {
+            FileOperationService::delete(paths, 8, 8, cancel, 1, progress)
+        } else {
+            FileOperationService::copy(
+                paths,
+                &dest,
+                8,
+                8,
+                cancel,
+                1,
+                CopyConflictMode::Rename,
+                progress,
+            )
+        };
+        assert!(result.cancelled);
+        assert_eq!(result.final_progress.phase, OperationPhase::Cancelled);
+        assert_eq!(result.processed, 0);
+        assert!(!dest.exists());
+        assert_eq!(fs::read(folder.join("a/b/input")).unwrap(), b"preserve");
+    }
+}
+
+#[test]
+fn replace_cannot_overwrite_another_selected_source() {
+    let tmp = TempDir::new().unwrap();
+    let incoming = tmp.path().join("in/a");
+    let dest = tmp.path().join("out");
+    fs::create_dir_all(incoming.join("b")).unwrap();
+    fs::create_dir_all(dest.join("a/b")).unwrap();
+    fs::write(incoming.join("b/file"), b"new").unwrap();
+    let selected = dest.join("a/b/file");
+    fs::write(&selected, b"original").unwrap();
+    let result = FileOperationService::copy::<fn(_)>(
+        &[incoming, selected.clone()],
+        &dest,
+        4,
+        4,
+        CancelToken::new(),
+        1,
+        CopyConflictMode::Replace,
+        None,
+    );
+    assert_eq!(result.final_progress.errors, 1);
+    assert_eq!(fs::read(selected).unwrap(), b"original");
+    assert_eq!(fs::read(dest.join("file")).unwrap(), b"original");
+}
+
+#[test]
+fn office_strict_shared_strings_empty_cells_and_malformed_input() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("data.xlsx");
+    let shared = r#"<sst xmlns="http://purl.oclc.org/ooxml/spreadsheetml/main">
+        <si/><si><r><t>A&amp;B</t></r><rPh><t>skip</t></rPh><r><t><![CDATA[<C>]]></t></r></si>
+        </sst>"#;
+    let sheet = r#"<worksheet xmlns="http://purl.oclc.org/ooxml/spreadsheetml/main">
+        <sheetData><row><c/><c t="s"><v>1</v></c><c t="inlineStr"><is><t>caf&#233;</t></is></c>
+        <c t="b"><v>0</v></c><c t="b"><v>1</v></c></row><row/></sheetData></worksheet>"#;
+    let read = |cancel: &CancelToken| {
+        TextContentReader::read(&path, true, ContentEncoding::Automatic, cancel)
+    };
+    let create = |xml: &str| {
+        create_zip_package(
+            &path,
+            &[
+                ("xl/sharedStrings.xml", shared),
+                ("xl/worksheets/sheet1.xml", xml),
+            ],
+        );
+    };
+    let cancel = CancelToken::new();
+    create(sheet);
+    assert_eq!(
+        read(&cancel).unwrap(),
+        "\tA&B<C>\tcafé\tFALSE\tTRUE\t\n\n\n"
+    );
+    create(&sheet.replace("t=\"s\"><v>1", "t=\"s\"><v>3"));
+    assert!(matches!(
+        read(&cancel),
+        Err(ContentReadError::InvalidData(_))
+    ));
+    create(&sheet.replace("</worksheet>", ""));
+    assert!(matches!(
+        read(&cancel),
+        Err(ContentReadError::InvalidData(_))
+    ));
+    cancel.cancel();
+    assert!(matches!(read(&cancel), Err(ContentReadError::Cancelled)));
+}
+
+#[test]
+fn invalid_destination_after_inventory_stops_before_copy() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("origem");
+    let dest = tmp.path().join("destino");
+    fs::write(&source, "dados").unwrap();
+    fs::create_dir(&dest).unwrap();
+
+    let replaced = dest.clone();
+    let changed = AtomicBool::new(false);
+    let result = FileOperationService::copy(
+        std::slice::from_ref(&source),
+        &dest,
+        4,
+        4,
+        CancelToken::new(),
+        1,
+        CopyConflictMode::Replace,
+        Some(
+            move |progress: gt_files::operation_progress::OperationProgress| {
+                if progress.phase == OperationPhase::Preparing
+                    && !changed.swap(true, Ordering::SeqCst)
+                {
+                    fs::remove_dir(&replaced).unwrap();
+                    fs::write(&replaced, "preservar").unwrap();
+                }
+                assert_ne!(progress.phase, OperationPhase::Copying);
+            },
+        ),
+    );
+    assert_eq!(result.final_progress.errors, 1);
+    assert_eq!(result.processed, 0);
+    assert_eq!(fs::read_to_string(source).unwrap(), "dados");
+    assert_eq!(fs::read_to_string(dest).unwrap(), "preservar");
 }

@@ -1,5 +1,5 @@
 use crate::core::file_snapshot::CopyConflictMode;
-use crate::core::paths::normalize_lexical;
+use crate::platform::files::{deletion_paths, transfer_paths};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,60 +14,56 @@ pub fn run_elevated_job_if_asked() -> Option<i32> {
     None
 }
 
-/// Builds safe argv for `pkexec cp` (never passes through a shell, always separates paths with `--`).
 pub fn build_root_copy_args(
     sources: &[PathBuf],
     dest_dir: &Path,
     conflict_mode: CopyConflictMode,
 ) -> Result<Vec<OsString>, String> {
-    if sources.is_empty() {
-        return Err(t!("Nenhum arquivo ou pasta selecionado para copiar.", "No file or folder selected to copy.").to_string());
-    }
-    let norm_dest = normalize_lexical(dest_dir);
-    if !norm_dest.is_dir() {
-        return Err(tf!(
-            "Pasta de destino inválida ou inexistente: {}", "Invalid or missing destination folder: {}",
-            norm_dest.display()
-        ));
-    }
-    let mut args: Vec<OsString> = vec!["cp".into(), "-a".into()];
-    match conflict_mode {
-        CopyConflictMode::Replace => args.push("-f".into()),
-        CopyConflictMode::Rename => args.push("--backup=numbered".into()),
-    }
-    args.push("--target-directory".into());
-    args.push(norm_dest.as_os_str().to_os_string());
-    args.push("--".into());
-    for src in sources {
-        let norm_src = normalize_lexical(src);
-        if norm_src == norm_dest {
-            return Err(t!("A origem e o destino são o mesmo diretório.", "The source and the destination are the same directory.").to_string());
-        }
-        args.push(norm_src.into_os_string());
-    }
+    transfer_args(sources, dest_dir, conflict_mode, false)
+}
+
+pub fn build_root_move_args(
+    sources: &[PathBuf],
+    dest_dir: &Path,
+    conflict_mode: CopyConflictMode,
+) -> Result<Vec<OsString>, String> {
+    transfer_args(sources, dest_dir, conflict_mode, true)
+}
+
+/// Caminhos em argumentos próprios, sempre após o separador de opções.
+fn transfer_args(
+    sources: &[PathBuf],
+    dest_dir: &Path,
+    conflict_mode: CopyConflictMode,
+    moving: bool,
+) -> Result<Vec<OsString>, String> {
+    let (paths, dest) = transfer_paths(sources, dest_dir, moving)?;
+    let mut args: Vec<OsString> = if moving {
+        vec!["mv".into()]
+    } else {
+        vec!["cp".into(), "-a".into()]
+    };
+    args.push(match conflict_mode {
+        CopyConflictMode::Replace => "-f".into(),
+        CopyConflictMode::Rename => "--backup=numbered".into(),
+    });
+    args.extend([
+        "--target-directory".into(),
+        dest.into_os_string(),
+        "--".into(),
+    ]);
+    args.extend(paths.into_iter().map(PathBuf::into_os_string));
     Ok(args)
 }
 
-/// Builds safe argv for `pkexec rm -rf -- <paths>` and blocks deleting `/`.
 pub fn build_root_delete_args(paths: &[PathBuf]) -> Result<Vec<OsString>, String> {
-    if paths.is_empty() {
-        return Err(t!("Nenhum item selecionado para excluir.", "No item selected to delete.").to_string());
-    }
-    let mut args: Vec<OsString> = vec!["rm".into(), "-rf".into(), "--".into()];
-    for p in paths {
-        let norm = normalize_lexical(p);
-        if norm.as_os_str().is_empty() || norm == Path::new("/") {
-            return Err(
-                t!("Operação bloqueada: não é permitido excluir a raiz do sistema (/).", "Operation blocked: deleting the system root (/) is not allowed.").to_string(),
-            );
-        }
-        args.push(norm.into_os_string());
-    }
+    let mut args = vec!["rm".into(), "-rf".into(), "--".into()];
+    args.extend(
+        deletion_paths(paths)?
+            .into_iter()
+            .map(PathBuf::into_os_string),
+    );
     Ok(args)
-}
-
-fn run_pkexec_command(args: &[OsString], op_label: &str) -> Result<(), String> {
-    run_pkexec(args, None, op_label)
 }
 
 /// Executa `pkexec <args>` (sem shell), opcionalmente escrevendo `stdin` no processo.
@@ -115,56 +111,12 @@ pub fn run_root_copy(
     conflict_mode: CopyConflictMode,
 ) -> Result<(), String> {
     let args = build_root_copy_args(sources, dest_dir, conflict_mode)?;
-    run_pkexec_command(&args, t!("copiar arquivos", "copy files"))
+    run_pkexec(&args, None, t!("copiar arquivos", "copy files"))
 }
 
 pub fn run_root_delete(paths: &[PathBuf]) -> Result<(), String> {
     let args = build_root_delete_args(paths)?;
-    run_pkexec_command(&args, t!("excluir arquivos", "delete files"))
-}
-
-/// Builds safe argv for `pkexec mv` (sem shell, caminhos após `--`), bloqueando mover uma pasta
-/// para dentro dela mesma e mover a raiz `/`.
-pub fn build_root_move_args(
-    sources: &[PathBuf],
-    dest_dir: &Path,
-    conflict_mode: CopyConflictMode,
-) -> Result<Vec<OsString>, String> {
-    if sources.is_empty() {
-        return Err(t!("Nenhum arquivo ou pasta selecionado para mover.", "No file or folder selected to move.").to_string());
-    }
-    let norm_dest = normalize_lexical(dest_dir);
-    if !norm_dest.is_dir() {
-        return Err(tf!(
-            "Pasta de destino inválida ou inexistente: {}", "Invalid or missing destination folder: {}",
-            norm_dest.display()
-        ));
-    }
-    let mut args: Vec<OsString> = vec!["mv".into()];
-    match conflict_mode {
-        CopyConflictMode::Replace => args.push("-f".into()),
-        CopyConflictMode::Rename => args.push("--backup=numbered".into()),
-    }
-    args.push("--target-directory".into());
-    args.push(norm_dest.as_os_str().to_os_string());
-    args.push("--".into());
-    for src in sources {
-        let norm_src = normalize_lexical(src);
-        if norm_src.as_os_str().is_empty() || norm_src == Path::new("/") {
-            return Err(t!("Operação bloqueada: não é permitido mover a raiz do sistema (/).", "Operation blocked: moving the system root (/) is not allowed.").to_string());
-        }
-        if norm_dest.starts_with(&norm_src) {
-            return Err(t!("O destino não pode ser a própria origem nem uma subpasta dela.", "The destination cannot be the source itself or one of its subfolders.").to_string());
-        }
-        if norm_src.parent() == Some(norm_dest.as_path()) {
-            return Err(tf!(
-                "{} já está na pasta de destino.", "{} is already in the destination folder.",
-                norm_src.display()
-            ));
-        }
-        args.push(norm_src.into_os_string());
-    }
-    Ok(args)
+    run_pkexec(&args, None, t!("excluir arquivos", "delete files"))
 }
 
 pub fn run_root_move(
@@ -173,5 +125,5 @@ pub fn run_root_move(
     conflict_mode: CopyConflictMode,
 ) -> Result<(), String> {
     let args = build_root_move_args(sources, dest_dir, conflict_mode)?;
-    run_pkexec_command(&args, t!("mover arquivos", "move files"))
+    run_pkexec(&args, None, t!("mover arquivos", "move files"))
 }

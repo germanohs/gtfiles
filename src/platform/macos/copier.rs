@@ -1,9 +1,7 @@
 //! Cópia no macOS. O APFS pode clonar os blocos sem copiar os dados. Nos demais
 //! volumes a transferência usa um buffer por worker e confere o cancelamento por bloco.
 //! Um temporário na própria pasta só recebe o nome final depois da segunda validação.
-#[path = "../unix_copier.rs"]
-mod unix;
-pub use unix::*;
+pub use crate::platform::unix_copier::*;
 
 use crate::core::file_snapshot::FileSnapshot;
 use crate::core::operation_progress::CancelToken;
@@ -42,7 +40,7 @@ fn transfer_chunk_size(len: u64, source_dev: u64, dst: &File) -> usize {
 #[derive(Default)]
 pub struct NativeCopier {
     buffer: Vec<u8>,
-    dest_dir: Option<(PathBuf, File)>,
+    pub(in crate::platform) dest_dir: crate::platform::files::DestinationDir,
 }
 
 /// O descritor da pasta permite remover o temporário mesmo se a pasta for renomeada.
@@ -76,15 +74,6 @@ impl NativeCopier {
 
     pub fn tmpfile_enabled(&self) -> bool {
         true
-    }
-
-    pub fn take_dest_dir(&mut self, parent: &Path) -> Option<File> {
-        let (path, dir) = self.dest_dir.take()?;
-        (path == parent).then_some(dir)
-    }
-
-    pub fn keep_dest_dir(&mut self, parent: &Path, dir: File) {
-        self.dest_dir = Some((parent.to_owned(), dir));
     }
 
     pub fn copy_to_tmpfile(
@@ -234,7 +223,7 @@ fn create_temp(
     dir: &File,
     name: &OsStr,
 ) -> io::Result<(File, bool)> {
-    let c_name = unix::entry_name(name)?;
+    let c_name = entry_name(name)?;
     let dir_fd = dir.as_raw_fd();
     let meta = src.metadata()?;
     if !meta.is_file() || (meta.dev(), meta.ino()) != (expected.dev, expected.ino) {
@@ -312,8 +301,8 @@ pub fn open_dir_beneath(path: &Path, roots: &[PathBuf]) -> io::Result<Option<Fil
 }
 
 pub fn publish_tmpfile(staged: &PendingFile, dir: &File, name: &OsStr) -> io::Result<()> {
-    let src = unix::entry_name(&staged.name)?;
-    let dst = unix::entry_name(name)?;
+    let src = entry_name(&staged.name)?;
+    let dst = entry_name(name)?;
     if staged.published.get() || !staged.still_ours()? {
         return Err(io::Error::other(t!(
             "Temporário alterado.",

@@ -1,5 +1,5 @@
 //! Integração com o Finder e os painéis de arquivo do AppKit.
-use super::{ClipboardFiles, DialogOutcome, DialogPurpose, KwinRule};
+use super::{ClipboardFiles, DialogOutcome, DialogPurpose};
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::runtime::ProtocolObject;
@@ -159,39 +159,6 @@ pub(super) fn run_dialog(
 
 // O ícone e o identificador já vêm no pacote .app.
 pub fn install_desktop_integration() {}
-
-macro_rules! on_exit_hook {
-    ($method:ident) => {
-        fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-            self.$method();
-        }
-    };
-}
-pub(crate) use on_exit_hook;
-
-pub fn event_loop_hook(_prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
-    None
-}
-
-pub fn running_on_x11(_prefer_x11: bool) -> bool {
-    false
-}
-
-pub fn kwin_rule_state() -> KwinRule {
-    KwinRule::Missing
-}
-
-pub fn is_kde() -> bool {
-    false
-}
-
-pub fn create_kwin_rule(_title_prefix: &str, _x: i32, _y: i32) -> Result<bool, String> {
-    Err(t!(
-        "Esta opção usa as regras de janela do KDE Plasma.",
-        "This option uses KDE Plasma window rules."
-    )
-    .into())
-}
 
 #[cfg(test)]
 mod tests {

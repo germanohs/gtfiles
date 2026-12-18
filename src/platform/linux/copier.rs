@@ -1,22 +1,19 @@
 use crate::core::file_snapshot::FileSnapshot;
 use crate::core::operation_progress::CancelToken;
 use std::ffi::CString;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs::{self, File};
+use std::io::{self, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-#[path = "../unix_copier.rs"]
-mod unix;
-pub use unix::*;
+pub use crate::platform::unix_copier::*;
 
 const CHUNK_SIZE: usize = 4 * 1024 * 1024; // 4 MiB chunks for copy_file_range
 const FALLBACK_BUF_SIZE: usize = 1024 * 1024; // 1 MiB reusable worker buffer
 const LARGE_FILE_THRESHOLD: u64 = 1024 * 1024 * 1024; // 1 GiB page-cache eviction hint
 
 // Linux FICLONE ioctl number (`_IOW(0x94, 9, int)` = 0x40049409)
-#[cfg(target_os = "linux")]
 const FICLONE: libc::c_ulong = 0x4004_9409;
 
 pub type NativeCopier = LinuxNativeCopier;
@@ -35,14 +32,8 @@ pub struct LinuxNativeCopier {
     buffer: Vec<u8>,
     pub parallel_ranges: bool,
     /// `false` once `O_TMPFILE` + `linkat` proved unavailable here (filesystem, kernel or no `/proc`).
-    #[cfg(target_os = "linux")]
     tmpfile: bool,
-    /// Destination folder of the previous file, still open: the next file of the same folder
-    /// skips opening it again (one `openat2` per folder per worker instead of one per file).
-    #[cfg(target_os = "linux")]
-    dest_dir: Option<File>,
-    #[cfg(target_os = "linux")]
-    dest_dir_path: std::path::PathBuf,
+    pub(in crate::platform) dest_dir: crate::platform::files::DestinationDir,
 }
 
 impl LinuxNativeCopier {
@@ -52,72 +43,18 @@ impl LinuxNativeCopier {
             parallel_ranges: false,
             // `linkat` of an unnamed file: the direct form works for unprivileged processes only on
             // recent kernels; older ones need the `/proc/self/fd` form, so without `/proc` stay off.
-            #[cfg(target_os = "linux")]
             tmpfile: Path::new("/proc/self/fd").is_dir(),
-            #[cfg(target_os = "linux")]
-            dest_dir: None,
-            #[cfg(target_os = "linux")]
-            dest_dir_path: std::path::PathBuf::new(),
+            dest_dir: Default::default(),
         }
     }
 
-    #[cfg(target_os = "linux")]
     pub fn tmpfile_enabled(&self) -> bool {
         self.tmpfile
     }
 
-    /// The open destination folder kept by [`Self::keep_dest_dir`], if it is `parent`.
-    #[cfg(target_os = "linux")]
-    pub fn take_dest_dir(&mut self, parent: &Path) -> Option<File> {
-        if self.dest_dir.is_some() && self.dest_dir_path.as_os_str() == parent.as_os_str() {
-            self.dest_dir.take()
-        } else {
-            None
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn keep_dest_dir(&mut self, parent: &Path, dir: File) {
-        if self.dest_dir_path.as_os_str() != parent.as_os_str() {
-            self.dest_dir_path.clear();
-            self.dest_dir_path.push(parent);
-        }
-        self.dest_dir = Some(dir);
-    }
-
-    /// Copies `src_file` (already opened with `O_RDONLY | O_NOFOLLOW` and locked with `flock`)
-    /// into a brand-new `dst_path` created exclusively (`O_CREAT | O_EXCL | O_NOFOLLOW`).
-    pub fn copy_to_new_file<F>(
-        &mut self,
-        src_file: &mut File,
-        src_meta: &FileSnapshot,
-        dst_path: &Path,
-        cancel: &CancelToken,
-        on_written: &mut F,
-    ) -> Result<bool, io::Error>
-    where
-        F: FnMut(u64) -> Result<(), io::Error>,
-    {
-        if cancel.is_cancelled() {
-            return Err(cancelled_error());
-        }
-
-        // Create temporary destination atomically with owner rw (0600) so timestamps & xattrs succeed
-        // even when the source file itself is read-only (0444).
-        let mut dst_file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .mode(0o600)
-            .open(dst_path)?;
-        self.fill(src_file, src_meta, &mut dst_file, cancel, on_written)?;
-        Ok(true)
-    }
-
-    /// Same copy, but into an unnamed file (`O_TMPFILE`) inside `dir`; `publish_tmpfile` names it
+    /// Copy into an unnamed file (`O_TMPFILE`) inside `dir`; `publish_tmpfile` names it
     /// afterwards (`_name` is for systems where the file has to be born with its name). Nothing shows up in the folder before that and nothing is left behind if the
     /// copy fails or the process dies. `Ok(None)`: no `O_TMPFILE` here, nothing was done.
-    #[cfg(target_os = "linux")]
     pub fn copy_to_tmpfile<F>(
         &mut self,
         src_file: &mut File,
@@ -160,7 +97,7 @@ impl LinuxNativeCopier {
     }
 
     /// Content, `user.*` xattrs, timestamps and permission bits of `src_file` into the new, empty `dst_file`.
-    fn fill<F>(
+    pub(in crate::platform) fn fill<F>(
         &mut self,
         src_file: &mut File,
         src_meta: &FileSnapshot,
@@ -178,10 +115,7 @@ impl LinuxNativeCopier {
         if length > 0 {
             // Fast path 1: instant CoW reflink on Btrfs / XFS / bcachefs. Across devices or on other
             // filesystems the kernel refuses it (EXDEV / EOPNOTSUPP) and the stream copy takes over.
-            #[cfg(target_os = "linux")]
             let copied_via_reflink = unsafe { libc::ioctl(dst_fd, FICLONE, src_fd) } == 0;
-            #[cfg(not(target_os = "linux"))]
-            let copied_via_reflink = false;
 
             if copied_via_reflink {
                 on_written(length)?;
@@ -191,15 +125,13 @@ impl LinuxNativeCopier {
                     libc::posix_fadvise(src_fd, 0, 0, libc::POSIX_FADV_SEQUENTIAL);
                 }
                 // Check if the file is sparse (allocated blocks < logical length).
-                let is_sparse = src_file
-                    .metadata()
-                    .map(|m| m.blocks() * 512 < length && length >= 64 * 1024)
-                    .unwrap_or(false);
+                let is_sparse = length >= 64 * 1024
+                    && src_file.metadata().is_ok_and(|m| m.blocks() * 512 < length);
 
                 if is_sparse {
                     self.copy_sparse(src_file, dst_file, length, cancel, on_written)?;
                 } else {
-                    self.copy_stream(src_file, dst_file, length, cancel, on_written)?;
+                    self.copy_extent(src_file, dst_file, 0..length, cancel, on_written)?;
                 }
             }
         }
@@ -240,90 +172,57 @@ impl LinuxNativeCopier {
         Ok(())
     }
 
-    fn copy_stream<F>(
+    /// Intervalo contínuo de dados, tanto para um arquivo comum quanto entre lacunas.
+    fn copy_extent(
         &mut self,
-        src_file: &mut File,
-        dst_file: &mut File,
-        expected_len: u64,
+        src: &mut File,
+        dst: &mut File,
+        range: std::ops::Range<u64>,
         cancel: &CancelToken,
-        on_written: &mut F,
-    ) -> Result<(), io::Error>
-    where
-        F: FnMut(u64) -> Result<(), io::Error>,
-    {
-        let src_fd = src_file.as_raw_fd();
-        let dst_fd = dst_file.as_raw_fd();
-        let mut total: u64 = 0;
-        let mut use_cfr = cfg!(target_os = "linux");
-
-        while total < expected_len {
+        on_written: &mut impl FnMut(u64) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut pos = range.start;
+        while pos < range.end {
             if cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
-            let remaining = (expected_len - total) as usize;
-
-            if use_cfr {
-                let to_copy = remaining.min(CHUNK_SIZE);
-                let mut in_off = total as libc::loff_t;
-                let mut out_off = total as libc::loff_t;
-                let n = unsafe {
-                    libc::copy_file_range(src_fd, &mut in_off, dst_fd, &mut out_off, to_copy, 0)
-                };
-                if n > 0 {
-                    let count = n as u64;
-                    total += count;
-                    on_written(count)?;
-                    continue;
-                } else if n == 0 {
-                    break;
-                } else {
-                    let err = io::Error::last_os_error();
-                    let raw = err.raw_os_error().unwrap_or(0);
-                    if raw == libc::EINTR {
-                        continue;
-                    }
-                    if matches!(
-                        raw,
-                        libc::EXDEV | libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP
-                    ) {
-                        if self.parallel_ranges && expected_len - total >= 256 << 20 {
-                            return copy_ranges(src_file, dst_file, total, expected_len, cancel, on_written);
-                        }
-                        use_cfr = false;
-                        src_file.seek(SeekFrom::Start(total))?;
-                        dst_file.seek(SeekFrom::Start(total))?;
-                    } else {
-                        return Err(err);
-                    }
-                }
-            }
-
-            // Buffered fallback (1 MiB reusable buffer, zero per-file heap allocation).
-            self.buffer.resize(FALLBACK_BUF_SIZE, 0);
-            let to_read = remaining.min(self.buffer.len());
-            let read = loop {
-                match src_file.read(&mut self.buffer[..to_read]) {
-                    Ok(n) => break n,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(e),
-                }
+            let remaining = range.end - pos;
+            let len = remaining.min(CHUNK_SIZE as u64) as usize;
+            let mut from = pos as libc::loff_t;
+            let mut to = from;
+            // Os deslocamentos explícitos independem de SEEK_DATA e SEEK_HOLE.
+            let n = unsafe {
+                libc::copy_file_range(src.as_raw_fd(), &mut from, dst.as_raw_fd(), &mut to, len, 0)
             };
-            if read == 0 {
-                break;
+            if n > 0 {
+                pos += n as u64;
+                on_written(n as u64)?;
+                continue;
             }
-            dst_file.write_all(&self.buffer[..read])?;
-            total += read as u64;
-            on_written(read as u64)?;
+            if n == 0 {
+                return Err(crate::platform::files::truncated_error());
+            }
+            let err = io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(libc::EINTR) => continue,
+                Some(libc::EXDEV | libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => {}
+                _ => return Err(err),
+            }
+            if self.parallel_ranges && remaining >= 256 << 20 {
+                return copy_ranges(src, dst, pos, range.end, cancel, on_written);
+            }
+            src.seek(SeekFrom::Start(pos))?;
+            dst.seek(SeekFrom::Start(pos))?;
+            self.buffer.resize(FALLBACK_BUF_SIZE, 0);
+            return crate::platform::files::copy_buffered(
+                src,
+                dst,
+                remaining,
+                &mut self.buffer,
+                cancel,
+                on_written,
+            );
         }
-
-        if total != expected_len {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                t!("O arquivo foi truncado durante a cópia.", "The file was truncated during the copy."),
-            ));
-        }
-        // A file that grew meanwhile is caught by the caller, which checks the size on the pinned
-        // descriptor again after the copy (`validate_open_source`).
         Ok(())
     }
 
@@ -339,7 +238,6 @@ impl LinuxNativeCopier {
         F: FnMut(u64) -> Result<(), io::Error>,
     {
         let src_fd = src_file.as_raw_fd();
-        let dst_fd = dst_file.as_raw_fd();
         dst_file.set_len(expected_len)?;
 
         let mut offset: u64 = 0;
@@ -355,11 +253,14 @@ impl LinuxNativeCopier {
                     on_written(expected_len - offset)?;
                     return Ok(());
                 }
-                // SEEK_DATA not supported on this filesystem -> fallback to full stream copy.
-                dst_file.set_len(0)?;
-                src_file.seek(SeekFrom::Start(0))?;
-                dst_file.seek(SeekFrom::Start(0))?;
-                return self.copy_stream(src_file, dst_file, expected_len, cancel, on_written);
+                // Sem SEEK_DATA, copie só o restante, sem contar novamente os bytes anteriores.
+                return self.copy_extent(
+                    src_file,
+                    dst_file,
+                    offset..expected_len,
+                    cancel,
+                    on_written,
+                );
             }
             let data_start = (data_start as u64).min(expected_len);
             if data_start > offset {
@@ -370,44 +271,12 @@ impl LinuxNativeCopier {
                 break;
             }
             let hole_start = unsafe { libc::lseek(src_fd, offset as libc::off_t, libc::SEEK_HOLE) };
-            let data_end = if hole_start < 0 {
+            let data_end = if hole_start <= offset as libc::off_t {
                 expected_len
             } else {
                 (hole_start as u64).min(expected_len)
             };
-
-            let mut pos = offset;
-            while pos < data_end {
-                if cancel.is_cancelled() {
-                    return Err(cancelled_error());
-                }
-                let chunk = ((data_end - pos) as usize).min(CHUNK_SIZE);
-                let mut in_off = pos as libc::loff_t;
-                let mut out_off = pos as libc::loff_t;
-                let n = unsafe {
-                    libc::copy_file_range(src_fd, &mut in_off, dst_fd, &mut out_off, chunk, 0)
-                };
-                if n > 0 {
-                    let count = n as u64;
-                    pos += count;
-                    on_written(count)?;
-                } else {
-                    src_file.seek(SeekFrom::Start(pos))?;
-                    dst_file.seek(SeekFrom::Start(pos))?;
-                    self.buffer.resize(FALLBACK_BUF_SIZE, 0);
-                    let to_read = ((data_end - pos) as usize).min(self.buffer.len());
-                    let read = src_file.read(&mut self.buffer[..to_read])?;
-                    if read == 0 {
-                        return Err(io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            t!("O arquivo foi truncado durante a cópia.", "The file was truncated during the copy."),
-                        ));
-                    }
-                    dst_file.write_all(&self.buffer[..read])?;
-                    pos += read as u64;
-                    on_written(read as u64)?;
-                }
-            }
+            self.copy_extent(src_file, dst_file, offset..data_end, cancel, on_written)?;
             offset = data_end;
         }
         Ok(())
@@ -424,17 +293,20 @@ impl Default for LinuxNativeCopier {
 /// (`openat2` + `RESOLVE_NO_SYMLINKS`, Linux 5.6+): one call instead of one `lstat` per component,
 /// and what is created through the handle cannot be redirected by a link swapped in later.
 /// `Ok(None)`: kernel without `openat2`.
-#[cfg(target_os = "linux")]
 pub fn open_dir_no_symlinks(path: &Path) -> io::Result<Option<File>> {
+    open_dir_at(libc::AT_FDCWD, path, libc::RESOLVE_NO_SYMLINKS)
+}
+
+fn open_dir_at(dir_fd: libc::c_int, path: &Path, resolve: u64) -> io::Result<Option<File>> {
     use std::os::fd::FromRawFd;
     let c_path = path_to_cstring(path)?;
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
     how.flags = (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64;
-    how.resolve = libc::RESOLVE_NO_SYMLINKS;
+    how.resolve = resolve;
     let fd = unsafe {
         libc::syscall(
             libc::SYS_openat2,
-            libc::AT_FDCWD,
+            dir_fd,
             c_path.as_ptr(),
             &how as *const libc::open_how,
             std::mem::size_of::<libc::open_how>(),
@@ -453,7 +325,6 @@ pub fn open_dir_no_symlinks(path: &Path) -> io::Result<Option<File>> {
 /// way is resolved by the kernel with no link and no escape (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`):
 /// a folder swapped for a link after the scan cannot send the deletion elsewhere.
 /// `Ok(None)`: kernel without `openat2`. A folder swapped for a link gives the "link skipped" error.
-#[cfg(target_os = "linux")]
 pub fn open_dir_beneath(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<Option<File>> {
     open_dir_beneath_raw(dir, roots).map_err(|err| {
         if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::EXDEV)) {
@@ -464,7 +335,6 @@ pub fn open_dir_beneath(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<
     })
 }
 
-#[cfg(target_os = "linux")]
 fn open_dir_beneath_raw(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<Option<File>> {
     use std::os::fd::FromRawFd;
     let open_plain = |path: &Path, nofollow: libc::c_int| -> io::Result<File> {
@@ -484,32 +354,17 @@ fn open_dir_beneath_raw(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<
     if rel.as_os_str().is_empty() {
         return Ok(Some(root_fd));
     }
-    let c_rel = path_to_cstring(rel)?;
-    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
-    how.flags = (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64;
-    how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS;
-    let fd = unsafe {
-        libc::syscall(
-            libc::SYS_openat2,
-            root_fd.as_raw_fd(),
-            c_rel.as_ptr(),
-            &how as *const libc::open_how,
-            std::mem::size_of::<libc::open_how>(),
-        )
-    };
-    if fd < 0 {
-        let err = io::Error::last_os_error();
-        // ENOSYS: kernel older than 5.6. EPERM: a seccomp profile (old containers) that refuses it.
-        return if matches!(err.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) { Ok(None) } else { Err(err) };
-    }
-    Ok(Some(unsafe { File::from_raw_fd(fd as libc::c_int) }))
+    open_dir_at(
+        root_fd.as_raw_fd(),
+        rel,
+        libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS,
+    )
 }
 
 /// Gives the finished unnamed file its `name` inside `dir`. Atomic, and never replaces an
 /// existing entry (`EEXIST`).
-#[cfg(target_os = "linux")]
 pub fn publish_tmpfile(file: &File, dir: &File, name: &std::ffi::OsStr) -> io::Result<()> {
-    let c_name = unix::entry_name(name)?;
+    let c_name = entry_name(name)?;
     // Direct form first: recent kernels accept it for a file this process opened itself; older ones
     // want a capability and answer ENOENT, and then the `/proc` form below does the same job.
     let rc = unsafe {
@@ -620,7 +475,7 @@ fn copy_user_xattrs(src_fd: libc::c_int, dst_fd: libc::c_int) {
     }
 }
 
-/// Only for a single large dense file after both native copy methods declined.
+/// Only for a large extent of a single file after both native copy methods declined.
 /// Explicit offsets keep the two lanes independent. Progress stays on the caller.
 fn copy_ranges(
     src: &File,
@@ -657,6 +512,35 @@ fn copy_ranges(
 #[cfg(test)]
 mod range_tests {
     use super::*;
+    #[test]
+    fn sparse_copy_preserves_offsets_and_counts_holes_once() {
+        use std::os::unix::fs::FileExt;
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("esparso");
+        let output = dir.path().join("copia");
+        let len = 3 * 1024 * 1024 + 19;
+        let src = File::create(&input).unwrap();
+        src.set_len(len).unwrap();
+        src.write_all_at(b"abc", 8192).unwrap();
+        src.write_all_at(b"fim", len - 8192).unwrap();
+        drop(src);
+        let mut written = 0;
+        LinuxNativeCopier::new()
+            .copy_sparse(
+                &mut File::open(&input).unwrap(),
+                &mut File::create(&output).unwrap(),
+                len,
+                &CancelToken::new(),
+                &mut |n| {
+                    written += n;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(written, len);
+        assert_eq!(fs::read(input).unwrap(), fs::read(output).unwrap());
+    }
+
     #[test]
     fn positional_ranges_are_exact_and_cancellable() {
         let dir = tempfile::tempdir().unwrap();

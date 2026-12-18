@@ -13,10 +13,8 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() {
-    // Caminho inexistente de propósito: força o Cargo a executar este script em TODO build,
-    // garantindo que cada `cargo build --release` gere uma nova versão e uma nova data.
-    println!("cargo:rerun-if-changed=.gt_always_trigger_release_stamp");
-
+    println!("cargo:rerun-if-changed=VERSION");
+    println!("cargo:rerun-if-changed=BUILD_DATE");
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
     let root = Path::new(&manifest_dir);
     let version_path = root.join("VERSION");
@@ -31,12 +29,14 @@ fn main() {
         .unwrap_or_else(|| "0.0.0".to_string());
 
     let profile = env::var("PROFILE").unwrap_or_default();
-    let now_str = local_timestamp_string();
 
     // `GT_NO_BUMP=1` permite compilar em release (ex.: benchmarks) sem gerar nova versão.
     let no_bump = env::var("GT_NO_BUMP").is_ok_and(|v| v == "1");
     println!("cargo:rerun-if-env-changed=GT_NO_BUMP");
     let (final_version, final_date) = if profile == "release" && !no_bump {
+        // Só uma versão nova exige repetir o carimbo a cada compilação.
+        println!("cargo:rerun-if-changed=.gt_always_trigger_release_stamp");
+        let now_str = local_timestamp_string();
         let bumped = bump_patch_version(&current_version);
         let _ = fs::write(&version_path, format!("{bumped}\n"));
         let _ = fs::write(&date_path, format!("{now_str}\n"));
@@ -47,7 +47,7 @@ fn main() {
             .map(|s| s.trim().to_string())
             .ok()
             .filter(|s| !s.is_empty())
-            .unwrap_or(now_str);
+            .unwrap_or_else(local_timestamp_string);
         (current_version, saved_date)
     };
 
@@ -62,6 +62,8 @@ fn main() {
     println!("cargo:rustc-env=GT_BUILD_TARGET={target}");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=assets/icons/br.gt.Files.ico");
+        println!("cargo:rerun-if-changed=assets/windows/GTFiles.exe.manifest");
         embed_windows_resources(root, &final_version);
     }
 }
@@ -108,7 +110,11 @@ END
     );
     let script_path = out_dir.join("gtfiles.rc");
     let object = out_dir.join("gtfiles-resources.o");
-    let windres = if env::var("HOST").is_ok_and(|host| host.contains("windows")) { "windres" } else { "x86_64-w64-mingw32-windres" };
+    let windres = if env::var("HOST").is_ok_and(|host| host.contains("windows")) {
+        "windres"
+    } else {
+        "x86_64-w64-mingw32-windres"
+    };
     let compiled = fs::write(&script_path, script).is_ok()
         && Command::new(windres)
             .arg("--output-format=coff")

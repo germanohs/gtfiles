@@ -2,21 +2,72 @@ use crate::core::operation_progress::CancelToken;
 use crate::platform::types::PdfExtractError;
 use std::env;
 use std::io::{self, Read};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// O alocador de memória do executável (o `main.rs` liga o jemalloc no Linux).
+/// Alocador usado pelo executável (ver main.rs).
 pub fn allocator_name() -> &'static str {
-    if cfg!(target_os = "macos") {
-        t!("o do macOS", "macOS system allocator")
-    } else {
+    #[cfg(target_os = "linux")]
+    {
         "jemalloc"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        t!("o do macOS", "macOS system allocator")
+    }
+    #[cfg(windows)]
+    {
+        t!("o do Windows", "Windows heap")
     }
 }
 
+#[cfg(unix)]
 pub fn configure_background_command(_cmd: &mut Command) {}
 
+#[cfg(windows)]
+pub fn configure_background_command(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(windows)]
+pub fn find_7zip_executable() -> io::Result<PathBuf> {
+    let candidates = ["7z.exe", "7za.exe"];
+    let mut search_dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|p| env::split_paths(&p).collect())
+        .unwrap_or_default();
+
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(pf) = env::var_os(var) {
+            let dir = PathBuf::from(pf).join("7-Zip");
+            if !search_dirs.contains(&dir) {
+                search_dirs.push(dir);
+            }
+        }
+    }
+
+    for name in candidates {
+        for dir in &search_dirs {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        t!(
+            "7-Zip não encontrado. Instale o 7-Zip para Windows (7z.exe) e tente novamente.",
+            "7-Zip not found. Install 7-Zip for Windows (7z.exe) and try again."
+        ),
+    ))
+}
+
+#[cfg(unix)]
 fn find_executable(candidates: &[&str]) -> Option<PathBuf> {
     // O Finder costuma iniciar o aplicativo sem os prefixos Homebrew no PATH.
     #[cfg(target_os = "macos")]
@@ -42,6 +93,7 @@ fn find_executable(candidates: &[&str]) -> Option<PathBuf> {
     None
 }
 
+#[cfg(unix)]
 pub fn find_7zip_executable() -> io::Result<PathBuf> {
     find_executable(&["7z", "7zz", "7za"]).ok_or_else(|| {
         let message = if cfg!(target_os = "macos") {
@@ -54,7 +106,12 @@ pub fn find_7zip_executable() -> io::Result<PathBuf> {
 }
 
 fn missing_pdftotext() -> PdfExtractError {
-    let message = if cfg!(target_os = "macos") {
+    let message = if cfg!(windows) {
+        t!(
+            "A pesquisa em PDF no Windows requer 'pdftotext.exe' (Poppler) no PATH.",
+            "Searching PDFs on Windows requires 'pdftotext.exe' (Poppler) in the PATH."
+        )
+    } else if cfg!(target_os = "macos") {
         t!(
             "A pesquisa em PDF requer 'pdftotext' (Poppler) para macOS.",
             "Searching PDFs requires 'pdftotext' (Poppler) for macOS."
@@ -78,14 +135,14 @@ pub fn extract_pdf_text(
     }
     #[cfg(target_os = "macos")]
     let executable = find_executable(&["pdftotext"]).ok_or_else(missing_pdftotext)?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let executable = "pdftotext";
-    let mut child = match Command::new(executable)
-        .arg("-enc")
-        .arg("UTF-8")
-        .arg("-nopgbrk")
-        .arg("-q")
-        .arg("--")
+    #[cfg(windows)]
+    let executable = "pdftotext.exe";
+    let mut cmd = Command::new(executable);
+    configure_background_command(&mut cmd);
+    let mut child = match cmd
+        .args(["-enc", "UTF-8", "-nopgbrk", "-q", "--"])
         .arg(path)
         .arg("-")
         .stdin(Stdio::null())
@@ -158,6 +215,12 @@ pub fn extract_pdf_text(
             )
         }));
     }
-    let text = String::from_utf8_lossy(&raw).into_owned();
-    Ok(text.chars().take(max_chars).collect())
+    let mut text = String::from_utf8(raw)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+    if text.len() > max_chars
+        && let Some((end, _)) = text.char_indices().nth(max_chars)
+    {
+        text.truncate(end);
+    }
+    Ok(text)
 }

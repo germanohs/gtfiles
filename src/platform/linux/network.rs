@@ -166,17 +166,9 @@ pub fn list_mounted_network_shares() -> Vec<MountedNetworkShare> {
     let mut active_kio_roots: Vec<PathBuf> = Vec::new();
 
     if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
-        for line in mounts.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 3 {
-                continue;
-            }
-            let src = unescape_mount_path(parts[0]);
-            let mp = PathBuf::from(unescape_mount_path(parts[1]));
-            let fs_type = parts[2];
-
+        for (source, mount, fs_type) in mounts.lines().filter_map(super::storage::mount_fields) {
             if fs_type == "fuse.kio-fuse" {
-                active_kio_roots.push(mp);
+                active_kio_roots.push(PathBuf::from(unescape_mount_path(mount)));
                 continue;
             }
 
@@ -187,9 +179,11 @@ pub fn list_mounted_network_shares() -> Vec<MountedNetworkShare> {
                 _ => continue,
             };
 
+            let mp = PathBuf::from(unescape_mount_path(mount));
             if !seen.insert(mp.clone()) {
                 continue;
             }
+            let src = unescape_mount_path(source);
             let display_name = format_network_mount_name(&src, &mp, proto_label);
             shares.push(MountedNetworkShare {
                 display_name,
@@ -326,34 +320,34 @@ fn format_gvfs_name(raw: &str) -> (String, String) {
 }
 
 pub fn connect_network_share(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
-    let (host, _) = split_host_port(&req.host, req.port);
-    if host.is_empty() {
-        return Err(t!("Informe o endereço IP ou nome do computador na rede.", "Enter the IP address or name of the computer on the network.").to_string());
+    req.validate_connection()?;
+    if req.protocol == NetworkProtocol::Nfs {
+        return connect_nfs(req);
     }
-    if let Some(ref u) = req.username {
-        validate_credential_value(t!("usuário", "username"), u)?;
-    }
-    if let Some(ref p) = req.password {
-        validate_credential_value(t!("senha", "password"), p)?;
-    }
-    if let Some(ref d) = req.domain {
-        validate_credential_value(t!("domínio", "domain"), d)?;
-    }
+    if req.protocol == NetworkProtocol::Smb {
+        let share = req.share_or_path.trim().trim_matches(['/', '\\']);
+        if share.is_empty() {
+            return Err(t!(
+                "Informe o nome da pasta compartilhada (ex.: Documentos ou Share).",
+                "Enter the name of the shared folder (e.g. Documents or Share)."
+            )
+            .to_string());
+        }
 
-    match req.protocol {
-        NetworkProtocol::Smb => connect_smb(req),
-        NetworkProtocol::Nfs => connect_nfs(req),
-        NetworkProtocol::Sftp => connect_sftp(req),
-        NetworkProtocol::Ftp | NetworkProtocol::WebDav | NetworkProtocol::WebDavs => {
-            connect_user_vfs(req)
+        if req.prefer_kernel_cifs {
+            return mount_kernel_cifs(req);
         }
     }
+    connect_user_vfs(req)
 }
 
 fn register_kio_session_mount(req: &NetworkConnectRequest, mount_point: &Path) {
-    dismissed_kio_mounts().lock().unwrap().remove(mount_point);
-    if let Some(parent) = mount_point.parent() {
-        dismissed_kio_mounts().lock().unwrap().remove(parent);
+    {
+        let mut dismissed = dismissed_kio_mounts().lock().unwrap();
+        dismissed.remove(mount_point);
+        if let Some(parent) = mount_point.parent() {
+            dismissed.remove(parent);
+        }
     }
     let entry = MountedNetworkShare {
         display_name: req.display_label(),
@@ -370,48 +364,17 @@ fn register_kio_session_mount(req: &NetworkConnectRequest, mount_point: &Path) {
     }
 }
 
-fn connect_smb(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
-    let share = req.share_or_path.trim().trim_matches(['/', '\\']);
-    if share.is_empty() {
-        return Err(t!("Informe o nome da pasta compartilhada (ex.: Documentos ou Share).", "Enter the name of the shared folder (e.g. Documents or Share).").to_string());
-    }
-
-    if req.prefer_kernel_cifs {
-        return mount_kernel_cifs(req);
-    }
-
-    let uri_with_creds = req.build_uri(true);
-    match try_mount_kio_fuse(&uri_with_creds) {
-        Ok(path) => {
-            register_kio_session_mount(req, &path);
-            return Ok(path);
-        }
-        Err(err) if is_definitive_remote_error(&err) => {
-            return Err(humanize_network_error(&req.build_uri(false), &err));
-        }
-        Err(_) => {}
-    }
-
-    match try_mount_gvfs(req) {
-        Ok(path) => return Ok(path),
-        Err(err) if is_definitive_remote_error(&err) => {
-            return Err(humanize_network_error(&req.build_uri(false), &err));
-        }
-        Err(_) => {}
-    }
-
-    mount_kernel_cifs(req)
-}
-
-fn is_definitive_remote_error(err: &str) -> bool {
-    let lower = err.to_ascii_lowercase();
+fn authentication_error(lower: &str) -> bool {
     lower.contains("authentication")
         || lower.contains("autenticação")
         || lower.contains("access denied")
         || lower.contains("permission denied")
         || lower.contains("logon")
         || lower.contains("password")
-        || lower.contains("unknown host")
+}
+
+fn connection_error(lower: &str) -> bool {
+    lower.contains("unknown host")
         || lower.contains("host unreachable")
         || lower.contains("host is down")
         || lower.contains("no route to host")
@@ -419,6 +382,12 @@ fn is_definitive_remote_error(err: &str) -> bool {
         || lower.contains("connection refused")
         || lower.contains("timed out")
         || lower.contains("timeout")
+}
+
+fn is_definitive_remote_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    authentication_error(&lower)
+        || connection_error(&lower)
         || lower.contains("does not exist")
         || lower.contains("no such file")
         || lower.contains("not found")
@@ -426,33 +395,25 @@ fn is_definitive_remote_error(err: &str) -> bool {
 
 fn humanize_network_error(safe_uri: &str, raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("authentication")
-        || lower.contains("access denied")
-        || lower.contains("permission denied")
-        || lower.contains("logon")
-        || lower.contains("password")
-    {
+    if authentication_error(&lower) {
         return tf!(
-            "Acesso negado ao conectar em `{safe_uri}`. Verifique usuário, senha e domínio/grupo de trabalho.\n\nDetalhes: {raw}", "Access denied when connecting to `{safe_uri}`. Check the username, password and domain/workgroup.\n\nDetails: {raw}"
+            "Acesso negado ao conectar em `{safe_uri}`. Verifique usuário, senha e domínio/grupo de trabalho.\n\nDetalhes: {raw}",
+            "Access denied when connecting to `{safe_uri}`. Check the username, password and domain/workgroup.\n\nDetails: {raw}"
         );
     }
-    if lower.contains("unknown host")
-        || lower.contains("host unreachable")
-        || lower.contains("host is down")
-        || lower.contains("no route to host")
-        || lower.contains("could not connect")
-        || lower.contains("connection refused")
-        || lower.contains("timed out")
-        || lower.contains("timeout")
-    {
+    if connection_error(&lower) {
         return tf!(
-            "Não foi possível alcançar `{safe_uri}`. Verifique o endereço IP/nome, porta, rede e se o serviço está ativo.\n\nDetalhes: {raw}", "Could not reach `{safe_uri}`. Check the IP address/name, port, network and whether the service is running.\n\nDetails: {raw}"
+            "Não foi possível alcançar `{safe_uri}`. Verifique o endereço IP/nome, porta, rede e se o serviço está ativo.\n\nDetalhes: {raw}",
+            "Could not reach `{safe_uri}`. Check the IP address/name, port, network and whether the service is running.\n\nDetails: {raw}"
         );
     }
-    tf!("Falha ao conectar em `{safe_uri}`:\n{raw}", "Failed to connect to `{safe_uri}`:\n{raw}")
+    tf!(
+        "Falha ao conectar em `{safe_uri}`:\n{raw}",
+        "Failed to connect to `{safe_uri}`:\n{raw}"
+    )
 }
 
-fn connect_sftp(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
+fn connect_user_vfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
     let uri = req.build_uri(true);
     let mut errors = Vec::new();
     match try_mount_kio_fuse(&uri) {
@@ -472,41 +433,26 @@ fn connect_sftp(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
         }
         Err(err) => errors.push(format!("GVFS: {err}")),
     }
-    match try_mount_sshfs(req) {
-        Ok(path) => Ok(path),
-        Err(err) => {
-            errors.push(format!("SSHFS: {err}"));
-            Err(tf!(
-                "Não foi possível conectar via SFTP em `{}`:\n\n{}", "Could not connect via SFTP to `{}`:\n\n{}",
-                req.build_uri(false),
-                errors.join("\n")
-            ))
-        }
+    if req.protocol == NetworkProtocol::Smb {
+        return mount_kernel_cifs(req);
     }
-}
-
-fn connect_user_vfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
-    let uri = req.build_uri(true);
-    let mut errors = Vec::new();
-    match try_mount_kio_fuse(&uri) {
-        Ok(p) => {
-            register_kio_session_mount(req, &p);
-            return Ok(p);
-        }
-        Err(e) if is_definitive_remote_error(&e) => {
-            return Err(humanize_network_error(&req.build_uri(false), &e));
-        }
-        Err(e) => errors.push(format!("KIO-FUSE: {e}")),
-    }
-    match try_mount_gvfs(req) {
-        Ok(p) => return Ok(p),
-        Err(e) if is_definitive_remote_error(&e) => {
-            return Err(humanize_network_error(&req.build_uri(false), &e));
-        }
-        Err(e) => errors.push(format!("GVFS: {e}")),
+    if req.protocol == NetworkProtocol::Sftp {
+        return match try_mount_sshfs(req) {
+            Ok(path) => Ok(path),
+            Err(err) => {
+                errors.push(format!("SSHFS: {err}"));
+                Err(tf!(
+                    "Não foi possível conectar via SFTP em `{}`:\n\n{}",
+                    "Could not connect via SFTP to `{}`:\n\n{}",
+                    req.build_uri(false),
+                    errors.join("\n")
+                ))
+            }
+        };
     }
     Err(tf!(
-        "Não foi possível montar {} no espaço do usuário.\nInstale `kio-fuse` (KDE) ou `gvfs` (GNOME).\n\nDetalhes:\n{}", "Could not mount {} in user space.\nInstall `kio-fuse` (KDE) or `gvfs` (GNOME).\n\nDetails:\n{}",
+        "Não foi possível montar {} no espaço do usuário.\nInstale `kio-fuse` (KDE) ou `gvfs` (GNOME).\n\nDetalhes:\n{}",
+        "Could not mount {} in user space.\nInstall `kio-fuse` (KDE) or `gvfs` (GNOME).\n\nDetails:\n{}",
         req.build_uri(false),
         errors.join("\n")
     ))

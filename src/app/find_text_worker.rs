@@ -1,72 +1,27 @@
 use crate::app::content_prefilter::{RawPrefilter, RawScan};
 use crate::app::content_reader::{
-    binary_file_error, is_encoding_invalid_error, resolve_encoding, ContentReadError,
-    ResolvedEncoding, StrictStreamDecoder,
+    ContentReadError, READ_BUFFER_SIZE, Source, binary_file_error, resolve_encoding,
+    with_encoding_fallback,
 };
 use crate::core::binary_filter::count_disallowed_utf8_controls;
+use crate::core::matcher::NeedleMatcher;
 use crate::core::models::{ContentMatchLine, ContentSearchSummary};
 use crate::core::operation_progress::CancelToken;
 use crate::core::search_query::{
-    has_word_boundaries, ContentEncoding, SearchQueryError, MAX_LITERAL_CHARACTERS,
+    ContentEncoding, PREVIEW_CONTEXT, SearchQueryError, validate_literal,
 };
-use memchr::memmem::Finder;
-use regex::{Regex, RegexBuilder};
 use crate::platform::fs_ops::MappedFile;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub const MAX_PREVIEW_LINES: usize = 200;
-pub const MAX_PREVIEW_CHARACTERS: usize = 512;
-const READ_BUFFER_SIZE: usize = 64 * 1024;
-const PREVIEW_CONTEXT: usize = 128;
+pub use crate::core::search_query::{MAX_PREVIEW_CHARACTERS, MAX_PREVIEW_LINES};
 /// Arquivo que cabe aqui é lido com uma chamada só e pesquisado na memória.
 const FILE_BUFFER_SIZE: usize = 256 * 1024;
 /// A partir deste tamanho o pré-filtro varre o arquivo mapeado, onde o sistema permite. Abaixo
 /// disso, criar e desfazer o mapeamento custa mais que copiar os bytes.
 const MMAP_MIN_BYTES: u64 = 128 * 1024;
-
-/// De onde o motor lê o arquivo: do disco, em blocos, ou de um arquivo pequeno já na memória.
-enum Source<'a> {
-    File(&'a mut File),
-    Mem { data: &'a [u8], pos: usize },
-}
-
-impl Source<'_> {
-    fn rewind(&mut self) -> io::Result<()> {
-        match self {
-            Source::File(file) => file.seek(SeekFrom::Start(0)).map(drop),
-            Source::Mem { pos, .. } => {
-                *pos = 0;
-                Ok(())
-            }
-        }
-    }
-
-    /// Próximo bloco, vazio no fim. Do disco, lê até juntar `min` bytes ou o arquivo acabar.
-    fn next<'b>(&'b mut self, buf: &'b mut [u8], min: usize) -> io::Result<&'b [u8]> {
-        match self {
-            Source::File(file) => {
-                let mut count = 0usize;
-                while count < min {
-                    let n = file.read(&mut buf[count..])?;
-                    if n == 0 {
-                        break;
-                    }
-                    count += n;
-                }
-                Ok(&buf[..count])
-            }
-            Source::Mem { data, pos } => {
-                let end = (*pos + buf.len()).min(data.len());
-                let block = &data[*pos..end];
-                *pos = end;
-                Ok(block)
-            }
-        }
-    }
-}
 
 /// O que o pré-filtro concluiu sobre um arquivo aberto.
 enum Prefiltered {
@@ -83,192 +38,6 @@ fn file_changed_error() -> ContentReadError {
         "O arquivo mudou de tamanho durante a pesquisa.",
         "The file changed size during the search."
     )))
-}
-
-enum NeedleMatcher {
-    CaseSensitive(Box<Finder<'static>>),
-    AsciiInsensitive {
-        needle: Vec<u8>,
-        rare_idx: usize,
-        rare_lower: u8,
-        rare_upper: u8,
-    },
-    UnicodeInsensitive(Regex),
-}
-
-pub(super) fn ascii_freq_rank(b: u8) -> u16 {
-    match b.to_ascii_lowercase() {
-        b' ' | b'\t' => 1000,
-        b'e' => 950,
-        b'a' => 900,
-        b'o' => 860,
-        b'i' => 840,
-        b's' => 820,
-        b'r' => 800,
-        b'n' => 780,
-        b't' => 760,
-        b'd' => 700,
-        b'l' => 680,
-        b'c' => 660,
-        b'u' => 640,
-        b'm' => 620,
-        b'p' => 600,
-        b'g' | b'f' | b'b' | b'v' | b'h' => 450,
-        b'0'..=b'9' => 380,
-        b'_' | b'-' | b'.' | b'/' | b'=' | b':' | b';' => 300,
-        b'k' | b'w' | b'y' | b'j' | b'x' | b'z' | b'q' => 220,
-        _ => 120,
-    }
-}
-
-impl NeedleMatcher {
-    fn new(needle: &str, match_case: bool) -> Result<Self, SearchQueryError> {
-        if match_case {
-            Ok(NeedleMatcher::CaseSensitive(Box::new(
-                Finder::new(needle.as_bytes()).into_owned(),
-            )))
-        } else if needle.is_ascii() {
-            let lower = needle.as_bytes().to_ascii_lowercase();
-            let (rare_idx, &rare_lower) = lower
-                .iter()
-                .enumerate()
-                .min_by_key(|&(_, &b)| ascii_freq_rank(b))
-                .unwrap_or((0, &0));
-            let rare_upper = rare_lower.to_ascii_uppercase();
-            Ok(NeedleMatcher::AsciiInsensitive {
-                needle: lower,
-                rare_idx,
-                rare_lower,
-                rare_upper,
-            })
-        } else {
-            let re = RegexBuilder::new(&regex::escape(needle))
-                .case_insensitive(true)
-                .unicode(true)
-                .build()
-                .map_err(|err| SearchQueryError(tf!("Erro ao preparar busca literal: {err}", "Error preparing the literal search: {err}")))?;
-            Ok(NeedleMatcher::UnicodeInsensitive(re))
-        }
-    }
-
-    /// Retorna `(start, end)` em bytes (limites UTF-8 válidos) da primeira ocorrência em `haystack`.
-    /// Se `defer_unterminated_end` for verdadeiro e `whole_word` estiver ativo, ignora correspondências
-    /// que tocam exatamente o fim de `haystack` até o próximo bloco ou EOF confirmar a fronteira da palavra.
-    fn find_first_bounded(
-        &self,
-        haystack: &str,
-        whole_word: bool,
-        defer_unterminated_end: bool,
-    ) -> Option<(usize, usize)> {
-        let mut pos = 0usize;
-        loop {
-            let (start, end) = match self {
-                NeedleMatcher::CaseSensitive(finder) => {
-                    let h = haystack.as_bytes();
-                    let n_len = finder.needle().len();
-                    let rel = finder.find(&h[pos..])?;
-                    let s = pos + rel;
-                    (s, s + n_len)
-                }
-                NeedleMatcher::AsciiInsensitive {
-                    needle,
-                    rare_idx,
-                    rare_lower,
-                    rare_upper,
-                } => {
-                    let h = haystack.as_bytes();
-                    if needle.is_empty() {
-                        return Some((0, 0));
-                    }
-                    if needle.len() > h.len() {
-                        return None;
-                    }
-                    let search_end = h.len() - needle.len() + *rare_idx;
-                    let mut p = pos.max(*rare_idx);
-                    let mut found = None;
-                    while p <= search_end {
-                        let rel = if *rare_lower == *rare_upper {
-                            memchr::memchr(*rare_lower, &h[p..=search_end])
-                        } else {
-                            memchr::memchr2(*rare_lower, *rare_upper, &h[p..=search_end])
-                        };
-                        let Some(off) = rel else { break };
-                        let hit_rare = p + off;
-                        let s = hit_rare - *rare_idx;
-                        let e = s + needle.len();
-                        if h[s..e].eq_ignore_ascii_case(needle)
-                            && haystack.is_char_boundary(s)
-                            && haystack.is_char_boundary(e)
-                        {
-                            found = Some((s, e, hit_rare + 1));
-                            break;
-                        }
-                        p = hit_rare + 1;
-                    }
-                    let (s, e, next_rare_pos) = found?;
-                    if whole_word
-                        && ((defer_unterminated_end && e == haystack.len())
-                            || !has_word_boundaries(haystack, s, e))
-                    {
-                        pos = next_rare_pos;
-                        if pos > search_end {
-                            return None;
-                        }
-                        continue;
-                    }
-                    return Some((s, e));
-                }
-                NeedleMatcher::UnicodeInsensitive(re) => {
-                    let m = re.find_at(haystack, pos)?;
-                    (m.start(), m.end())
-                }
-            };
-
-            if whole_word
-                && ((defer_unterminated_end && end == haystack.len())
-                    || !has_word_boundaries(haystack, start, end))
-            {
-                let step = haystack[start..].chars().next().map_or(1, char::len_utf8);
-                pos = start + step;
-                if pos >= haystack.len() {
-                    return None;
-                }
-                continue;
-            }
-            return Some((start, end));
-        }
-    }
-
-    /// Retorna todas as ocorrências não sobrepostas `(start, end)` em `haystack`.
-    fn find_all(&self, haystack: &str, whole_word: bool) -> Vec<(usize, usize)> {
-        let mut out = Vec::new();
-        self.append_matches(haystack, whole_word, 0, &mut out);
-        out
-    }
-
-    fn append_matches(
-        &self,
-        haystack: &str,
-        whole_word: bool,
-        mut offset: usize,
-        out: &mut Vec<(usize, usize)>,
-    ) {
-        while offset < haystack.len() {
-            let sub = &haystack[offset..];
-            let Some((rel_s, rel_e)) = self.find_first_bounded(sub, false, false) else {
-                break;
-            };
-            let abs_s = offset + rel_s;
-            let abs_e = offset + rel_e;
-            if !whole_word || has_word_boundaries(haystack, abs_s, abs_e) {
-                out.push((abs_s, abs_e));
-                offset = abs_e.max(abs_s + 1);
-            } else {
-                let step = haystack[abs_s..].chars().next().map_or(1, char::len_utf8);
-                offset = abs_s + step;
-            }
-        }
-    }
 }
 
 /// Motor de streaming de conteúdo literal unificado (`FindTextInFiles2` + otimizações do `FindTextInFilesRust2`):
@@ -322,28 +91,36 @@ impl FindTextContentWorker {
     ) -> Result<Self, SearchQueryError> {
         if text.is_empty() {
             return Err(SearchQueryError(
-                t!("Informe um texto para a pesquisa literal de conteúdo.", "Enter a text for the literal content search.").to_string(),
+                t!(
+                    "Informe um texto para a pesquisa literal de conteúdo.",
+                    "Enter a text for the literal content search."
+                )
+                .to_string(),
             ));
         }
+        validate_literal(text)?;
+        let matcher = NeedleMatcher::new(text, match_case)?;
+        Ok(Self::from_matcher(
+            text, match_case, whole_word, encoding, matcher,
+        ))
+    }
+
+    pub(crate) fn from_matcher(
+        text: &str,
+        match_case: bool,
+        whole_word: bool,
+        encoding: ContentEncoding,
+        matcher: NeedleMatcher,
+    ) -> Self {
         let needle_chars = text.chars().count();
-        if needle_chars > MAX_LITERAL_CHARACTERS {
-            return Err(SearchQueryError(
-                t!("O texto da pesquisa literal deve ter no máximo 32.768 caracteres.", "The literal search text must be at most 32,768 characters long.").to_string(),
-            ));
-        }
-        if text.contains('\r') || text.contains('\n') {
-            return Err(SearchQueryError(
-                t!("A pesquisa literal aceita somente um texto de uma única linha.", "The literal search accepts only a single-line text.").to_string(),
-            ));
-        }
         let overlap_min = if whole_word {
             needle_chars + 2
         } else {
             needle_chars.saturating_sub(1)
         };
         let overlap_char_limit = PREVIEW_CONTEXT.max(overlap_min);
-        Ok(Self {
-            matcher: NeedleMatcher::new(text, match_case)?,
+        Self {
+            matcher,
             prefilter: RawPrefilter::new(text, match_case),
             selection: encoding,
             whole_word,
@@ -369,7 +146,7 @@ impl FindTextContentWorker {
             matched: false,
             skip_lf: false,
             truncated: false,
-        })
+        }
     }
 
     /// Desliga o mapeamento de arquivos grandes; o pré-filtro passa a ler em blocos, como já faz
@@ -544,136 +321,27 @@ impl FindTextContentWorker {
         source: &mut Source<'_>,
         cancel: &CancelToken,
     ) -> Result<ContentSearchSummary, ContentReadError> {
-        match self.search_source_with_mode(source, false, cancel) {
-            Err(err)
-                if self.selection == ContentEncoding::AutoUtf8OrLatin1
-                    && is_encoding_invalid_error(&err) =>
-            {
-                self.search_source_with_mode(source, true, cancel)
-            }
-            other => other,
-        }
-    }
-
-    fn search_source_with_mode(
-        &mut self,
-        source: &mut Source<'_>,
-        force_latin1: bool,
-        cancel: &CancelToken,
-    ) -> Result<ContentSearchSummary, ContentReadError> {
-        let mut read_buf = std::mem::take(&mut self.read_buffer);
-        if read_buf.len() < READ_BUFFER_SIZE {
-            read_buf.resize(READ_BUFFER_SIZE, 0);
-        }
-        let res = self.search_source_with_buf(source, &mut read_buf, force_latin1, cancel);
-        self.read_buffer = read_buf;
-        res
-    }
-
-    fn search_source_with_buf(
-        &mut self,
-        source: &mut Source<'_>,
-        read_buf: &mut [u8],
-        force_latin1: bool,
-        cancel: &CancelToken,
-    ) -> Result<ContentSearchSummary, ContentReadError> {
-        if cancel.is_cancelled() {
-            return Err(ContentReadError::Cancelled);
-        }
-        self.reset();
-        source.rewind()?;
-
-        let first = source.next(read_buf, 4096)?;
-        let mut total_bytes = first.len() as u64;
-        self.bytes_read.store(total_bytes, Ordering::Relaxed);
-
-        let (mut encoding, mut skip) = resolve_encoding(first, self.selection)?;
-        if force_latin1 {
-            if memchr::memchr(0, first).is_some() {
-                return Err(binary_file_error());
-            }
-            encoding = ResolvedEncoding::EncodingRs(encoding_rs::WINDOWS_1252);
-            skip = 0;
-        }
-        let mut decoder = StrictStreamDecoder::new(encoding);
-
-        if first.len() > skip {
-            if encoding == ResolvedEncoding::Utf8
-                && let Ok(valid) = simdutf8::compat::from_utf8(&first[skip..])
-            {
-                self.process_characters(valid, cancel)?;
-            } else {
-                let mut decoded = std::mem::take(&mut self.decoded_chunk);
-                decoded.clear();
-                let res = decoder.decode_chunk(&first[skip..], false, &mut decoded);
-                if let Err(err) = res {
-                    self.decoded_chunk = decoded;
-                    return Err(err);
-                }
-                let proc_res = self.process_characters(&decoded, cancel);
-                self.decoded_chunk = decoded;
-                proc_res?;
-            }
-        }
-
-        loop {
-            if cancel.is_cancelled() {
-                return Err(ContentReadError::Cancelled);
-            }
-            let block = source.next(read_buf, 1)?;
-            if block.is_empty() {
-                break;
-            }
-            total_bytes += block.len() as u64;
-            self.bytes_read.store(total_bytes, Ordering::Relaxed);
-
-            // Caminho rápido zero-copy para UTF-8 válido diretamente do bloco de 64 KiB.
-            if encoding == ResolvedEncoding::Utf8 && decoder.has_no_carry() {
-                match simdutf8::compat::from_utf8(block) {
-                    Ok(valid) => {
-                        self.process_characters(valid, cancel)?;
-                        continue;
-                    }
-                    Err(err) if err.error_len().is_some() => {
-                        return Err(crate::app::content_reader::invalid_encoding_error());
-                    }
-                    Err(_) => {
-                        // Sequência UTF-8 partida no limite de 64 KiB: usa decoder stateful abaixo.
-                    }
-                }
-            }
-
-            let mut decoded = std::mem::take(&mut self.decoded_chunk);
-            decoded.clear();
-            let res = decoder.decode_chunk(block, false, &mut decoded);
-            if let Err(err) = res {
-                self.decoded_chunk = decoded;
-                return Err(err);
-            }
-            let proc_res = self.process_characters(&decoded, cancel);
-            self.decoded_chunk = decoded;
-            proc_res?;
-        }
-
-        // Flush obrigatório de EOF: bytes finais incompletos invalidam o arquivo como binário.
-        {
-            let mut decoded = std::mem::take(&mut self.decoded_chunk);
-            decoded.clear();
-            let res = decoder.decode_chunk(&[], true, &mut decoded);
-            if let Err(err) = res {
-                self.decoded_chunk = decoded;
-                return Err(err);
-            }
-            let proc_res = if !decoded.is_empty() {
-                self.process_characters(&decoded, cancel)
-            } else {
-                Ok(())
-            };
-            self.decoded_chunk = decoded;
-            proc_res?;
-        }
-
-        self.finish(cancel)
+        let mut buffer = std::mem::take(&mut self.read_buffer);
+        let mut decoded = std::mem::take(&mut self.decoded_chunk);
+        let result = with_encoding_fallback(self.selection, |force_latin1| {
+            self.reset();
+            source.rewind()?;
+            source.visit_text(
+                self.selection,
+                force_latin1,
+                cancel,
+                &mut buffer,
+                &mut decoded,
+                |text, bytes| {
+                    self.bytes_read.store(bytes, Ordering::Relaxed);
+                    self.process_characters(text, cancel)
+                },
+            )?;
+            self.finish(cancel)
+        });
+        self.read_buffer = buffer;
+        self.decoded_chunk = decoded;
+        result
     }
 
     pub fn search_text(
@@ -727,110 +395,65 @@ impl FindTextContentWorker {
             return Err(binary_file_error());
         }
 
-        let mut bytes = block.as_bytes();
-        let mut pos = 0usize;
-        if self.skip_lf && !bytes.is_empty() {
+        let mut slice = block;
+        if self.skip_lf && !slice.is_empty() {
             self.skip_lf = false;
-            if bytes[0] == b'\n' {
-                pos = 1;
-            }
+            slice = slice.strip_prefix('\n').unwrap_or(slice);
         }
-        bytes = &bytes[pos..];
-        let mut slice = &block[pos..];
 
         while !slice.is_empty() {
             if cancel.is_cancelled() {
                 return Err(ContentReadError::Cancelled);
             }
 
-            // Caminho rápido em bloco inteiro: varre o bloco inteiro em SIMD antes de dividir linhas.
-            if self.window.is_empty() && !self.matched {
-                match self.matcher.find_first_bounded(slice, self.whole_word, false) {
-                    None => {
-                        if let Some(&last_b) = bytes.last() {
-                            if last_b == b'\n' {
-                                self.line_number += count_line_breaks(bytes);
-                            } else if last_b == b'\r' {
-                                self.line_number += count_line_breaks(bytes);
-                                self.skip_lf = true;
-                            } else if let Some(last_nl) = memchr::memrchr2(b'\r', b'\n', bytes) {
-                                self.line_number += count_line_breaks(&bytes[..=last_nl]);
-                                self.keep_nonmatching_tail(&slice[last_nl + 1..]);
-                            } else {
-                                self.keep_nonmatching_tail(slice);
-                            }
-                        }
-                        break;
+            // Sem uma linha pendente, procure o primeiro acerto no bloco inteiro.
+            // Pule todas as linhas anteriores, mantendo a cauda se não houver acerto.
+            let first_hit = if self.window.is_empty() && !self.matched {
+                let bytes = slice.as_bytes();
+                let Some((start, end)) =
+                    self.matcher
+                        .find_first_bounded(slice, self.whole_word, false)
+                else {
+                    if bytes.ends_with(b"\n") || bytes.ends_with(b"\r") {
+                        self.line_number += count_line_breaks(bytes);
+                        self.skip_lf = bytes.ends_with(b"\r");
+                    } else if let Some(last) = memchr::memrchr2(b'\r', b'\n', bytes) {
+                        self.line_number += count_line_breaks(&bytes[..=last]);
+                        self.keep_nonmatching_tail(&slice[last + 1..]);
+                    } else {
+                        self.keep_nonmatching_tail(slice);
                     }
-                    Some((hit_start, hit_end)) => {
-                        let mut line_start = 0;
-                        if let Some(prev_nl) =
-                            memchr::memrchr2(b'\r', b'\n', &bytes[..hit_start])
-                        {
-                            self.line_number += count_line_breaks(&bytes[..=prev_nl]);
-                            line_start = prev_nl + 1;
-                            slice = &slice[line_start..];
-                            bytes = &bytes[prev_nl + 1..];
-                        }
-                        match memchr::memchr2(b'\r', b'\n', bytes) {
-                            Some(term) => {
-                                let line_slice = &slice[..term];
-                                // Literal needles cannot contain CR/LF. The match and its
-                                // word boundaries were already verified on the full block.
-                                self.record_complete_fast_line(
-                                    line_slice, hit_start - line_start, hit_end - line_start,
-                                );
-                                let sep = bytes[term];
-                                let mut next = term + 1;
-                                if sep == b'\r' {
-                                    if next < bytes.len() {
-                                        if bytes[next] == b'\n' {
-                                            next += 1;
-                                        }
-                                    } else {
-                                        self.skip_lf = true;
-                                    }
-                                }
-                                slice = &slice[next..];
-                                bytes = &bytes[next..];
-                                continue;
-                            }
-                            None => {
-                                self.process_segment(slice);
-                                break;
-                            }
-                        }
-                    }
+                    break;
+                };
+                let offset = memchr::memrchr2(b'\r', b'\n', &bytes[..start]).map_or(0, |i| i + 1);
+                if offset != 0 {
+                    self.line_number += count_line_breaks(&bytes[..offset]);
+                    slice = &slice[offset..];
                 }
+                Some((start - offset, end - offset))
+            } else {
+                None
+            };
+
+            let bytes = slice.as_bytes();
+            let Some(term) = memchr::memchr2(b'\r', b'\n', bytes) else {
+                self.process_segment(slice);
+                break;
+            };
+            if let Some((start, end)) = first_hit {
+                self.record_complete_fast_line(&slice[..term], start, end);
+            } else {
+                self.process_segment(&slice[..term]);
+                if !self.matched && self.whole_word && !self.window.is_empty() {
+                    self.try_match_window(false);
+                }
+                self.complete_line();
             }
 
-            // Continuação de linha que atravessou fronteira de bloco.
-            match memchr::memchr2(b'\r', b'\n', bytes) {
-                None => {
-                    self.process_segment(slice);
-                    break;
-                }
-                Some(term) => {
-                    self.process_segment(&slice[..term]);
-                    // Dentro de `term`, o separador garante que não estamos no EOF sem fronteira.
-                    if !self.matched && self.whole_word && !self.window.is_empty() {
-                        self.try_match_window(false);
-                    }
-                    self.complete_line();
-                    let sep = bytes[term];
-                    let mut next = term + 1;
-                    if sep == b'\r' {
-                        if next < bytes.len() {
-                            if bytes[next] == b'\n' {
-                                next += 1;
-                            }
-                        } else {
-                            self.skip_lf = true;
-                        }
-                    }
-                    slice = &slice[next..];
-                    bytes = &bytes[next..];
-                }
+            slice = &slice[term + 1..];
+            if bytes[term] == b'\r' {
+                self.skip_lf = slice.is_empty();
+                slice = slice.strip_prefix('\n').unwrap_or(slice);
             }
         }
         Ok(())
@@ -1067,6 +690,10 @@ impl FindTextContentWorker {
             }
         }
         self.line_number += 1;
+        self.reset_line();
+    }
+
+    fn reset_line(&mut self) {
         self.line_chars = 0;
         self.window.clear();
         self.window_chars = 0;
@@ -1105,20 +732,12 @@ impl FindTextContentWorker {
 
     fn reset(&mut self) {
         self.lines.clear();
-        self.window.clear();
-        self.window_chars = 0;
-        self.overlap_chars = 0;
-        self.preview.clear();
-        self.preview_chars = 0;
-        self.preview_content_chars = 0;
-        self.preview_start_chars = 0;
+        self.reset_line();
         self.line_number = 1;
-        self.line_chars = 0;
         self.matching_lines = 0;
         self.total_chars = 0;
         self.control_chars = 0;
         self.bytes_read.store(0, Ordering::Relaxed);
-        self.matched = false;
         self.skip_lf = false;
         self.truncated = false;
     }

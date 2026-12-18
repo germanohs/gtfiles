@@ -1,0 +1,321 @@
+//! Regras de cópia e renomeação compartilhadas pelos sistemas de arquivos.
+use super::copier::{NativeCopier, rename_noreplace};
+use super::fs_ops::same_path;
+#[cfg(not(target_os = "macos"))]
+use crate::core::{
+    file_snapshot::FileSnapshot,
+    operation_progress::CancelToken,
+    paths::{is_filesystem_root, normalize_lexical, validate_operation_paths},
+};
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+/// Cada copiador guarda um único descritor para arquivos consecutivos da mesma pasta.
+#[derive(Default)]
+pub(super) struct DestinationDir {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl NativeCopier {
+    pub fn take_dest_dir(&mut self, parent: &Path) -> Option<File> {
+        let cache = &mut self.dest_dir;
+        if cache.path.as_os_str() == parent.as_os_str() {
+            cache.file.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn keep_dest_dir(&mut self, parent: &Path, dir: File) {
+        let cache = &mut self.dest_dir;
+        if cache.path.as_os_str() != parent.as_os_str() {
+            parent.clone_into(&mut cache.path);
+        }
+        cache.file = Some(dir);
+    }
+}
+
+pub fn cancelled_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Interrupted,
+        t!("Operação cancelada.", "Operation canceled."),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+impl NativeCopier {
+    /// O motor escolhe o nome temporário e publica o arquivo depois da verificação.
+    pub fn copy_to_new_file<F>(
+        &mut self,
+        src: &mut File,
+        meta: &FileSnapshot,
+        path: &Path,
+        cancel: &CancelToken,
+        on_written: &mut F,
+    ) -> io::Result<bool>
+    where
+        F: FnMut(u64) -> io::Result<()>,
+    {
+        if cancel.is_cancelled() {
+            return Err(cancelled_error());
+        }
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .mode(0o600);
+        }
+        let mut dst = options.open(path)?;
+        #[cfg(windows)]
+        let _ = dst.set_len(meta.len);
+        self.fill(src, meta, &mut dst, cancel, on_written)?;
+        Ok(true)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn truncated_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::UnexpectedEof,
+        t!(
+            "O arquivo foi truncado durante a cópia.",
+            "The file was truncated during the copy."
+        ),
+    )
+}
+
+/// Caminho comum de cópia com o buffer reutilizado pelo leitor. O intervalo
+/// pode acabar antes do fim do arquivo, por exemplo, numa região esparsa.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn copy_buffered(
+    src: &mut File,
+    dst: &mut File,
+    mut remaining: u64,
+    buffer: &mut [u8],
+    cancel: &CancelToken,
+    on_written: &mut impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<()> {
+    use std::io::{Read, Write};
+    while remaining > 0 {
+        if cancel.is_cancelled() {
+            return Err(cancelled_error());
+        }
+        let want = remaining.min(buffer.len() as u64) as usize;
+        let n = match src.read(&mut buffer[..want]) {
+            Ok(0) => return Err(truncated_error()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        dst.write_all(&buffer[..n])?;
+        remaining -= n as u64;
+        on_written(n as u64)?;
+    }
+    Ok(())
+}
+
+pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
+    if source == target {
+        return Ok(());
+    }
+    if !same_path(source, target) {
+        return rename_noreplace(source, target);
+    }
+
+    // Em volumes que ignoram maiúsculas, os dois nomes podem apontar para a mesma entrada.
+    // Nem a troca de nome nem a recuperação podem sobrescrever uma entrada criada no meio.
+    let tmp = source.with_file_name(format!(".gt-rename-{}", Uuid::new_v4().simple()));
+    rename_noreplace(source, &tmp)?;
+    if let Err(err) = rename_noreplace(&tmp, target) {
+        if let Err(restore) = rename_noreplace(&tmp, source) {
+            return Err(io::Error::other(tf!(
+                "{err}. Falha ao restaurar o nome ({restore}). Verifique o arquivo em {}.",
+                "{err}. Could not restore the name ({restore}). Check the file at {}.",
+                tmp.display()
+            )));
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Os comandos Linux e o auxiliar do Windows usam os mesmos caminhos validados.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn transfer_paths(
+    sources: &[PathBuf],
+    destination: &Path,
+    moving: bool,
+) -> Result<(Vec<PathBuf>, PathBuf), String> {
+    if sources.is_empty() {
+        let message = if moving {
+            t!(
+                "Nenhum arquivo ou pasta selecionado para mover.",
+                "No file or folder selected to move."
+            )
+        } else {
+            t!(
+                "Nenhum arquivo ou pasta selecionado para copiar.",
+                "No file or folder selected to copy."
+            )
+        };
+        return Err(message.to_string());
+    }
+    validate_operation_paths(sources, Some(destination))?;
+    let dest = normalize_lexical(destination);
+    if !dest.is_dir() {
+        return Err(tf!(
+            "Pasta de destino inválida ou inexistente: {}",
+            "Invalid or missing destination folder: {}",
+            dest.display()
+        ));
+    }
+    let mut paths = Vec::with_capacity(sources.len());
+    for source in sources {
+        let path = normalize_lexical(source);
+        if moving {
+            if is_filesystem_root(&path) {
+                return Err(t!(
+                    "Operação bloqueada: não é permitido mover a raiz do sistema (/).",
+                    "Operation blocked: moving the system root (/) is not allowed."
+                )
+                .to_string());
+            }
+            if dest.starts_with(&path) {
+                return Err(t!(
+                    "O destino não pode ser a própria origem nem uma subpasta dela.",
+                    "The destination cannot be the source itself or one of its subfolders."
+                )
+                .to_string());
+            }
+            if path.parent() == Some(dest.as_path()) {
+                return Err(tf!(
+                    "{} já está na pasta de destino.",
+                    "{} is already in the destination folder.",
+                    path.display()
+                ));
+            }
+        } else if path == dest {
+            return Err(t!(
+                "A origem e o destino são o mesmo diretório.",
+                "The source and the destination are the same directory."
+            )
+            .to_string());
+        }
+        paths.push(path);
+    }
+    Ok((paths, dest))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn deletion_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    if paths.is_empty() {
+        return Err(t!(
+            "Nenhum item selecionado para excluir.",
+            "No item selected to delete."
+        )
+        .to_string());
+    }
+    validate_operation_paths(paths, None)?;
+    paths
+        .iter()
+        .map(|path| {
+            let path = normalize_lexical(path);
+            if is_filesystem_root(&path) {
+                return Err(t!(
+                    "Operação bloqueada: não é permitido excluir a raiz da unidade/sistema.",
+                    "Operation blocked: deleting the root of the drive/system is not allowed."
+                )
+                .to_string());
+            }
+            Ok(path)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn buffered_copy_respects_length_cancellation_and_eof() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("origem");
+        let dst = dir.path().join("copia");
+        fs::write(&src, b"0123456789").unwrap();
+        let token = CancelToken::new();
+        let run = |len, cancel| {
+            let mut written = 0;
+            let res = copy_buffered(
+                &mut File::open(&src).unwrap(),
+                &mut File::create(&dst).unwrap(),
+                len,
+                &mut [0; 4],
+                &token,
+                &mut |n| {
+                    written += n;
+                    if cancel {
+                        token.cancel();
+                    }
+                    Ok(())
+                },
+            );
+            assert_eq!(fs::metadata(&dst).unwrap().len(), written);
+            res
+        };
+        run(7, false).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"0123456");
+        assert_eq!(
+            run(11, false).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(
+            run(10, true).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert_eq!(fs::read(&dst).unwrap(), b"0123");
+    }
+
+    #[test]
+    fn case_only_rename_keeps_other_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("arquivo");
+        let dst = dir.path().join("Arquivo");
+        let other = dir.path().join("outro");
+        fs::write(&src, "original").unwrap();
+        fs::write(&other, "existente").unwrap();
+        assert_eq!(
+            safe_rename(&src, &other).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        safe_rename(&src, &dst).unwrap();
+        let entries: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.contains(&dst));
+        assert_eq!(fs::read_to_string(dst).unwrap(), "original");
+        assert_eq!(fs::read_to_string(other).unwrap(), "existente");
+    }
+
+    #[test]
+    fn rename_to_existing_hard_link_restores_the_original_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        fs::write(&a, b"data").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        assert!(safe_rename(&a, &b).is_err());
+        assert_eq!(fs::read(&a).unwrap(), b"data");
+        assert_eq!(fs::read(&b).unwrap(), b"data");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+}

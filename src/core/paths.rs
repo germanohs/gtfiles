@@ -1,6 +1,6 @@
 pub use crate::platform::paths::fallback_root;
 use crate::platform::paths::{name_key, path_from_uri, path_within, uri_path};
-use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -35,19 +35,25 @@ pub fn is_filesystem_root(path: &Path) -> bool {
 /// Um pacote de aplicativo costuma ter links internos essenciais à sua execução.
 pub(crate) fn is_application_bundle(path: &Path) -> bool {
     cfg!(target_os = "macos")
-        && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
         && path.join("Contents/Info.plist").is_file()
 }
 
-pub fn normalize_lexical(path: &Path) -> PathBuf {
-    let abs = if path.is_absolute() {
+pub(crate) fn absolute_path(path: &Path) -> PathBuf {
+    if path.is_absolute() {
         path.to_path_buf()
     } else {
         std::env::current_dir()
             .unwrap_or_else(|_| fallback_root())
             .join(path)
-    };
-    let mut out = PathBuf::new();
+    }
+}
+
+pub fn normalize_lexical(path: &Path) -> PathBuf {
+    let abs = absolute_path(path);
+    let mut out = PathBuf::with_capacity(abs.as_os_str().len());
     for comp in abs.components() {
         match comp {
             Component::Prefix(p) => out.push(p.as_os_str()),
@@ -85,26 +91,93 @@ pub fn is_same_or_child(path: &Path, parent: &Path) -> bool {
     path_within(&normalize_lexical(path), &normalize_lexical(parent))
 }
 
-pub fn normalize_roots(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut seen = HashSet::new();
-    let mut unique: Vec<PathBuf> = paths
-        .iter()
-        .map(|p| normalize_lexical(p))
-        .filter(|p| seen.insert(p.clone()))
-        .collect();
-    unique.sort_by_key(|p| p.as_os_str().len());
-    let mut result: Vec<PathBuf> = Vec::with_capacity(unique.len());
-    for p in unique {
-        if !result.iter().any(|other| is_same_or_child(&p, other)) {
-            result.push(p);
+/// Uma entrada vazia viraria a pasta de trabalho ao resolver caminhos relativos.
+/// Valide a seleção inteira antes da primeira renomeação ou escrita.
+pub(crate) fn validate_operation_paths(
+    paths: &[PathBuf],
+    destination: Option<&Path>,
+) -> Result<(), &'static str> {
+    if paths.iter().any(|path| path.as_os_str().is_empty()) {
+        return Err(t!(
+            "A seleção contém um caminho vazio.",
+            "The selection contains an empty path."
+        ));
+    }
+    if destination.is_some_and(|path| path.as_os_str().is_empty()) {
+        return Err(t!(
+            "O caminho de destino está vazio.",
+            "The destination path is empty."
+        ));
+    }
+    Ok(())
+}
+
+/// Caminhos já normalizados. Consultar os ancestrais evita comparar cada item
+/// com todos os demais quando a seleção tem milhares de arquivos irmãos.
+#[derive(Default)]
+pub(crate) struct RootSet(HashSet<PathBuf>);
+
+impl RootSet {
+    pub(crate) fn insert(&mut self, path: &Path) {
+        #[cfg(windows)]
+        let key = PathBuf::from(path.to_string_lossy().to_ascii_lowercase());
+        #[cfg(not(windows))]
+        let key = path.to_owned();
+        self.0.insert(key);
+    }
+
+    pub(crate) fn covers(&self, path: &Path) -> bool {
+        if self.0.is_empty() {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if self.0.len() == 1 {
+            return path.starts_with(self.0.iter().next().unwrap());
+        }
+        // No macOS a equivalência de nomes depende do volume e da composição Unicode.
+        #[cfg(target_os = "macos")]
+        {
+            self.0.iter().any(|root| path_within(path, root))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            #[cfg(windows)]
+            let path = PathBuf::from(path.to_string_lossy().to_ascii_lowercase());
+            path.ancestors().any(|ancestor| self.0.contains(ancestor))
         }
     }
-    result
+}
+
+pub(crate) fn sorted_selection(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = paths.iter().map(|p| normalize_lexical(p)).collect();
+    // Ordem estável: a primeira origem tem prioridade em colisões de nomes.
+    paths.sort_by_key(|p| p.as_os_str().len());
+    paths
+}
+
+pub(crate) fn indexed_roots(paths: &[PathBuf]) -> (Vec<PathBuf>, RootSet) {
+    let mut paths = sorted_selection(paths);
+    let mut roots = RootSet::default();
+    paths.retain(|p| {
+        if roots.covers(p) {
+            return false;
+        }
+        roots.insert(p);
+        true
+    });
+    (paths, roots)
+}
+
+pub fn normalize_roots(paths: &[PathBuf]) -> Vec<PathBuf> {
+    indexed_roots(paths).0
 }
 
 /// Um nome livre para `path`: que não existe no disco nem em `reserved`, a lista de nomes já
 /// tomados pela operação (guardados na forma de `name_key`). O nome devolvido entra na lista.
 pub fn unique_path(path: &Path, is_directory: bool, reserved: &mut HashSet<PathBuf>) -> PathBuf {
+    if fs::symlink_metadata(path).is_err() && reserved.insert(name_key(path)) {
+        return path.to_owned();
+    }
     let fallback = fallback_root();
     let parent = path.parent().unwrap_or(fallback.as_path());
     let (stem, ext) = if is_directory {
@@ -128,13 +201,14 @@ pub fn unique_path(path: &Path, is_directory: bool, reserved: &mut HashSet<PathB
         }
     };
 
-    let mut candidate = path.to_path_buf();
     let mut index = 2u32;
-    while fs::symlink_metadata(&candidate).is_ok() || !reserved.insert(name_key(&candidate)) {
-        candidate = parent.join(format!("{stem} ({index}){ext}"));
+    loop {
+        let candidate = parent.join(format!("{stem} ({index}){ext}"));
+        if fs::symlink_metadata(&candidate).is_err() && reserved.insert(name_key(&candidate)) {
+            return candidate;
+        }
         index += 1;
     }
-    candidate
 }
 
 /// Checks if a paste/drop into `target` would collide with any existing item (including symlinks).
@@ -143,13 +217,12 @@ pub fn detect_paste_conflicts(paths: &[PathBuf], target: &Path) -> Vec<String> {
     let mut conflicts = Vec::new();
     for p in paths {
         let full = normalize_lexical(p);
-        if let Some(name) = full.file_name() {
-            let name_str = name.to_string_lossy().into_owned();
-            if !name_str.is_empty()
-                && fs::symlink_metadata(target.join(name)).is_ok()
-                && seen.insert(name_str.clone())
-            {
-                conflicts.push(name_str);
+        if let Some(name) = full.file_name()
+            && fs::symlink_metadata(target.join(name)).is_ok()
+        {
+            let name = name.to_string_lossy().into_owned();
+            if seen.insert(name.clone()) {
+                conflicts.push(name);
             }
         }
     }
@@ -177,11 +250,7 @@ pub fn parse_uri_list(raw: &str) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty()
-            || trimmed.starts_with('#')
-            || trimmed == "copy"
-            || trimmed == "cut"
-        {
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "copy" || trimmed == "cut" {
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("file://") {
@@ -206,7 +275,10 @@ pub fn expand_address(raw: &str, home: &Path, base: &Path) -> PathBuf {
     if trimmed == "~" {
         return home.to_path_buf();
     }
-    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
         return home.join(rest);
     }
 
@@ -273,4 +345,52 @@ pub fn unescape_mount_path(raw: &str) -> String {
         .replace("\\011", "\t")
         .replace("\\012", "\n")
         .replace("\\134", "\\")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_matches_pairwise_comparison_and_preserves_ties() {
+        let mut input: Vec<PathBuf> = [
+            "proj/z/filho",
+            "proj/á",
+            "proj/b",
+            "proj/z",
+            "proj/./z/../b",
+            "proj/zz",
+            "proj/a",
+            "proj/A",
+            "proj/á/sub",
+            "proj/a\u{301}",
+            "proj/a\u{301}/arquivo",
+        ]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            for b in [0xfe, 0xff] {
+                let p = Path::new("proj").join(std::ffi::OsStr::from_bytes(&[b]));
+                input.extend([p.join("filho"), p]);
+            }
+        }
+        for _ in 0..input.len() {
+            let mut sorted: Vec<_> = input.iter().map(|p| normalize_lexical(p)).collect();
+            sorted.sort_by_key(|p| p.as_os_str().len());
+            let mut expected: Vec<PathBuf> = Vec::new();
+            for path in sorted {
+                if !expected
+                    .iter()
+                    .any(|parent| is_same_or_child(&path, parent))
+                {
+                    expected.push(path);
+                }
+            }
+            assert_eq!(normalize_roots(&input), expected);
+            input.rotate_left(1);
+        }
+    }
 }

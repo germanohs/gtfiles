@@ -1,6 +1,5 @@
 use crate::i18n::{from_locale, Lang};
 use crate::platform::types::{InstalledApp, MountedVolume};
-use crate::core::paths::unescape_mount_path;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
@@ -19,81 +18,19 @@ pub fn system_language() -> Lang {
 }
 
 pub fn list_mounted_volumes() -> Vec<MountedVolume> {
-    const IGNORED_FS: &[&str] = &[
-        "proc",
-        "sysfs",
-        "devtmpfs",
-        "devpts",
-        "tmpfs",
-        "cgroup",
-        "cgroup2",
-        "pstore",
-        "efivarfs",
-        "bpf",
-        "autofs",
-        "mqueue",
-        "hugetlbfs",
-        "debugfs",
-        "tracefs",
-        "securityfs",
-        "configfs",
-        "fusectl",
-        "ramfs",
-        "overlay",
-        "squashfs",
-        "rpc_pipefs",
-        "binfmt_misc",
-        "nsfs",
-        "fuse.portal",
-        "fuse.gvfsd-fuse",
-    ];
-
-    let mut volumes = Vec::new();
-    let mut seen = HashSet::new();
-
-    volumes.push(MountedVolume {
+    let mut volumes = vec![MountedVolume {
         name: t!("Sistema de arquivos (/)", "File system (/)").to_string(),
         mount_point: PathBuf::from("/"),
         fs_type: "root".to_string(),
-    });
-    seen.insert(PathBuf::from("/"));
-
-    if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
-        for line in mounts.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 3 {
-                continue;
-            }
-            let mount_point_raw = unescape_mount_path(parts[1]);
-            let fs_type = parts[2];
-            if IGNORED_FS.contains(&fs_type) {
-                continue;
-            }
-            if mount_point_raw.starts_with("/proc")
-                || mount_point_raw.starts_with("/sys")
-                || mount_point_raw.starts_with("/dev")
-                || mount_point_raw.starts_with("/snap")
-                || mount_point_raw == "/boot"
-                || mount_point_raw == "/boot/efi"
-            {
-                continue;
-            }
-            let mp = PathBuf::from(&mount_point_raw);
-            if !seen.insert(mp.clone()) || !mp.is_dir() {
-                continue;
-            }
-            let label = mp
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| mount_point_raw.clone());
-            volumes.push(MountedVolume {
-                name: format!("{label} ({fs_type})"),
-                mount_point: mp,
-                fs_type: fs_type.to_string(),
-            });
-        }
-    }
+    }];
+    volumes.extend(super::storage::mounted_volumes(
+        false,
+        |_, mount_point, fs_type, label| MountedVolume {
+            name: format!("{label} ({fs_type})"),
+            mount_point,
+            fs_type: fs_type.to_owned(),
+        },
+    ));
     volumes
 }
 

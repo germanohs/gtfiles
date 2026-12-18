@@ -1,7 +1,6 @@
 //! Lista de arquivos virtualizada: desenha só as linhas visíveis (milhões de itens sem custo).
 use crate::fluent;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
@@ -10,7 +9,7 @@ use super::desktop::DialogPurpose;
 use super::icons as I;
 use super::modals::Modal;
 use crate::app::archive::{ArchiveAction, CompressionOptions, SevenZipIntegration};
-use crate::core::models::{format_integer, ExplorerItem, SortColumn};
+use crate::core::models::{SortColumn, folder_display_name, format_integer};
 use crate::core::settings::ExplorerSettings;
 
 #[derive(Clone, Copy)]
@@ -167,18 +166,8 @@ impl GtApp {
                     continue;
                 }
                 let selected = self.selected.contains(&idx);
-                let bg = if selected {
-                    p.subtle
-                } else if resp.hovered() {
-                    p.subtle
-                } else if row % 2 == 1 {
-                    Color32::TRANSPARENT
-                } else {
-                    Color32::TRANSPARENT
-                };
-                // ListView Fluent: preenchimento sutil (raio 4) + "pílula" de acento 3×16 à esquerda.
-                if bg != Color32::TRANSPARENT {
-                    ui.painter().rect_filled(rect.shrink2(Vec2::new(2.0, 1.0)), fluent::cr(fluent::RADIUS_CONTROL), bg);
+                if selected || resp.hovered() {
+                    ui.painter().rect_filled(rect.shrink2(Vec2::new(2.0, 1.0)), fluent::cr(fluent::RADIUS_CONTROL), p.subtle);
                 }
                 if selected {
                     let pill_h = (row_h * 0.5).clamp(12.0, 18.0);
@@ -421,8 +410,8 @@ impl GtApp {
             Some(RowAction::Click { row, shift, ctrl }) => self.select_row(row, shift, ctrl),
             Some(RowAction::Open(row)) => {
                 self.select_row(row, false, false);
-                if let Some(item) = self.ctrl.state.visible_item(row).cloned() {
-                    self.open_item(&item);
+                if let Some(item) = self.ctrl.state.visible_item(row) {
+                    self.open_path(item.full_path.clone(), item.is_directory);
                 }
             }
             // A seleção já foi ajustada na própria linha, antes de o menu abrir.
@@ -466,41 +455,43 @@ impl GtApp {
 
     pub fn item_context_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(250.0);
-        let items: Vec<ExplorerItem> = self.selected_items().into_iter().cloned().collect();
-        let single = items.len() == 1;
-        let first = items.first().cloned();
+        let first = self.selection().next();
+        let dir = first.is_some_and(|i| i.is_directory);
+        let first = first.map(|i| i.full_path.clone());
+        let has_selection = first.is_some();
+        let single = has_selection && self.selected.len() == 1;
         // MenuFlyout do kit (ícone, rótulo, atalho; desabilitado quando não se aplica).
         let menu_item = |ui: &mut egui::Ui, icon: &str, label: &str, shortcut: &str, enabled: bool| -> bool {
             fluent::enabled_if(ui, enabled, |ui| fluent::menu_item(ui, Some(icon), label, shortcut)).clicked()
         };
 
-        if let Some(it) = first.as_ref() {
+        if let Some(path) = first.as_ref() {
             if menu_item(ui, I::ARROW_SQUARE_OUT, t!("Abrir", "Open"), "Enter", single) {
-                self.open_item(it);
+                self.open_path(path.clone(), dir);
                 ui.close();
             }
-            if it.is_directory && menu_item(ui, I::PLUS, t!("Abrir em nova aba", "Open in new tab"), "", single) {
-                self.open_tab(it.full_path.clone());
+            if dir && menu_item(ui, I::PLUS, t!("Abrir em nova aba", "Open in new tab"), "", single) {
+                self.open_tab(path.clone());
                 ui.close();
             }
-            if !it.is_directory && menu_item(ui, I::APP_WINDOW, t!("Abrir com…", "Open with…"), "", single) {
-                let apps = crate::platform::desktop::list_apps_for_file(&it.full_path);
-                self.modal = Some(Modal::OpenWith { path: it.full_path.clone(), apps, filter: String::new() });
+            if !dir && menu_item(ui, I::APP_WINDOW, t!("Abrir com…", "Open with…"), "", single) {
+                let apps = crate::platform::desktop::list_apps_for_file(path);
+                self.modal = Some(Modal::OpenWith { path: path.clone(), apps, filter: String::new() });
                 ui.close();
             }
-            if !it.is_directory && menu_item(ui, I::FOLDER_OPEN, t!("Abrir local do arquivo", "Open file location"), "", single) {
-                if let Some(parent) = it.full_path.parent() {
+            if !dir && menu_item(ui, I::FOLDER_OPEN, t!("Abrir local do arquivo", "Open file location"), "", single) {
+                if let Some(parent) = path.parent() {
                     self.navigate(parent.to_path_buf());
                 }
                 ui.close();
             }
         }
         fluent::divider(ui);
-        if menu_item(ui, I::SCISSORS, t!("Recortar", "Cut"), shortcut!("X"), !items.is_empty()) {
+        if menu_item(ui, I::SCISSORS, t!("Recortar", "Cut"), shortcut!("X"), has_selection) {
             self.cut_selection_to_clipboard();
             ui.close();
         }
-        if menu_item(ui, I::COPY, t!("Copiar", "Copy"), shortcut!("C"), !items.is_empty()) {
+        if menu_item(ui, I::COPY, t!("Copiar", "Copy"), shortcut!("C"), has_selection) {
             self.copy_selection_to_clipboard();
             ui.close();
         }
@@ -508,19 +499,19 @@ impl GtApp {
             self.paste(false);
             ui.close();
         }
-        if let Some(it) = first.as_ref().filter(|i| single && i.is_directory)
+        if let Some(path) = first.as_ref().filter(|_| single && dir)
             && menu_item(ui, I::CLIPBOARD, t!("Colar dentro desta pasta", "Paste into this folder"), "", true)
         {
-            self.paste_into(Some(it.full_path.clone()), false);
+            self.paste_into(Some(path.clone()), false);
             ui.close();
         }
-        if menu_item(ui, I::FOLDER_OPEN, t!("Copiar para…", "Copy to…"), "", !items.is_empty()) {
+        if menu_item(ui, I::FOLDER_OPEN, t!("Copiar para…", "Copy to…"), "", has_selection) {
             let paths = self.selected_paths();
             let start = self.ctrl.state.current_path.clone();
             self.dialogs.pick_folder(ui.ctx(), t!("Copiar para — escolha a pasta de destino", "Copy to — choose the destination folder"), &start, DialogPurpose::CopyTo(paths));
             ui.close();
         }
-        if menu_item(ui, I::ARROW_SQUARE_OUT, t!("Mover para…", "Move to…"), "", !items.is_empty()) {
+        if menu_item(ui, I::ARROW_SQUARE_OUT, t!("Mover para…", "Move to…"), "", has_selection) {
             let paths = self.selected_paths();
             let start = self.ctrl.state.current_path.clone();
             self.dialogs.pick_folder(ui.ctx(), t!("Mover para — escolha a pasta de destino", "Move to — choose the destination folder"), &start, DialogPurpose::MoveTo(paths));
@@ -530,66 +521,141 @@ impl GtApp {
             self.begin_rename_selected();
             ui.close();
         }
-        if menu_item(ui, I::CLIPBOARD_TEXT, t!("Copiar caminho", "Copy path"), shortcut!("Shift+C"), !items.is_empty()) {
+        if menu_item(
+            ui,
+            I::CLIPBOARD_TEXT,
+            t!("Copiar caminho", "Copy path"),
+            shortcut!("Shift+C"),
+            has_selection,
+        ) {
             self.copy_path_text(ui.ctx(), &self.selected_paths());
             ui.close();
         }
         // A ação alterna: o rótulo diz o que vai acontecer com esta pasta.
-        let is_fav = first.as_ref().is_some_and(|i| self.ctrl.state.favorites.iter().any(|f| f.path == i.full_path));
-        let fav_label = if is_fav { t!("Remover dos favoritos", "Remove from favorites") } else { t!("Favoritar pasta", "Add folder to favorites") };
-        if menu_item(ui, I::STAR, fav_label, "", single && first.as_ref().is_some_and(|i| i.is_directory)) {
-            if let Some(it) = &first {
-                self.ctrl.toggle_favorite_path(&it.full_path);
+        let is_fav = first
+            .as_ref()
+            .is_some_and(|i| self.ctrl.state.favorites.iter().any(|f| f.path == *i));
+        let fav_label = if is_fav {
+            t!("Remover dos favoritos", "Remove from favorites")
+        } else {
+            t!("Favoritar pasta", "Add folder to favorites")
+        };
+        if menu_item(ui, I::STAR, fav_label, "", single && dir) {
+            if let Some(path) = &first {
+                self.ctrl.toggle_favorite_path(path);
             }
             ui.close();
         }
         fluent::divider(ui);
         ui.menu_button("7-Zip", |ui| {
-            let is_archive = first.as_ref().is_some_and(|i| !i.is_directory && SevenZipIntegration::is_archive(&i.full_path));
-            if fluent::enabled_if(ui, single && is_archive, |ui| fluent::menu_item(ui, None, t!("Extrair aqui", "Extract here"), "")).clicked() {
-                if let Some(it) = &first {
-                    self.ctrl.start_archive(ArchiveAction::ExtractHere, vec![it.full_path.clone()], CompressionOptions::default());
+            let is_archive = first
+                .as_ref()
+                .is_some_and(|i| !dir && SevenZipIntegration::is_archive(i));
+            if fluent::enabled_if(ui, single && is_archive, |ui| {
+                fluent::menu_item(ui, None, t!("Extrair aqui", "Extract here"), "")
+            })
+            .clicked()
+            {
+                if let Some(path) = &first {
+                    self.ctrl.start_archive(
+                        ArchiveAction::ExtractHere,
+                        vec![path.clone()],
+                        CompressionOptions::default(),
+                    );
                     self.show_ops_panel();
                 }
                 ui.close();
             }
-            if fluent::enabled_if(ui, single && is_archive, |ui| fluent::menu_item(ui, None, t!("Extrair para pasta com o nome do arquivo", "Extract to a folder named after the file"), "")).clicked() {
-                if let Some(it) = &first {
-                    self.ctrl.start_archive(ArchiveAction::ExtractToFolder, vec![it.full_path.clone()], CompressionOptions::default());
+            if fluent::enabled_if(ui, single && is_archive, |ui| {
+                fluent::menu_item(
+                    ui,
+                    None,
+                    t!(
+                        "Extrair para pasta com o nome do arquivo",
+                        "Extract to a folder named after the file"
+                    ),
+                    "",
+                )
+            })
+            .clicked()
+            {
+                if let Some(path) = &first {
+                    self.ctrl.start_archive(
+                        ArchiveAction::ExtractToFolder,
+                        vec![path.clone()],
+                        CompressionOptions::default(),
+                    );
                     self.show_ops_panel();
                 }
                 ui.close();
             }
-            if fluent::enabled_if(ui, !items.is_empty(), |ui| fluent::menu_item(ui, None, t!("Compactar…", "Compress…"), "")).clicked() {
+            if fluent::enabled_if(ui, has_selection, |ui| {
+                fluent::menu_item(ui, None, t!("Compactar…", "Compress…"), "")
+            })
+            .clicked()
+            {
                 let paths = self.selected_paths();
                 self.modal = Some(Modal::compress(paths));
                 ui.close();
             }
         });
         if !cfg!(target_os = "macos") {
-            self.administrator_menu(ui, !items.is_empty());
+            self.administrator_menu(ui, has_selection);
         }
-        if let Some(it) = first.as_ref()
+        if let Some(path) = first.as_ref()
             && single
-            && it.is_directory
+            && dir
         {
-            self.terminal_menu_items(ui, &it.full_path, "");
+            self.terminal_menu_items(ui, path, "");
         }
-        if let Some(it) = first.as_ref()
+        if let Some(path) = first.as_ref()
             && single
-            && it.is_directory
-            && menu_item(ui, I::EXPORT, t!("Salvar lista de pastas e arquivos…", "Save list of folders and files…"), "", true)
+            && dir
+            && menu_item(
+                ui,
+                I::EXPORT,
+                t!(
+                    "Salvar lista de pastas e arquivos…",
+                    "Save list of folders and files…"
+                ),
+                "",
+                true,
+            )
         {
-            let suggested = self.ctrl.state.current_path.join(tf!("Lista_{}.txt", "List_{}.txt", it.name));
-            self.dialogs.save_file(ui.ctx(), t!("Salvar lista de pastas e arquivos", "Save list of folders and files"), &suggested, DialogPurpose::ExportTree(it.full_path.clone()));
+            let suggested = self.ctrl.state.current_path.join(tf!(
+                "Lista_{}.txt",
+                "List_{}.txt",
+                folder_display_name(path)
+            ));
+            self.dialogs.save_file(
+                ui.ctx(),
+                t!(
+                    "Salvar lista de pastas e arquivos",
+                    "Save list of folders and files"
+                ),
+                &suggested,
+                DialogPurpose::ExportTree(path.clone()),
+            );
             ui.close();
         }
         fluent::divider(ui);
-        if menu_item(ui, I::TRASH, t!("Excluir…", "Delete…"), "Delete", !items.is_empty()) {
+        if menu_item(
+            ui,
+            I::TRASH,
+            t!("Excluir…", "Delete…"),
+            "Delete",
+            has_selection,
+        ) {
             self.request_delete(false);
             ui.close();
         }
-        if menu_item(ui, I::INFO, t!("Propriedades", "Properties"), "Alt+Enter", true) {
+        if menu_item(
+            ui,
+            I::INFO,
+            t!("Propriedades", "Properties"),
+            "Alt+Enter",
+            true,
+        ) {
             let paths = self.selected_paths();
             self.open_properties(paths);
             ui.close();
@@ -665,7 +731,3 @@ impl GtApp {
         }
     }
 }
-
-
-#[allow(dead_code)]
-fn _unused(_: PathBuf) {}

@@ -59,6 +59,8 @@ pub struct GtApp {
     pub search_debounce: Option<Instant>,
 
     pub show_details: bool,
+    // Prévia de um único arquivo, invalidada ao trocar de seleção ou recarregar a pasta.
+    preview: Option<(u64, PathBuf, String)>,
     pub show_sidebar: bool,
     pub modal: Option<Modal>,
     pub properties: Vec<PropertiesWindow>,
@@ -128,22 +130,25 @@ fn terminal_tip() -> &'static str {
 
 impl GtApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut ctrl = ExplorerController::new();
-        // `GTFiles /caminho` ou `GTFiles file:///caminho` (lançador .desktop com %U).
+        Self::from_state(cc, crate::app::state::AppState::new())
+    }
+
+    pub(super) fn from_state(
+        cc: &eframe::CreationContext<'_>,
+        mut state: crate::app::state::AppState,
+    ) -> Self {
+        // Resolva a pasta inicial antes de iniciar a única leitura em segundo plano.
         if let Some(arg) = first_path_arg() {
             let path = crate::core::paths::parse_uri_list(&arg)
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| crate::linux_desktop::expand_user_path(&arg));
-            if path.is_dir() {
-                ctrl.navigate(path, false);
-            } else if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
-                ctrl.navigate(parent.to_path_buf(), false);
+            if let Some(dir) = path.ancestors().take(2).find(|p| p.is_dir()) {
+                state.current_path = normalize_lexical(dir);
+                state.sync_active_tab_from_state();
             }
         } else {
-            // Reabre as abas (e a pasta) da última sessão.
-            let saved: Vec<PathBuf> = ctrl
-                .state
+            let saved: Vec<_> = state
                 .settings
                 .last_tabs
                 .iter()
@@ -151,20 +156,17 @@ impl GtApp {
                 .filter(|p| p.is_dir())
                 .take(24)
                 .collect();
-            if !saved.is_empty() {
-                let active = ctrl.state.settings.last_active_tab.min(saved.len() - 1);
-                ctrl.state.current_path = saved[0].clone();
-                for p in &saved[1..] {
-                    ctrl.state.open_new_tab(p.clone());
+            if let Some((first, rest)) = saved.split_first() {
+                let active = state.settings.last_active_tab.min(rest.len());
+                state.current_path.clone_from(first);
+                state.sync_active_tab_from_state();
+                for p in rest {
+                    state.open_new_tab(p.clone());
                 }
-                ctrl.state.sync_active_tab_from_state();
-                ctrl.state.active_tab_index = ctrl.state.tabs.len() - 1;
-                if !ctrl.state.switch_tab(active) {
-                    ctrl.state.apply_active_tab_to_state();
-                }
-                ctrl.reload();
+                state.switch_tab(active);
             }
         }
+        let ctrl = ExplorerController::from_state(state);
         super::install_theme(&cc.egui_ctx, ctrl.state.settings.theme_mode);
         let ctrl_x11 = ctrl.state.settings.window_use_x11;
         let ctrl_pos = match (ctrl.state.settings.window_x, ctrl.state.settings.window_y) {
@@ -204,6 +206,7 @@ impl GtApp {
             focus_search: false,
             search_debounce: None,
             show_details,
+            preview: None,
             show_sidebar: true,
             modal: None,
             properties: Vec::new(),
@@ -269,21 +272,36 @@ impl GtApp {
         }
     }
 
-    pub fn selected_items(&self) -> Vec<&ExplorerItem> {
+    pub(super) fn selection(&self) -> impl Iterator<Item = &ExplorerItem> {
         self.selected
             .iter()
             .filter_map(|&i| self.ctrl.state.all_items.get(i))
-            .collect()
+    }
+
+    pub fn selected_items(&self) -> Vec<&ExplorerItem> {
+        self.selection().collect()
     }
 
     pub fn selected_paths(&self) -> Vec<PathBuf> {
-        self.selected_items()
-            .into_iter()
-            .map(|i| i.full_path.clone())
-            .collect()
+        self.selection().map(|i| i.full_path.clone()).collect()
+    }
+
+    fn selection_totals(&self) -> (usize, u64) {
+        let st = &self.ctrl.state;
+        if self.selected.len() == st.all_items.len() && st.visible.len() == st.all_items.len() {
+            return (st.dir_count, st.visible_bytes);
+        }
+        self.selection().fold((0, 0), |(dirs, bytes), item| {
+            if item.is_directory {
+                (dirs + 1, bytes)
+            } else {
+                (dirs, bytes + item.size)
+            }
+        })
     }
 
     pub fn clear_selection(&mut self) {
+        self.preview = None;
         // Mexer na seleção da lista tira o foco do painel esquerdo: Ctrl+C/X/V voltam a agir na lista.
         self.nav_focus = None;
         self.selected.clear();
@@ -354,20 +372,32 @@ impl GtApp {
     }
 
     pub fn open_item(&mut self, item: &ExplorerItem) {
-        if item.is_directory && !crate::core::paths::is_application_bundle(&item.full_path) {
-            self.navigate(item.full_path.clone());
-        } else if let Err(err) = crate::platform::desktop::open_with_default_app(&item.full_path) {
-            self.toast(tf!("Não foi possível abrir: {err}", "Could not open: {err}"), ToastKind::Error);
+        self.open_path(item.full_path.clone(), item.is_directory);
+    }
+
+    pub(super) fn open_path(&mut self, path: PathBuf, is_directory: bool) {
+        if is_directory && !crate::core::paths::is_application_bundle(&path) {
+            self.navigate(path);
+        } else if let Err(err) = crate::platform::desktop::open_with_default_app(&path) {
+            self.toast(
+                tf!("Não foi possível abrir: {err}", "Could not open: {err}"),
+                ToastKind::Error,
+            );
         }
     }
 
     pub fn open_selected(&mut self) {
-        let items: Vec<ExplorerItem> = self.selected_items().into_iter().cloned().collect();
-        if items.len() == 1 {
-            self.open_item(&items[0]);
+        if self.selected.len() == 1 {
+            let selected = self
+                .selection()
+                .next()
+                .map(|i| (i.full_path.clone(), i.is_directory));
+            if let Some((path, dir)) = selected {
+                self.open_path(path, dir);
+            }
         } else {
-            for it in items.iter().filter(|i| !i.is_directory).take(16) {
-                let _ = crate::platform::desktop::open_with_default_app(&it.full_path);
+            for item in self.selection().filter(|i| !i.is_directory).take(16) {
+                let _ = crate::platform::desktop::open_with_default_app(&item.full_path);
             }
         }
     }
@@ -481,20 +511,28 @@ impl GtApp {
         }
     }
 
-    pub fn start_transfer(&mut self, paths: Vec<PathBuf>, target: PathBuf, kind: Transfer, mode: CopyConflictMode, as_root: bool) {
-        let before = super::undo::snapshot_names(&target);
-        let sources = paths.clone();
-        let target_c = target.clone();
+    pub fn start_transfer(
+        &mut self,
+        paths: Vec<PathBuf>,
+        target: PathBuf,
+        kind: Transfer,
+        mode: CopyConflictMode,
+        as_root: bool,
+    ) {
+        let pending = (!as_root).then(|| super::undo::PendingTransfer {
+            kind,
+            before: super::undo::snapshot_names(&target),
+            target: target.clone(),
+            sources: paths.clone(),
+        });
         let id = match (kind, as_root) {
             (Transfer::Copy, false) => self.ctrl.start_copy(paths, target, mode),
             (Transfer::Copy, true) => self.ctrl.start_root_copy(paths, target, mode),
             (Transfer::Move, false) => self.ctrl.start_move(paths, target, mode),
             (Transfer::Move, true) => self.ctrl.start_root_move(paths, target, mode),
         };
-        if let Some(id) = id
-            && !as_root
-        {
-            self.undo.pending.insert(id, super::undo::PendingTransfer { kind, target: target_c, before, sources });
+        if let (Some(id), Some(pending)) = (id, pending) {
+            self.undo.pending.insert(id, pending);
         }
         self.show_ops_panel();
     }
@@ -588,13 +626,22 @@ impl GtApp {
 
     /// Recarrega a pasta mantendo a seleção atual (por caminho).
     pub fn reload_keep_selection(&mut self) {
-        self.restore_offset = self.offsets.iter().find(|(p,_)|*p==self.ctrl.state.current_path).map(|x|x.1);
-        self.reselect = self.selected_items().iter().take(20_000).map(|i| i.full_path.clone()).collect();
+        self.restore_offset = self
+            .offsets
+            .iter()
+            .find(|(p, _)| *p == self.ctrl.state.current_path)
+            .map(|x| x.1);
+        self.reselect = self
+            .selection()
+            .take(20_000)
+            .map(|i| i.full_path.clone())
+            .collect();
         self.selected.clear();
         self.ctrl.reload();
     }
 
     pub fn select_all(&mut self) {
+        self.preview = None;
         self.nav_focus = None;
         self.selected = self.ctrl.state.visible.iter().copied().collect();
     }
@@ -684,6 +731,7 @@ impl GtApp {
             self.seen_load_version = self.ctrl.state.load_version;
         }
         if out.directory_loaded {
+            self.preview = None;
             // A árvore reflete pastas novas/removidas da pasta recarregada.
             let cur = self.ctrl.state.current_path.clone();
             if self.tree_children.remove(&cur).is_some() && self.tree_expanded.contains(&cur) {
@@ -985,17 +1033,24 @@ impl GtApp {
             self.open_properties(paths);
         }
 
-        if typing {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) && self.address_edit.is_some() {
-                self.address_edit = None;
-            }
+        if typing && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.address_edit = None;
         }
-        if ctx.text_edit_focused() || self.rename.is_some() { return; }
-        if ctx.input(|i| i.events.iter().any(|event| matches!(event,
-            egui::Event::Key { key: Key::C, modifiers, pressed: true, repeat: false, .. }
-                if modifiers.command && modifiers.shift && !modifiers.alt
-        ))) {
-            let paths = self.nav_focus.clone().map_or_else(|| self.selected_paths(), |p| vec![p]);
+        if ctx.text_edit_focused() || self.rename.is_some() {
+            return;
+        }
+        if ctx.input(|i| {
+            i.events.iter().any(|event| {
+                matches!(event,
+                    egui::Event::Key { key: Key::C, modifiers, pressed: true, repeat: false, .. }
+                        if modifiers.command && modifiers.shift && !modifiers.alt
+                )
+            })
+        }) {
+            let paths = self
+                .nav_focus
+                .clone()
+                .map_or_else(|| self.selected_paths(), |p| vec![p]);
             self.copy_path_text(ctx, &paths);
             return;
         }
@@ -1109,6 +1164,7 @@ impl GtApp {
 
     /// Seleção estilo explorador: clique simples, Ctrl (alternar) e Shift (intervalo).
     pub fn select_row(&mut self, row: usize, shift: bool, ctrl: bool) {
+        self.preview = None;
         let Some(&idx) = self.ctrl.state.visible.get(row) else {
             return;
         };
@@ -1693,7 +1749,7 @@ impl GtApp {
 
     // ───────────────────────────── barra de status ─────────────────────────────
 
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
+    fn status_bar(&self, ui: &mut egui::Ui, bytes: u64) {
         let p = fluent::pal();
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
@@ -1748,7 +1804,6 @@ impl GtApp {
                 }
                 let sel = self.selected.len();
                 if sel > 0 {
-                    let bytes: u64 = self.selected_items().iter().filter(|i| !i.is_directory).map(|i| i.size).sum();
                     let txt = if bytes > 0 {
                         tf!("{} selecionado(s) · {}", "{} selected · {}", format_integer(sel as u64), format_size(bytes))
                     } else {
@@ -1776,13 +1831,14 @@ impl GtApp {
 
     // ───────────────────────────── painel de detalhes ─────────────────────────────
 
-    fn details_panel(&mut self, ui: &mut egui::Ui) {
+    fn details_panel(&mut self, ui: &mut egui::Ui, dirs: usize, bytes: u64) {
         let p = fluent::pal();
-        let items: Vec<ExplorerItem> = self.selected_items().into_iter().cloned().collect();
+        let count = self.selected.len();
+        let mut open = false;
+        let mut properties = false;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(6.0);
-            if items.len() == 1 {
-                let it = &items[0];
+            if count == 1 && let Some(it) = self.selected.first().and_then(|&i| self.ctrl.state.all_items.get(i)) {
                 let (icon, color) = fluent::item_icon(it);
                 ui.vertical_centered(|ui| {
                     ui.add_space(8.0);
@@ -1814,17 +1870,21 @@ impl GtApp {
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
                     if fluent::button(ui, fluent::BtnKind::Standard, Some(if it.is_directory { I::FOLDER_OPEN } else { I::ARROW_SQUARE_OUT }), t!("Abrir", "Open")).clicked() {
-                        self.open_item(it);
+                        open = true;
                     }
                     if fluent::button(ui, fluent::BtnKind::Standard, Some(I::INFO), t!("Propriedades", "Properties")).clicked() {
-                        self.open_properties(vec![it.full_path.clone()]);
+                        properties = true;
                     }
                 });
                 // Prévia de texto para arquivos pequenos.
                 if !it.is_directory && it.size > 0 && it.size <= 256 * 1024 && is_text_like(&it.extension) {
                     ui.add_space(10.0);
                     ui.label(fluent::body_strong(t!("Prévia", "Preview")));
-                    let preview = read_preview(&it.full_path);
+                    let version = self.ctrl.state.load_version;
+                    if self.preview.as_ref().is_none_or(|(v, path, _)| *v != version || path != &it.full_path) {
+                        self.preview = Some((version, it.full_path.clone(), read_preview(&it.full_path)));
+                    }
+                    let preview = &self.preview.as_ref().unwrap().2;
                     egui::Frame::NONE
                         .fill(p.control_input_active)
                         .stroke(Stroke::new(1.0, p.stroke_divider))
@@ -1834,15 +1894,13 @@ impl GtApp {
                             ui.add(egui::Label::new(RichText::new(preview).monospace().size(11.0).color(p.text_secondary)).wrap());
                         });
                 }
-            } else if items.len() > 1 {
-                let files = items.iter().filter(|i| !i.is_directory).count();
-                let dirs = items.len() - files;
-                let bytes: u64 = items.iter().map(|i| i.size).sum();
+            } else if count > 1 {
+                let files = count.saturating_sub(dirs);
                 ui.vertical_centered(|ui| {
                     ui.add_space(8.0);
                     fluent::icon_badge(ui, I::STACK, fluent::accent().fill, 72.0);
                     ui.add_space(8.0);
-                    ui.label(RichText::new(tf!("{} itens selecionados", "{} items selected", format_integer(items.len() as u64))).font(fluent::semibold_font(15.0)));
+                    ui.label(RichText::new(tf!("{} itens selecionados", "{} items selected", format_integer(count as u64))).font(fluent::semibold_font(15.0)));
                 });
                 ui.add_space(12.0);
                 fluent::kv_row(ui, t!("Pastas", "Folders"), &format_integer(dirs as u64));
@@ -1850,8 +1908,7 @@ impl GtApp {
                 fluent::kv_row(ui, t!("Tamanho", "Size"), &tf!("{} (sem subpastas)", "{} (without subfolders)", format_size(bytes)));
                 ui.add_space(10.0);
                 if fluent::button(ui, fluent::BtnKind::Standard, Some(I::INFO), t!("Calcular total (Propriedades)", "Calculate total (Properties)")).clicked() {
-                    let paths = self.selected_paths();
-                    self.open_properties(paths);
+                    properties = true;
                 }
             } else {
                 let st = &self.ctrl.state;
@@ -1875,6 +1932,11 @@ impl GtApp {
             ui.add_space(6.0);
             ui.label(RichText::new(format!("GT Files {}", build_info::version_line())).size(10.5).color(p.text_tertiary));
         });
+        if open {
+            self.open_selected();
+        } else if properties {
+            self.open_properties(self.selected_paths());
+        }
     }
 
     fn paint_toasts(&mut self, ctx: &egui::Context) {
@@ -1950,9 +2012,8 @@ impl GtApp {
         let Ok(out) = std::env::var("GT_SCREENSHOT") else { return };
         let scene = std::env::var("GT_SCENE").unwrap_or_default();
         if self.frame_no == 2 {
-            if let Some(dir) = first_path_arg() {
-                self.navigate(PathBuf::from(dir));
-            }
+            // A captura de tela inclui só a janela principal.
+            ctx.set_embed_viewports(true);
             if scene.contains("light") {
                 super::apply_theme(ctx, crate::core::settings::ThemeMode::Light);
             } else {
@@ -1964,14 +2025,9 @@ impl GtApp {
                 let row = 1.min(self.ctrl.state.visible.len() - 1);
                 self.select_row(row, false, false);
             }
-            if scene.contains("props") {
-                let paths = vec![self.ctrl.state.current_path.clone()];
-                self.open_properties(paths);
-            }
-            if scene.contains("share") {
-                let paths = vec![self.ctrl.state.current_path.clone()];
-                self.open_properties(paths);
-                if let Some(w) = self.properties.last_mut() {
+            if scene.contains("props") || scene.contains("share") {
+                self.open_properties(vec![self.ctrl.state.current_path.clone()]);
+                if scene.contains("share") && let Some(w) = self.properties.last_mut() {
                     w.select_share_tab(scene.contains("sharestatus"));
                 }
             }
@@ -2006,7 +2062,7 @@ impl GtApp {
             if scene.contains("about") {
                 self.about_open = true;
             }
-            if scene.contains("ops") {
+            if scene.contains("ops") && !scene.contains("props") {
                 self.ops_open = true;
             }
             if scene.contains("terminal") {
@@ -2248,13 +2304,15 @@ fn is_text_like(ext: &str) -> bool {
 
 fn read_preview(path: &Path) -> String {
     use std::io::Read;
-    let mut buf = vec![0u8; 4096];
-    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
-    buf.truncate(n);
+    let mut buf = [0u8; 4096];
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut buf))
+        .unwrap_or(0);
+    let buf = &buf[..n];
     if buf.contains(&0) {
         return t!("(conteúdo binário)", "(binary content)").to_string();
     }
-    let text = String::from_utf8_lossy(&buf);
+    let text = String::from_utf8_lossy(buf);
     let mut out: String = text.lines().take(40).collect::<Vec<_>>().join("\n");
     if n == 4096 {
         out.push_str("\n…");
@@ -2272,7 +2330,6 @@ impl GtApp {
     /// detalhes nas laterais; a lista de arquivos na camada de conteúdo (padrão do Windows 11).
     fn explorer_page(&mut self, ui: &mut egui::Ui, win_w: f32) {
         let p = fluent::pal();
-        let k = fluent::pal();
         egui::Panel::top("gt-titlebar")
             .exact_size(44.0)
             .show_separator_line(false)
@@ -2292,11 +2349,12 @@ impl GtApp {
             .frame(egui::Frame::NONE.fill(p.layer).inner_margin(Margin::symmetric(10, 0)))
             .show(ui, |ui| self.list_toolbar(ui));
 
+        let (dirs, bytes) = self.selection_totals();
         egui::Panel::bottom("gt-status")
             .exact_size(28.0)
             .show_separator_line(false)
             .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(14, 0)))
-            .show(ui, |ui| self.status_bar(ui));
+            .show(ui, |ui| self.status_bar(ui, bytes));
 
         if self.ops_open {
             egui::Panel::bottom("gt-ops")
@@ -2304,7 +2362,11 @@ impl GtApp {
                 .default_size(220.0)
                 .size_range(120.0..=520.0)
                 .show_separator_line(false)
-                .frame(egui::Frame::NONE.stroke(Stroke::new(1.0, k.stroke_divider)).inner_margin(Margin::symmetric(16, 10)))
+                .frame(
+                    egui::Frame::NONE
+                        .stroke(Stroke::new(1.0, p.stroke_divider))
+                        .inner_margin(Margin::symmetric(16, 10)),
+                )
                 .show(ui, |ui| {
                     egui::Sides::new().show(
                         ui,
@@ -2339,7 +2401,7 @@ impl GtApp {
                 .size_range(230.0..=460.0)
                 .show_separator_line(false)
                 .frame(egui::Frame::NONE.inner_margin(Margin::same(16)))
-                .show(ui, |ui| self.details_panel(ui));
+                .show(ui, |ui| self.details_panel(ui, dirs, bytes));
         }
 
         fluent::content_layer(ui, |ui| {
@@ -2494,12 +2556,8 @@ impl eframe::App for GtApp {
         self.automation(&ctx);
     }
 
-    desktop::on_exit_hook!(shutdown);
-}
-
-impl GtApp {
-    /// Ao fechar: cancela o que estiver em andamento e guarda a sessão.
-    fn shutdown(&mut self) {
+    // O eframe só passa o contexto no backend OpenGL (Linux e macOS).
+    fn on_exit(&mut self, #[cfg(not(windows))] _gl: Option<&eframe::glow::Context>) {
         #[cfg(target_os = "linux")]
         {
             // Libera os proxies antes de o eframe destruir o display.

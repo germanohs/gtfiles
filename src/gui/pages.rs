@@ -600,8 +600,7 @@ impl GtApp {
                 }
             });
             settings_group(ui, t!("Arquivo de configuração", "Configuration file"), |ui| {
-                let name = crate::app::settings_store::config_file_name();
-                settings_card(ui, Some(icon::FILE_TEXT), t!("Local", "Location"), &tf!("Em uso: {}", "In use: {}", crate::app::settings_store::settings_path().display()), |ui| {
+                settings_card(ui, Some(icon::FILE_TEXT), t!("Local", "Location"), &tf!("Em uso: {}", "In use: {}", self.ctrl.state.config_path.display()), |ui| {
                     let locs = [ConfigLocation::AppFolder, ConfigLocation::WorkingDir, ConfigLocation::Manual];
                     let mut i = locs.iter().position(|l| *l == s.config_location).unwrap_or(0);
                     if combo_box(ui, "cfg-loc", &mut i, &[ConfigLocation::AppFolder.label(), t!("Pasta corrente", "Working folder"), t!("Pasta informada", "Custom folder")], 220.0) {
@@ -610,6 +609,7 @@ impl GtApp {
                     }
                 });
                 if s.config_location == ConfigLocation::Manual {
+                    let name = crate::app::settings_store::config_file_name();
                     settings_card(ui, Some(icon::FOLDER), t!("Pasta informada", "Custom folder"), &tf!("O arquivo será {name} dentro dela.", "The file will be {name} inside it."), |ui| {
                         let mut dir = s.config_dir.clone().unwrap_or_default();
                         if text_box(ui, &mut dir, t!("ex.: ~/Configs/GTFiles", "e.g. ~/Configs/GTFiles"), FIELD_W).lost_focus() {
@@ -678,7 +678,7 @@ impl GtApp {
                 kv_row(ui, t!("Perfil", "Profile"), build_info::BUILD_PROFILE);
                 kv_row(ui, "CPU", &tf!("{threads} threads lógicas · E/S paralela até {io}", "{threads} logical threads · parallel I/O up to {io}"));
                 kv_row(ui, t!("Alocador", "Allocator"), crate::platform::tools::allocator_name());
-                kv_row(ui, t!("Configuração", "Configuration"), &crate::app::settings_store::settings_path().to_string_lossy());
+                kv_row(ui, t!("Configuração", "Configuration"), &self.ctrl.state.config_path.to_string_lossy());
                 kv_row(ui, t!("Ícones", "Icons"), "Phosphor Icons (MIT)");
             });
             ui.add_space(SP_S);
@@ -687,9 +687,6 @@ impl GtApp {
         });
     }
 }
-
-#[allow(dead_code)]
-fn _unused(_: &fluent::Palette) {}
 
 enum ResultTransfer {
     Copy(PathBuf),
@@ -881,7 +878,7 @@ mod result_tests {
                 _ => i as f32 * 432.,
             };
             let t = Instant::now();
-            let out = ctx.run_ui(
+            let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -896,6 +893,8 @@ mod result_tests {
             );
             assert!(out.shapes.len() > 4);
             std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
+            // O benchmark mede a CPU, sem um renderizador para aplicar as texturas.
+            out.textures_delta.clear();
             if i >= 2 {
                 times.push(t.elapsed().as_secs_f64() * 1000.);
                 #[cfg(target_os = "linux")]

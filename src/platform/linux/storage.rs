@@ -67,7 +67,16 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
     result
 }
 
-fn fallback_mounted_local_volumes() -> Vec<StorageVolume> {
+/// Campos usados por armazenamento e rede, sem alocar um vetor por montagem.
+pub(super) fn mount_fields(line: &str) -> Option<(&str, &str, &str)> {
+    let mut fields = line.split_whitespace();
+    Some((fields.next()?, fields.next()?, fields.next()?))
+}
+
+pub(super) fn mounted_volumes<T>(
+    local_only: bool,
+    mut build: impl FnMut(&str, PathBuf, &str, String) -> T,
+) -> Vec<T> {
     const IGNORED_FS: &[&str] = &[
         "proc",
         "sysfs",
@@ -95,56 +104,51 @@ fn fallback_mounted_local_volumes() -> Vec<StorageVolume> {
         "nsfs",
         "fuse.portal",
         "fuse.gvfsd-fuse",
-        "fuse.kio-fuse",
-        "cifs",
-        "smb3",
-        "nfs",
-        "nfs4",
-        "fuse.sshfs",
     ];
+    const REMOTE: &[&str] = &["fuse.kio-fuse", "cifs", "smb3", "nfs", "nfs4", "fuse.sshfs"];
     let Ok(mounts) = fs::read_to_string("/proc/mounts") else {
         return Vec::new();
     };
-    let mut out = Vec::new();
     let mut seen = HashSet::new();
-    for line in mounts.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 3 {
+    let mut out = Vec::new();
+    for (dev, raw, fs_type) in mounts.lines().filter_map(mount_fields) {
+        if IGNORED_FS.contains(&fs_type) || (local_only && REMOTE.contains(&fs_type)) {
             continue;
         }
-        let dev = parts[0];
-        let mp_raw = unescape_mount_path(parts[1]);
-        let fs_type = parts[2];
-        if IGNORED_FS.contains(&fs_type) {
-            continue;
-        }
-        if mp_raw == "/"
-            || mp_raw.starts_with("/proc")
-            || mp_raw.starts_with("/sys")
-            || mp_raw.starts_with("/dev")
-            || mp_raw.starts_with("/snap")
-            || mp_raw == "/boot"
-            || mp_raw == "/boot/efi"
-            || mp_raw == "/efi"
-            || mp_raw.starts_with("/home")
-            || mp_raw.starts_with("/var/")
-            || mp_raw.starts_with("/tmp")
+        let path = unescape_mount_path(raw);
+        if matches!(path.as_str(), "/" | "/boot" | "/boot/efi")
+            || ["/proc", "/sys", "/dev", "/snap"]
+                .iter()
+                .any(|p| path.starts_with(p))
+            || (local_only
+                && (path == "/efi"
+                    || ["/home", "/var/", "/tmp"]
+                        .iter()
+                        .any(|p| path.starts_with(p))))
         {
             continue;
         }
-        let mp = PathBuf::from(&mp_raw);
+        let mp = PathBuf::from(path);
         if !seen.insert(mp.clone()) || !mp.is_dir() {
             continue;
         }
-        let label = mp
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| mp_raw.clone());
+        let label = crate::core::models::folder_display_name(&mp);
+        out.push(build(dev, mp, fs_type, label));
+    }
+    out
+}
+
+fn fallback_mounted_local_volumes() -> Vec<StorageVolume> {
+    mounted_volumes(true, |dev, mp, fs_type, label| {
+        let mp_raw = mp.to_string_lossy();
         let is_removable = mp_raw.starts_with("/run/media/") || mp_raw.starts_with("/media/");
-        out.push(StorageVolume {
+        let tooltip = tf!(
+            "{label}\n{fs_type}\nMontado em: {mp_raw}",
+            "{label}\n{fs_type}\nMounted at: {mp_raw}"
+        );
+        StorageVolume {
             display_name: format!("{label} ({fs_type})"),
-            short_label: label.clone(),
+            short_label: label,
             device_path: dev.starts_with("/dev/").then(|| PathBuf::from(dev)),
             parent_disk: None,
             mount_point: Some(mp),
@@ -153,15 +157,14 @@ fn fallback_mounted_local_volumes() -> Vec<StorageVolume> {
             is_removable,
             is_system_root: false,
             is_encrypted: false,
-            tooltip: tf!("{label}\n{fs_type}\nMontado em: {mp_raw}", "{label}\n{fs_type}\nMounted at: {mp_raw}"),
+            tooltip,
             icon_name: if is_removable {
                 "drive-removable-media-symbolic".to_string()
             } else {
                 "drive-harddisk-symbolic".to_string()
             },
-        });
-    }
-    out
+        }
+    })
 }
 
 pub fn mount_block_device(device_path: &Path) -> Result<PathBuf, String> {
@@ -386,11 +389,10 @@ pub fn complete_volume(volume: &mut StorageVolume) {
 fn mount_entry(mount_point: &Path) -> Option<(String, String)> {
     let text = std::fs::read_to_string("/proc/mounts").ok()?;
     let want = mount_point.to_string_lossy();
-    text.lines().rev().find_map(|l| {
-        let mut f = l.split_whitespace();
-        let (dev, mp, fs) = (f.next()?, f.next()?, f.next()?);
-        // /proc/mounts escapa espaços como \040.
-        (mp.replace("\\040", " ") == want).then(|| (dev.to_string(), fs.to_string()))
-    })
+    text.lines()
+        .rev()
+        .filter_map(mount_fields)
+        .find_map(|(dev, mp, fs)| {
+            (unescape_mount_path(mp) == want).then(|| (dev.to_owned(), fs.to_owned()))
+        })
 }
-

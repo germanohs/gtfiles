@@ -1,9 +1,9 @@
+use crate::core::network_models::{
+    DiscoveredHost, MountedNetworkShare, NetworkConnectRequest, NetworkProtocol, NetworkShare,
+    NetworkUnmountKind, parse_network_uri, split_host_port,
+};
 use crate::platform::windows::fs_ops::to_wide_null;
 use crate::platform::windows::tools::configure_background_command;
-use crate::core::network_models::{
-    parse_network_uri, split_host_port, validate_credential_value, DiscoveredHost,
-    MountedNetworkShare, NetworkConnectRequest, NetworkProtocol, NetworkShare, NetworkUnmountKind,
-};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -174,17 +174,7 @@ pub fn list_mounted_network_shares() -> Vec<MountedNetworkShare> {
 }
 
 pub fn connect_network_share(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
-    let (host, _) = split_host_port(&req.host, req.port);
-    if host.is_empty() {
-        return Err(t!("Informe o endereço IP ou nome do computador na rede.", "Enter the IP address or name of the computer on the network.").to_string());
-    }
-    if let Some(ref u) = req.username {
-        validate_credential_value(t!("usuário", "username"), u)?;
-    }
-    if let Some(ref p) = req.password {
-        validate_credential_value("senha", p)?;
-    }
-
+    req.validate_connection()?;
     if req.protocol != NetworkProtocol::Smb {
         return Err(tf!(
             "No Windows, a montagem nativa de rede suporta compartilhamentos SMB/UNC (\\\\servidor\\pasta). Protocolo selecionado: {}.", "On Windows, native network mounting supports SMB/UNC shares (\\\\server\\folder). Selected protocol: {}.",

@@ -1,25 +1,26 @@
-pub use crate::core::file_snapshot::{CopyConflictMode, FileSnapshot};
 use crate::core::file_snapshot::EntryKind;
+pub use crate::core::file_snapshot::{CopyConflictMode, FileSnapshot};
+use crate::core::paths::{RootSet, indexed_roots, validate_operation_paths};
 pub use crate::core::paths::{
     detect_paste_conflicts, is_filesystem_root, is_same_or_child, normalize_lexical,
     normalize_roots, unique_path,
 };
-use crate::platform::paths::name_key;
+use crate::core::settings::OperationProfile;
 #[cfg(not(target_os = "macos"))]
 pub use crate::platform::elevation::{build_root_copy_args, build_root_delete_args};
 pub use crate::platform::elevation::{
     elevation_label, run_root_copy, run_root_delete, run_root_move,
 };
 pub use crate::platform::fs_ops::{is_btrfs, safe_rename, same_path};
+use crate::platform::paths::name_key;
 
-use crossbeam_channel::{unbounded, RecvTimeoutError};
 use crate::core::operation_progress::{
     CancelToken, OperationMetrics, OperationPhase, OperationProgress, OperationReporter,
     OperationResult, ProgressCallback,
 };
 use crate::platform::copier::{
-    cancelled_error, make_dir_at, open_dir_beneath, open_dir_no_symlinks, open_source_guarded,
-    publish_tmpfile, remove_file_at_checked, rename_noreplace, NativeCopier,
+    NativeCopier, cancelled_error, make_dir_at, open_dir_beneath, open_dir_no_symlinks,
+    open_source_guarded, publish_tmpfile, remove_file_at_checked, rename_noreplace,
 };
 use crate::platform::fs_ops::{
     atomic_replace, check_exact_path, file_mode, file_snapshot_from_metadata,
@@ -29,13 +30,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
 use uuid::Uuid;
 
-use crate::core::parallel::{for_each_batched, MAX_PARALLEL};
+use crate::core::parallel::{IoJob, for_each_batched, walk_jobs};
 
 /// Intercala os arquivos de pastas diferentes (round-robin por pasta-pai, mantendo a ordem dentro
 /// de cada pasta). Criar/renomear/apagar arquivos na MESMA pasta é serializado pelo kernel
@@ -43,30 +41,32 @@ use crate::core::parallel::{for_each_batched, MAX_PARALLEL};
 /// trabalham em pastas diferentes ao mesmo tempo. Medido: 2× mais rápido em 40 mil arquivos pequenos.
 fn interleave_by_parent(files: Vec<PlannedFile>) -> Vec<PlannedFile> {
     use std::collections::HashMap;
-    if files.len() < 2 {
+    if files.len() < 2
+        || files
+            .iter()
+            .all(|f| f.source.parent() == files[0].source.parent())
+    {
         return files;
     }
     let total = files.len();
     let mut slots: HashMap<PathBuf, usize> = HashMap::new();
     let mut groups: Vec<std::collections::VecDeque<PlannedFile>> = Vec::new();
-    for f in files {
-        let parent = f.source.parent().map(Path::to_path_buf).unwrap_or_default();
-        let idx = *slots.entry(parent).or_insert_with(|| {
+    for file in files {
+        let parent = file.source.parent().unwrap_or_else(|| Path::new(""));
+        let slot = slots.get(parent).copied().unwrap_or_else(|| {
             groups.push(std::collections::VecDeque::new());
+            slots.insert(parent.to_owned(), groups.len() - 1);
             groups.len() - 1
         });
-        groups[idx].push_back(f);
+        groups[slot].push_back(file);
     }
-    if groups.len() == 1 {
-        return groups.pop().map(Vec::from).unwrap_or_default();
-    }
+    // Descartar os grupos vazios mantém o custo linear mesmo com pastas muito desiguais.
     let mut out = Vec::with_capacity(total);
-    while out.len() < total {
-        for g in groups.iter_mut() {
-            if let Some(f) = g.pop_front() {
-                out.push(f);
-            }
-        }
+    while !groups.is_empty() {
+        groups.retain_mut(|group| {
+            out.push(group.pop_front().unwrap());
+            !group.is_empty()
+        });
     }
     out
 }
@@ -90,7 +90,7 @@ pub struct PlannedDirectory {
     pub mode: u32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Default)]
 struct OperationPlan {
     files: Vec<PlannedFile>,
     directories: Vec<PlannedDirectory>,
@@ -98,10 +98,84 @@ struct OperationPlan {
     roots: Vec<PathBuf>,
 }
 
-/// Strictly two-stage file operation engine:
-/// 1. Complete manifest scan with 1..=32 scanners (zero writes/deletes before the barrier).
-/// 2. Bounded execution with 1..=32 dedicated workers (a copied file only appears complete;
-///    deletions in folder-sized units, then empty folders bottom-up).
+impl OperationPlan {
+    fn directory_levels(&self, destination: bool) -> BTreeMap<usize, Vec<&Path>> {
+        let mut levels = BTreeMap::<_, Vec<_>>::new();
+        for dir in &self.directories {
+            let path = if destination {
+                dir.target.as_deref()
+            } else {
+                Some(dir.source.as_path())
+            };
+            if let Some(path) = path {
+                levels
+                    .entry(path.components().count())
+                    .or_default()
+                    .push(path);
+            }
+        }
+        levels
+    }
+}
+
+/// Progresso e amostras de erro de uma etapa, compartilhados pelos leitores e executores.
+struct OperationLog {
+    metrics: Arc<OperationMetrics>,
+    reporter: OperationReporter,
+    errors: Mutex<Vec<String>>,
+}
+
+impl OperationLog {
+    fn start(callback: Option<ProgressCallback>, interval: u64) -> Self {
+        let metrics = Arc::new(OperationMetrics::new());
+        let reporter = OperationReporter::start(Arc::clone(&metrics), callback, interval);
+        Self {
+            metrics,
+            reporter,
+            errors: Mutex::default(),
+        }
+    }
+
+    fn record_error(&self, path: &Path, err: &io::Error) {
+        self.metrics.error();
+        let mut errors = self.errors.lock().unwrap();
+        if errors.len() < MAX_ERROR_MESSAGES {
+            errors.push(format!("{}: {err}", path.display()));
+        }
+    }
+
+    fn phase(&self, phase: OperationPhase) {
+        self.metrics.set_phase(phase);
+        self.reporter.publish();
+    }
+
+    fn reject(mut self, error: &str, cancel: &CancelToken) -> OperationResult {
+        self.metrics.error();
+        self.errors.get_mut().unwrap().push(error.to_owned());
+        self.finish(cancel)
+    }
+
+    fn finish(mut self, cancel: &CancelToken) -> OperationResult {
+        self.reporter.stop();
+        let cancelled = cancel.is_cancelled();
+        self.metrics.set_phase(if cancelled {
+            OperationPhase::Cancelled
+        } else {
+            OperationPhase::Completed
+        });
+        let final_progress = self.reporter.publish();
+        OperationResult {
+            processed: final_progress.completed_files + final_progress.completed_directories,
+            bytes: final_progress.completed_bytes,
+            cancelled,
+            errors: self.errors.into_inner().unwrap(),
+            final_progress,
+        }
+    }
+}
+
+/// Inventário completo antes da primeira escrita ou exclusão. Os arquivos
+/// só aparecem completos e as pastas vazias são removidas de baixo para cima.
 pub struct FileOperationService;
 
 impl FileOperationService {
@@ -122,14 +196,18 @@ impl FileOperationService {
         let cb = on_progress.map(|f| Arc::new(f) as ProgressCallback);
         Self::run(
             paths,
-            Some(normalize_lexical(destination)),
-            scanners,
-            workers,
-            cancel,
-            refresh_interval_seconds,
+            Some(destination),
+            OperationProfile {
+                scanners,
+                workers,
+                refresh_interval_seconds,
+            },
+            &cancel,
             conflict_mode,
             cb,
+            HashSet::new(),
         )
+        .0
     }
 
     pub fn delete<F>(
@@ -147,13 +225,17 @@ impl FileOperationService {
         Self::run(
             paths,
             None,
-            scanners,
-            workers,
-            cancel,
-            refresh_interval_seconds,
+            OperationProfile {
+                scanners,
+                workers,
+                refresh_interval_seconds,
+            },
+            &cancel,
             CopyConflictMode::Rename,
             cb,
+            HashSet::new(),
         )
+        .0
     }
 
     /// Move itens para `destination`.
@@ -178,8 +260,11 @@ impl FileOperationService {
         F: Fn(OperationProgress) + Send + Sync + 'static,
     {
         let started = std::time::Instant::now();
-        let dest = normalize_lexical(destination);
         let cb = on_progress.map(|f| Arc::new(f) as ProgressCallback);
+        if let Err(error) = validate_operation_paths(paths, Some(destination)) {
+            return OperationLog::start(cb, refresh_interval_seconds).reject(error, &cancel);
+        }
+        let dest = normalize_lexical(destination);
         let mut errors: Vec<String> = Vec::new();
         let mut renamed: u64 = 0;
         let mut slow: Vec<PathBuf> = Vec::new();
@@ -191,7 +276,11 @@ impl FileOperationService {
         let dest_dev = match fs::metadata(&dest) {
             Ok(m) if m.is_dir() => Some(volume_id(&dest, &m)),
             Ok(_) => {
-                errors.push(tf!("{}: o destino não é uma pasta.", "{}: the destination is not a folder.", dest.display()));
+                errors.push(tf!(
+                    "{}: o destino não é uma pasta.",
+                    "{}: the destination is not a folder.",
+                    dest.display()
+                ));
                 None
             }
             Err(err) => {
@@ -207,20 +296,44 @@ impl FileOperationService {
                 }
                 let res: io::Result<bool> = (|| {
                     if is_filesystem_root(&src) {
-                        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("Não é permitido mover a raiz de uma unidade.", "Moving the root of a drive is not allowed.")));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            t!(
+                                "Não é permitido mover a raiz de uma unidade.",
+                                "Moving the root of a drive is not allowed."
+                            ),
+                        ));
                     }
                     check_exact_path(&src)?;
                     check_exact_path(&dest)?;
                     let meta = fs::symlink_metadata(&src)?;
                     if meta.is_dir() && is_same_or_child(&dest, &src) {
-                        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("O destino não pode ser a própria origem nem uma subpasta dela.", "The destination cannot be the source itself or one of its subfolders.")));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            t!(
+                                "O destino não pode ser a própria origem nem uma subpasta dela.",
+                                "The destination cannot be the source itself or one of its subfolders."
+                            ),
+                        ));
                     }
                     if src.parent() == Some(dest.as_path()) {
-                        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("O item já está na pasta de destino.", "The item is already in the destination folder.")));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            t!(
+                                "O item já está na pasta de destino.",
+                                "The item is already in the destination folder."
+                            ),
+                        ));
                     }
-                    let name = src.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("Nome de origem inválido.", "Invalid source name.")))?;
+                    let name = src.file_name().ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            t!("Nome de origem inválido.", "Invalid source name."),
+                        )
+                    })?;
                     let mut target = dest.join(name);
-                    let exists = fs::symlink_metadata(&target).is_ok() || reserved.contains(&name_key(&target));
+                    let exists = fs::symlink_metadata(&target).is_ok()
+                        || reserved.contains(&name_key(&target));
                     if exists {
                         if conflict_mode == CopyConflictMode::Replace {
                             return Ok(false); // mescla segura pelo motor de cópia
@@ -242,7 +355,7 @@ impl FileOperationService {
                 })();
                 match res {
                     Ok(true) => renamed += 1,
-                    Ok(false) => slow.push(src.clone()),
+                    Ok(false) => slow.push(src),
                     Err(err) => errors.push(format!("{}: {err}", src.display())),
                 }
             }
@@ -266,11 +379,23 @@ impl FileOperationService {
         let mut cancelled = cancel.is_cancelled();
 
         if !slow.is_empty() && !cancelled {
-            let cb_copy = cb.clone();
-            let mut plan = None;
-            let copy_res = Self::run_keeping_plan(&slow, Some(dest.clone()), scanners, workers, cancel.clone(), refresh_interval_seconds, conflict_mode, cb_copy, Some(&mut plan), moved);
+            let (copy_res, plan) = Self::run(
+                &slow,
+                Some(&dest),
+                OperationProfile {
+                    scanners,
+                    workers,
+                    refresh_interval_seconds,
+                },
+                &cancel,
+                conflict_mode,
+                cb.clone(),
+                moved,
+            );
             cancelled = copy_res.cancelled;
-            let copy_ok = copy_res.errors.is_empty() && copy_res.final_progress.errors == 0 && !copy_res.cancelled;
+            let copy_ok = copy_res.errors.is_empty()
+                && copy_res.final_progress.errors == 0
+                && !copy_res.cancelled;
             errors.extend(copy_res.errors);
             final_progress = copy_res.final_progress;
             final_progress.completed_files += renamed;
@@ -278,16 +403,31 @@ impl FileOperationService {
             if copy_ok && let Some(plan) = plan {
                 // Apaga só o que foi inventariado e copiado, conferindo cada arquivo com o inventário:
                 // um arquivo criado ou alterado na origem durante a cópia fica (e a pasta dele também).
-                let del_res = Self::delete_from_plan(plan, workers, cancel.clone(), refresh_interval_seconds, cb.clone());
+                let del_res = Self::delete_from_plan(
+                    plan,
+                    workers,
+                    &cancel,
+                    refresh_interval_seconds,
+                    cb.clone(),
+                );
                 cancelled = del_res.cancelled;
-                errors.extend(del_res.errors.into_iter().map(|e| tf!("(origem não removida) {e}", "(source not removed) {e}")));
+                errors.extend(
+                    del_res
+                        .errors
+                        .into_iter()
+                        .map(|e| tf!("(origem não removida) {e}", "(source not removed) {e}")),
+                );
                 final_progress.errors += del_res.final_progress.errors;
             } else if !cancelled {
                 errors.push(t!("A cópia teve ocorrências: as origens foram mantidas intactas (nada foi apagado).", "The copy had issues: the sources were kept intact (nothing was deleted).").to_string());
             }
         }
 
-        final_progress.phase = if cancelled { OperationPhase::Cancelled } else { OperationPhase::Completed };
+        final_progress.phase = if cancelled {
+            OperationPhase::Cancelled
+        } else {
+            OperationPhase::Completed
+        };
         final_progress.elapsed = started.elapsed();
         final_progress.errors = final_progress.errors.max(errors.len() as u64);
         if let Some(ref f) = cb {
@@ -302,262 +442,144 @@ impl FileOperationService {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// A movimentação reutiliza o inventário da cópia. Os nomes ocupados por
+    /// renomeações anteriores da mesma operação ficam reservados.
     fn run(
         paths: &[PathBuf],
-        destination: Option<PathBuf>,
-        scanners: usize,
-        workers: usize,
-        cancel: CancelToken,
-        refresh_interval_seconds: u64,
+        destination: Option<&Path>,
+        profile: OperationProfile,
+        cancel: &CancelToken,
         conflict_mode: CopyConflictMode,
         callback: Option<ProgressCallback>,
-    ) -> OperationResult {
-        Self::run_keeping_plan(paths, destination, scanners, workers, cancel, refresh_interval_seconds, conflict_mode, callback, None, HashSet::new())
-    }
-
-    /// `run`; numa cópia, `keep_plan` recebe o inventário usado (para apagar exatamente o que foi copiado)
-    /// e `taken` são os nomes de destino que quem chamou já ocupou nesta mesma operação.
-    #[allow(clippy::too_many_arguments)]
-    fn run_keeping_plan(
-        paths: &[PathBuf],
-        destination: Option<PathBuf>,
-        scanners: usize,
-        workers: usize,
-        cancel: CancelToken,
-        refresh_interval_seconds: u64,
-        conflict_mode: CopyConflictMode,
-        callback: Option<ProgressCallback>,
-        keep_plan: Option<&mut Option<OperationPlan>>,
         taken: HashSet<PathBuf>,
-    ) -> OperationResult {
-        let job = crate::parallel::IoJob::start();
-        let scanners = job.budget(scanners);
-        let workers = job.budget(workers);
-        let errors = Arc::new(Mutex::new(Vec::<String>::new()));
-        let metrics = Arc::new(OperationMetrics::new());
-
-        // Proteção contra estouro de memória: milhões de falhas (ex.: disco cheio, permissão negada)
-        // não podem gerar milhões de mensagens. Guarda as primeiras MAX_ERROR_MESSAGES e só conta o resto.
-        let record_error = {
-            let errors = Arc::clone(&errors);
-            let metrics = Arc::clone(&metrics);
-            move |path: &Path, err: &io::Error| {
-                metrics.error();
-                let mut guard = errors.lock().unwrap();
-                if guard.len() < MAX_ERROR_MESSAGES {
-                    guard.push(format!("{}: {err}", path.display()));
-                }
-            }
-        };
-
-        let mut reporter =
-            OperationReporter::start(Arc::clone(&metrics), callback, refresh_interval_seconds);
-
-        let mut cancelled = false;
-        if cancel.is_cancelled() {
-            cancelled = true;
-        } else {
-            match Self::scan(
+    ) -> (OperationResult, Option<OperationPlan>) {
+        let job = IoJob::start();
+        let workers = job.budget(profile.workers);
+        let log = OperationLog::start(callback, profile.refresh_interval_seconds);
+        if let Err(error) = validate_operation_paths(paths, destination) {
+            return (log.reject(error, cancel), None);
+        }
+        let destination = destination.map(normalize_lexical);
+        let mut plan = None;
+        if !cancel.is_cancelled() {
+            plan = Self::scan(
                 paths,
                 destination.as_deref(),
-                scanners,
+                job.budget(profile.scanners),
                 conflict_mode,
                 taken,
-                &metrics,
-                &record_error,
-                &cancel,
-            ) {
-                Err(_) if cancel.is_cancelled() => cancelled = true,
-                Err(err) => {
-                    record_error(Path::new(t!("Operação", "Operation")), &err);
-                }
-                Ok(mut plan) => {
-                    // STRICT STAGE BARRIER: no destination folder, temp file, or delete occurs before here.
-                    if cancel.is_cancelled() {
-                        cancelled = true;
-                    } else {
-                        metrics.set_phase(OperationPhase::Preparing);
-                        reporter.publish();
-                        if cancel.is_cancelled() {
-                            cancelled = true;
-                        } else if let Some(ref dest) = destination {
-                            if (!plan.files.is_empty() || !plan.directories.is_empty())
-                                && let Err(err) = validate_destination_path(dest, true)
-                                    .and_then(|_| fs::create_dir_all(dest))
-                                    .and_then(|_| validate_destination_path(dest, true))
-                            {
-                                record_error(dest, &err);
-                            }
-                            // Criação paralela das pastas de destino, nível por nível (o pai sempre
-                            // existe antes dos filhos), sem clonar o manifesto.
-                            let mut by_depth: BTreeMap<usize, Vec<&Path>> = BTreeMap::new();
-                            for dir in &plan.directories {
-                                if let Some(t) = dir.target.as_deref() {
-                                    by_depth.entry(t.components().count()).or_default().push(t);
-                                }
-                            }
-                            for (_depth, level) in by_depth {
-                                if cancel.is_cancelled() {
-                                    cancelled = true;
-                                    break;
-                                }
-                                for_each_batched(
-                                    &level,
-                                    workers,
-                                    16,
-                                    &cancel,
-                                    "gt-mkdir",
-                                    || (),
-                                    |_, target| {
-                                        match create_destination_dir(target) {
-                                            Ok(()) => metrics.complete_directory(),
-                                            Err(err) => record_error(target, &err),
-                                        }
-                                    },
-                                );
-                            }
-                            if !cancelled && !cancel.is_cancelled() {
-                                metrics.set_phase(OperationPhase::Copying);
-                                reporter.publish();
-                                Self::copy_plan(
-                                    &mut plan,
-                                    workers,
-                                    &metrics,
-                                    &record_error,
-                                    &cancel,
-                                );
-                                if cancel.is_cancelled() {
-                                    cancelled = true;
-                                }
-                            }
-                            if let Some(out) = keep_plan {
-                                *out = Some(plan);
-                            }
-                        } else {
-                            metrics.set_phase(OperationPhase::Deleting);
-                            reporter.publish();
-                            Self::delete_plan(&mut plan, workers, &metrics, &record_error, &cancel);
-                            if cancel.is_cancelled() {
-                                cancelled = true;
-                            }
+                &log,
+                cancel,
+            );
+        }
+
+        // Nenhuma escrita, nem mesmo temporária, antes do fim do inventário.
+        if let Some(plan) = &mut plan {
+            log.phase(OperationPhase::Preparing);
+            if !cancel.is_cancelled() {
+                match destination {
+                    Some(dest) => {
+                        if let Err(err) = Self::execute_copy(plan, &dest, workers, &log, cancel) {
+                            log.record_error(&dest, &err);
                         }
                     }
+                    None => Self::delete_plan(plan, workers, &log, cancel),
                 }
             }
         }
+        (log.finish(cancel), plan)
+    }
 
-        reporter.stop();
-        metrics.set_phase(if cancelled || cancel.is_cancelled() {
-            OperationPhase::Cancelled
-        } else {
-            OperationPhase::Completed
-        });
-        let final_progress = reporter.publish();
-        let error_list = std::mem::take(&mut *errors.lock().unwrap());
-        OperationResult {
-            processed: final_progress.completed_files + final_progress.completed_directories,
-            bytes: final_progress.completed_bytes,
-            cancelled: cancelled || cancel.is_cancelled(),
-            errors: error_list,
-            final_progress,
+    fn execute_copy(
+        plan: &mut OperationPlan,
+        dest: &Path,
+        workers: usize,
+        log: &OperationLog,
+        cancel: &CancelToken,
+    ) -> io::Result<()> {
+        if plan.files.is_empty() && plan.directories.is_empty() {
+            return Ok(());
         }
+        validate_destination_path(dest, true)?;
+        fs::create_dir_all(dest)?;
+        validate_destination_path(dest, true)?;
+        // Os pais são criados antes dos filhos, em paralelo dentro do mesmo nível.
+        for level in plan.directory_levels(true).into_values() {
+            if cancel.is_cancelled() {
+                break;
+            }
+            for_each_batched(
+                &level,
+                workers,
+                16,
+                cancel,
+                "gt-mkdir",
+                || (),
+                |_, target| match create_destination_dir(target) {
+                    Ok(()) => log.metrics.complete_directory(),
+                    Err(err) => log.record_error(target, &err),
+                },
+            );
+        }
+        if !cancel.is_cancelled() {
+            log.phase(OperationPhase::Copying);
+            Self::copy_plan(plan, workers, log, cancel);
+        }
+        Ok(())
     }
 
     /// Exclusão a partir de um inventário já feito (a etapa final de mover entre discos).
     fn delete_from_plan(
         mut plan: OperationPlan,
         workers: usize,
-        cancel: CancelToken,
+        cancel: &CancelToken,
         refresh_interval_seconds: u64,
         callback: Option<ProgressCallback>,
     ) -> OperationResult {
-        let workers = workers.clamp(1, MAX_PARALLEL);
-        let errors = Arc::new(Mutex::new(Vec::<String>::new()));
-        let metrics = Arc::new(OperationMetrics::new());
-        let record_error = {
-            let errors = Arc::clone(&errors);
-            let metrics = Arc::clone(&metrics);
-            move |path: &Path, err: &io::Error| {
-                metrics.error();
-                let mut guard = errors.lock().unwrap();
-                if guard.len() < MAX_ERROR_MESSAGES {
-                    guard.push(format!("{}: {err}", path.display()));
-                }
-            }
-        };
-        // A cópia pode ter intercalado as pastas; a exclusão trabalha com cada pasta junta.
-        plan.files.sort_by(|a, b| a.source.parent().cmp(&b.source.parent()));
+        let job = IoJob::start();
+        let log = OperationLog::start(callback, refresh_interval_seconds);
+        // A cópia pode ter intercalado as pastas, a exclusão trabalha com cada pasta junta.
+        plan.files
+            .sort_by(|a, b| a.source.parent().cmp(&b.source.parent()));
         for f in &plan.files {
-            metrics.found_file(f.snapshot.len, "");
+            log.metrics.found_file(f.snapshot.len, "");
         }
         for _ in &plan.directories {
-            metrics.found_directory("");
+            log.metrics.found_directory("");
         }
-        let mut reporter = OperationReporter::start(Arc::clone(&metrics), callback, refresh_interval_seconds);
         if !cancel.is_cancelled() {
-            metrics.set_phase(OperationPhase::Deleting);
-            reporter.publish();
-            Self::delete_plan(&mut plan, workers, &metrics, &record_error, &cancel);
+            Self::delete_plan(&mut plan, job.budget(workers), &log, cancel);
         }
-        reporter.stop();
-        let cancelled = cancel.is_cancelled();
-        metrics.set_phase(if cancelled { OperationPhase::Cancelled } else { OperationPhase::Completed });
-        let final_progress = reporter.publish();
-        let error_list = std::mem::take(&mut *errors.lock().unwrap());
-        OperationResult {
-            processed: final_progress.completed_files + final_progress.completed_directories,
-            bytes: final_progress.completed_bytes,
-            cancelled,
-            errors: error_list,
-            final_progress,
-        }
+        log.finish(cancel)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn scan<E>(
+    fn scan(
         paths: &[PathBuf],
         destination: Option<&Path>,
         scanners: usize,
         conflict_mode: CopyConflictMode,
         mut reserved: HashSet<PathBuf>,
-        metrics: &Arc<OperationMetrics>,
-        record_error: &E,
+        log: &OperationLog,
         cancel: &CancelToken,
-    ) -> io::Result<OperationPlan>
-    where
-        E: Fn(&Path, &io::Error) + Send + Sync + Clone + 'static,
-    {
-        let roots = normalize_roots(paths);
-        let roots_arc = Arc::new(roots.clone());
-        let planned_files = Arc::new(Mutex::new(Vec::<PlannedFile>::new()));
-        let planned_dirs = Arc::new(Mutex::new(Vec::<PlannedDirectory>::new()));
-
-        let (tx, rx) = unbounded::<Option<ScanJob>>();
-        let pending = Arc::new(AtomicUsize::new(0));
-        let done = Arc::new(AtomicBool::new(false));
-
-        let protect_selected_source = |target: &Path| -> io::Result<()> {
-            if conflict_mode == CopyConflictMode::Replace
-                && roots.iter().any(|src| is_same_or_child(target, src))
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    t!("O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.", "The destination matches a selected source or is inside it. The source was preserved; use Copy with another name."),
-                ));
-            }
-            Ok(())
-        };
-
+    ) -> Option<OperationPlan> {
+        let (roots, mut protected) = indexed_roots(paths);
+        if conflict_mode != CopyConflictMode::Replace {
+            protected = RootSet::default();
+        }
+        let mut plan = OperationPlan::default();
+        let mut jobs = Vec::new();
         for source in &roots {
             if cancel.is_cancelled() {
-                return Err(cancelled_error());
+                return None;
             }
             let result: io::Result<()> = (|| {
                 if is_filesystem_root(source) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        t!("Selecione uma pasta dentro da unidade, não a raiz do sistema de arquivos.", "Select a folder inside the drive, not the root of the file system."),
+                        t!(
+                            "Selecione uma pasta dentro da unidade, não a raiz do sistema de arquivos.",
+                            "Select a folder inside the drive, not the root of the file system."
+                        ),
                     ));
                 }
                 check_exact_path(source)?;
@@ -569,23 +591,34 @@ impl FileOperationService {
                     if is_dir && is_same_or_child(dest, source) {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
-                            t!("O destino não pode ser a própria origem nem uma subpasta dela.", "The destination cannot be the source itself or one of its subfolders."),
+                            t!(
+                                "O destino não pode ser a própria origem nem uma subpasta dela.",
+                                "The destination cannot be the source itself or one of its subfolders."
+                            ),
                         ));
                     }
                     let file_name = source.file_name().ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidInput, t!("Nome de origem inválido.", "Invalid source name."))
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            t!("Nome de origem inválido.", "Invalid source name."),
+                        )
                     })?;
                     let candidate = dest.join(file_name);
                     if conflict_mode == CopyConflictMode::Replace && same_path(source, &candidate) {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
-                            t!("A origem e o destino são o mesmo caminho. Use Copiar com outro nome para criar uma cópia.", "The source and the destination are the same path. Use Copy with another name to create a copy."),
+                            t!(
+                                "A origem e o destino são o mesmo caminho. Use Copiar com outro nome para criar uma cópia.",
+                                "The source and the destination are the same path. Use Copy with another name to create a copy."
+                            ),
                         ));
                     }
-                    protect_selected_source(&candidate)?;
+                    protect_selected_source(&protected, &candidate)?;
                     // Only the first selected root may merge an existing target; duplicate basenames
                     // from other roots get unique targets so all selected content is preserved.
-                    if conflict_mode == CopyConflictMode::Replace && reserved.insert(name_key(&candidate)) {
+                    if conflict_mode == CopyConflictMode::Replace
+                        && reserved.insert(name_key(&candidate))
+                    {
                         Some(candidate)
                     } else {
                         Some(unique_path(&candidate, is_dir, &mut reserved))
@@ -597,17 +630,19 @@ impl FileOperationService {
                 if is_dir {
                     let mut absent = false;
                     if let Some(ref t) = target {
-                        protect_selected_source(t)?;
+                        protect_selected_source(&protected, t)?;
                         validate_destination_path(t, true)?;
                         absent = matches!(fs::symlink_metadata(t), Err(e) if e.kind() == io::ErrorKind::NotFound);
                     }
-                    pending.fetch_add(1, Ordering::AcqRel);
-                    let _ = tx.send(Some((source.clone(), target, absent)));
+                    jobs.push((source.clone(), target, absent));
                 } else {
                     if !meta.is_file() {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
-                            t!("Arquivo especial (FIFO/socket/dispositivo) ignorado.", "Special file (FIFO/socket/device) skipped."),
+                            t!(
+                                "Arquivo especial (FIFO/socket/dispositivo) ignorado.",
+                                "Special file (FIFO/socket/device) skipped."
+                            ),
                         ));
                     }
                     let record = build_planned_file(
@@ -615,226 +650,160 @@ impl FileOperationService {
                         target,
                         file_snapshot_with_id(source, &meta),
                         conflict_mode,
-                        &roots,
+                        &protected,
                         DestParent::Unchecked,
                     )?;
-                    metrics.found_file(record.snapshot.len, &source.to_string_lossy());
-                    planned_files.lock().unwrap().push(record);
+                    log.metrics
+                        .found_file(record.snapshot.len, &source.to_string_lossy());
+                    plan.files.push(record);
                 }
                 Ok(())
             })();
 
             if let Err(err) = result {
-                record_error(source, &err);
+                log.record_error(source, &err);
             }
         }
 
-        if pending.load(Ordering::Acquire) == 0 {
-            done.store(true, Ordering::Release);
-            drop(tx);
-        } else {
-            let mut handles = Vec::with_capacity(scanners);
-            for idx in 0..scanners {
-                let tx = tx.clone();
-                let rx = rx.clone();
-                let pending = Arc::clone(&pending);
-                let done = Arc::clone(&done);
-                let cancel = cancel.clone();
-                let metrics = Arc::clone(metrics);
-                let planned_files = Arc::clone(&planned_files);
-                let planned_dirs = Arc::clone(&planned_dirs);
-                let roots_arc = Arc::clone(&roots_arc);
-                let record_error = record_error.clone();
-
-                if let Ok(h) = thread::Builder::new()
-                    .name(format!("gt-scanner-{idx}"))
-                    .spawn(move || {
-                        // Manifesto local por thread: sem disputa de Mutex a cada arquivo encontrado.
-                        let mut local_files: Vec<PlannedFile> = Vec::with_capacity(1024);
-                        let mut local_dirs: Vec<PlannedDirectory> = Vec::with_capacity(128);
-                        while !cancel.is_cancelled() && !done.load(Ordering::Acquire) {
-                            let (src_dir, tgt_dir, tgt_absent) = match rx.recv_timeout(Duration::from_millis(25)) {
-                                Ok(Some(job)) => job,
-                                Ok(None) => break,
-                                Err(RecvTimeoutError::Timeout) => continue,
-                                Err(RecvTimeoutError::Disconnected) => break,
-                            };
-
-                            struct PendingGuard {
-                                pending: Arc<AtomicUsize>,
-                                done: Arc<AtomicBool>,
-                                tx: crossbeam_channel::Sender<Option<ScanJob>>,
-                                wake_count: usize,
-                            }
-                            impl Drop for PendingGuard {
-                                fn drop(&mut self) {
-                                    if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-                                        self.done.store(true, Ordering::Release);
-                                        for _ in 0..self.wake_count {
-                                            let _ = self.tx.send(None);
-                                        }
-                                    }
-                                }
-                            }
-                            let _guard = PendingGuard {
-                                pending: Arc::clone(&pending),
-                                done: Arc::clone(&done),
-                                tx: tx.clone(),
-                                wake_count: scanners,
-                            };
-
-                            if cancel.is_cancelled() {
-                                break;
-                            }
-
-                            let dir_meta = match fs::symlink_metadata(&src_dir) {
-                                Ok(m) => m,
-                                Err(err) => {
-                                    record_error(&src_dir, &err);
-                                    continue;
-                                }
-                            };
-                            if let Err(err) = reject_symlink(&dir_meta) {
-                                record_error(&src_dir, &err);
-                                continue;
-                            }
-
-                            // O motor não percorre links. Um pacote .app copiado ou excluído
-                            // em partes poderia perder frameworks ou invalidar a assinatura.
-                            if crate::core::paths::is_application_bundle(&src_dir) {
-                                record_error(&src_dir, &io::Error::new(
-                                    io::ErrorKind::Unsupported,
-                                    t!("Use o Finder para copiar ou excluir um aplicativo completo.", "Use Finder to copy or delete an entire application."),
-                                ));
-                                continue;
-                            }
-                            local_dirs.push(PlannedDirectory {
-                                source: src_dir.clone(),
-                                target: tgt_dir.clone(),
-                                mode: file_mode(&dir_meta),
-                            });
-                            metrics.found_directory(&src_dir.to_string_lossy());
-
-                            // Cada sistema lista a pasta do seu jeito e já entrega tipo e retrato dos itens.
-                            let listed = scan_dir(&src_dir, &mut |entry_res| {
-                                if cancel.is_cancelled() {
-                                    return false;
-                                }
-                                let entry = match entry_res {
-                                    Ok(e) => e,
-                                    Err(err) => {
-                                        record_error(&src_dir, &err);
-                                        return true;
-                                    }
-                                };
-                                let entry_path = src_dir.join(&entry.name);
-                                let entry_res: io::Result<()> = (|| {
-                                    let (kind, snapshot) = entry.info?;
-                                    if kind == EntryKind::Link {
-                                        return Err(link_error());
-                                    }
-                                    let entry_target = tgt_dir.as_ref().map(|t| t.join(&entry.name));
-
-                                    if kind == EntryKind::Directory {
-                                        #[cfg(target_os = "macos")]
-                                        if volume_id(&src_dir, &dir_meta) != Some(snapshot.dev) {
-                                            return Err(io::Error::new(
-                                                io::ErrorKind::InvalidInput,
-                                                t!("Unidade montada dentro da pasta. Seu conteúdo foi preservado.", "Mounted volume inside this folder. Its contents were preserved."),
-                                            ));
-                                        }
-                                        // Pasta de destino que não existia: nada abaixo dela existe, e
-                                        // as conferências do destino ficam para a criação e a cópia.
-                                        let mut absent = tgt_absent;
-                                        if let Some(ref t) = entry_target {
-                                            if conflict_mode == CopyConflictMode::Replace
-                                                && roots_arc.iter().any(|s| is_same_or_child(t, s))
-                                            {
-                                                return Err(io::Error::new(
-                                                    io::ErrorKind::InvalidInput,
-                                                    t!("O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.", "The destination matches a selected source or is inside it. The source was preserved; use Copy with another name."),
-                                                ));
-                                            }
-                                            if !absent {
-                                                // A pasta-mãe foi conferida inteira ao entrar na fila.
-                                                absent = probe_destination_leaf(t, true)?.is_none();
-                                            }
-                                        }
-                                        pending.fetch_add(1, Ordering::AcqRel);
-                                        if tx.send(Some((entry_path.clone(), entry_target, absent))).is_err() {
-                                            pending.fetch_sub(1, Ordering::AcqRel);
-                                        }
-                                    } else if kind == EntryKind::File {
-                                        let record = build_planned_file(
-                                            entry_path.clone(),
-                                            entry_target,
-                                            snapshot,
-                                            conflict_mode,
-                                            &roots_arc,
-                                            if tgt_absent { DestParent::Absent } else { DestParent::Checked },
-                                        )?;
-                                        metrics.found_file(
-                                            record.snapshot.len,
-                                            &entry_path.to_string_lossy(),
-                                        );
-                                        local_files.push(record);
-                                    } else {
-                                        return Err(io::Error::new(
-                                            io::ErrorKind::InvalidInput,
-                                            t!("Arquivo especial (FIFO/socket/dispositivo) ignorado.", "Special file (FIFO/socket/device) skipped."),
-                                        ));
-                                    }
-                                    Ok(())
-                                })();
-
-                                if let Err(err) = entry_res {
-                                    record_error(&entry_path, &err);
-                                }
-                                true
-                            });
-                            if let Err(err) = listed {
-                                record_error(&src_dir, &err);
-                            }
-                        }
-                        if !local_files.is_empty() {
-                            planned_files.lock().unwrap().append(&mut local_files);
-                        }
-                        if !local_dirs.is_empty() {
-                            planned_dirs.lock().unwrap().append(&mut local_dirs);
-                        }
-                    })
-                {
-                    handles.push(h);
-                }
+        let mut partial = walk_jobs(jobs, scanners, cancel, |_, local, job: ScanJob, enqueue| {
+            if let Err(err) =
+                Self::scan_directory(&job, local, enqueue, &protected, conflict_mode, log, cancel)
+            {
+                log.record_error(&job.0, &err);
             }
-            drop(tx);
-            let mut failed = handles.is_empty();
-            for h in handles {
-                failed |= h.join().is_err();
-            }
-            if failed || (!cancel.is_cancelled() && pending.load(Ordering::Acquire) != 0) {
-                return Err(io::Error::other(t!("Inventário incompleto", "Incomplete inventory")));
-            }
-        }
-
+        });
         if cancel.is_cancelled() {
-            return Err(cancelled_error());
+            return None;
         }
-
-        let files = std::mem::take(&mut *planned_files.lock().unwrap());
-        let directories = std::mem::take(&mut *planned_dirs.lock().unwrap());
-        Ok(OperationPlan { files, directories, roots })
+        // Uma pasta plana pode ter todo o inventário em um único leitor.
+        if plan.files.is_empty()
+            && let Some(first) = partial.iter_mut().find(|part| !part.files.is_empty())
+        {
+            std::mem::swap(&mut plan.files, &mut first.files);
+        }
+        plan.roots = roots;
+        plan.files
+            .reserve(partial.iter().map(|part| part.files.len()).sum());
+        for part in partial {
+            plan.files.extend(part.files);
+            plan.directories.extend(part.directories);
+        }
+        Some(plan)
     }
 
-    fn copy_plan<E>(
+    fn scan_directory(
+        (src_dir, tgt_dir, tgt_absent): &ScanJob,
+        plan: &mut OperationPlan,
+        enqueue: &mut dyn FnMut(ScanJob),
+        protected: &RootSet,
+        conflict_mode: CopyConflictMode,
+        log: &OperationLog,
+        cancel: &CancelToken,
+    ) -> io::Result<()> {
+        let dir_meta = fs::symlink_metadata(src_dir)?;
+        reject_symlink(&dir_meta)?;
+        // O motor não percorre links. Um pacote .app copiado ou excluído
+        // em partes poderia perder frameworks ou invalidar a assinatura.
+        if crate::core::paths::is_application_bundle(src_dir) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                t!(
+                    "Use o Finder para copiar ou excluir um aplicativo completo.",
+                    "Use Finder to copy or delete an entire application."
+                ),
+            ));
+        }
+        plan.directories.push(PlannedDirectory {
+            source: src_dir.clone(),
+            target: tgt_dir.clone(),
+            mode: file_mode(&dir_meta),
+        });
+        log.metrics.found_directory(&src_dir.to_string_lossy());
+
+        // Cada sistema lista a pasta do seu jeito e já entrega tipo e retrato dos itens.
+        scan_dir(src_dir, &mut |entry_res| {
+            if cancel.is_cancelled() {
+                return false;
+            }
+            let entry = match entry_res {
+                Ok(e) => e,
+                Err(err) => {
+                    log.record_error(src_dir, &err);
+                    return true;
+                }
+            };
+            let entry_path = src_dir.join(&entry.name);
+            let entry_res: io::Result<()> = (|| {
+                let (kind, snapshot) = entry.info?;
+                if kind == EntryKind::Link {
+                    return Err(link_error());
+                }
+                let entry_target = tgt_dir.as_ref().map(|t| t.join(&entry.name));
+
+                if kind == EntryKind::Directory {
+                    #[cfg(target_os = "macos")]
+                    if volume_id(src_dir, &dir_meta) != Some(snapshot.dev) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            t!(
+                                "Unidade montada dentro da pasta. Seu conteúdo foi preservado.",
+                                "Mounted volume inside this folder. Its contents were preserved."
+                            ),
+                        ));
+                    }
+                    // Pasta de destino que não existia: nada abaixo dela existe, e
+                    // as conferências do destino ficam para a criação e a cópia.
+                    let mut absent = *tgt_absent;
+                    if let Some(ref t) = entry_target {
+                        protect_selected_source(protected, t)?;
+                        if !absent {
+                            // A pasta-mãe foi conferida inteira ao entrar na fila.
+                            absent = probe_destination_leaf(t, true)?.is_none();
+                        }
+                    }
+                    enqueue((entry_path.clone(), entry_target, absent));
+                } else if kind == EntryKind::File {
+                    let record = build_planned_file(
+                        entry_path.clone(),
+                        entry_target,
+                        snapshot,
+                        conflict_mode,
+                        protected,
+                        if *tgt_absent {
+                            DestParent::Absent
+                        } else {
+                            DestParent::Checked
+                        },
+                    )?;
+                    log.metrics
+                        .found_file(record.snapshot.len, &entry_path.to_string_lossy());
+                    plan.files.push(record);
+                } else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        t!(
+                            "Arquivo especial (FIFO/socket/dispositivo) ignorado.",
+                            "Special file (FIFO/socket/device) skipped."
+                        ),
+                    ));
+                }
+                Ok(())
+            })();
+
+            if let Err(err) = entry_res {
+                log.record_error(&entry_path, &err);
+            }
+            true
+        })
+    }
+
+    fn copy_plan(
         plan: &mut OperationPlan,
         workers: usize,
-        metrics: &Arc<OperationMetrics>,
-        record_error: &E,
+        log: &OperationLog,
         cancel: &CancelToken,
-    ) where
-        E: Fn(&Path, &io::Error) + Send + Sync + Clone + 'static,
-    {
+    ) {
+        let metrics = &log.metrics;
         if plan.files.is_empty() {
             return;
         }
@@ -843,7 +812,10 @@ impl FileOperationService {
         // (`interleave_by_parent`) para as threads não disputarem a trava da mesma pasta.
         const LARGE: u64 = 16 << 20;
         // Os grandes saem da lista sem copiar o resto (a ordem dos pequenos fica a mesma).
-        let mut large: Vec<PlannedFile> = plan.files.extract_if(.., |f| f.snapshot.len >= LARGE).collect();
+        let mut large: Vec<PlannedFile> = plan
+            .files
+            .extract_if(.., |f| f.snapshot.len >= LARGE)
+            .collect();
         large.sort_by_key(|f| std::cmp::Reverse(f.snapshot.len));
         let first_dest = plan.files.first().or_else(|| large.first()).and_then(|f| {
             let dir = f.target.as_deref()?.parent()?;
@@ -853,9 +825,9 @@ impl FileOperationService {
         // btrfs: localidade por pasta e no máximo 8 workers (medido: 32 workers = 60% mais lento).
         // Origem no mesmo volume: a cópia é só referência (reflink), tudo metadado, e aí 4 rende
         // mais (medido em 123 mil arquivos: 1,14 s com 4, 1,28 s com 8, 1,37 s com 2).
-        let same_volume = first_dest
-            .as_ref()
-            .is_some_and(|(meta, dir, src_dev)| file_snapshot_from_metadata(dir, meta).dev == *src_dev);
+        let same_volume = first_dest.as_ref().is_some_and(|(meta, dir, src_dev)| {
+            file_snapshot_from_metadata(dir, meta).dev == *src_dev
+        });
         let workers = match (btrfs_dest, same_volume) {
             (true, true) => workers.min(4),
             (true, false) => workers.min(8),
@@ -904,31 +876,27 @@ impl FileOperationService {
                 });
                 match copy_res {
                     Ok(()) => metrics.complete_file(file.snapshot.len, false),
-                    Err(_) if cancel.is_cancelled() => {
-                        if written > 0 {
-                            metrics.abandon(written);
-                        }
-                    }
                     Err(err) => {
                         if written > 0 {
                             metrics.abandon(written);
                         }
-                        record_error(&file.source, &err);
+                        if !cancel.is_cancelled() {
+                            log.record_error(&file.source, &err);
+                        }
                     }
                 }
             },
         );
     }
 
-    fn delete_plan<E>(
+    fn delete_plan(
         plan: &mut OperationPlan,
         workers: usize,
-        metrics: &Arc<OperationMetrics>,
-        record_error: &E,
+        log: &OperationLog,
         cancel: &CancelToken,
-    ) where
-        E: Fn(&Path, &io::Error) + Send + Sync + Clone + 'static,
-    {
+    ) {
+        let metrics = &log.metrics;
+        log.phase(OperationPhase::Deleting);
         let btrfs_src = plan
             .files
             .first()
@@ -950,15 +918,23 @@ impl FileOperationService {
             .flat_map(|run| run.chunks(256).enumerate())
             .collect();
         units.sort_by_key(|u| u.0);
-        let roots = &plan.roots;
-        for_each_batched(&units, workers, 1, cancel, "gt-del-file", || (), |_, (_, unit)| {
-            delete_unit(unit, roots, cancel, &mut |file, res| match res {
-                Ok(()) => {
-                    metrics.complete_deleted_file(file.snapshot.len, &file.source.to_string_lossy())
-                }
-                Err(err) => record_error(&file.source, &err),
-            });
-        });
+        // Agrupamentos em muitas pastas não devem percorrer a seleção inteira a cada lote.
+        let roots = std::mem::take(&mut plan.roots).into_iter().collect();
+        for_each_batched(
+            &units,
+            workers,
+            1,
+            cancel,
+            "gt-del-file",
+            || (),
+            |_, (_, unit)| {
+                delete_unit(unit, &roots, cancel, &mut |file, res| match res {
+                    Ok(()) => metrics
+                        .complete_deleted_file(file.snapshot.len, &file.source.to_string_lossy()),
+                    Err(err) => log.record_error(&file.source, &err),
+                });
+            },
+        );
 
         if cancel.is_cancelled() {
             return;
@@ -966,27 +942,28 @@ impl FileOperationService {
 
         // Barreira de profundidade de baixo para cima: filhos sempre antes dos pais.
         // Nunca remove recursivamente entradas não inventariadas (`fs::remove_dir` só remove pastas vazias).
-        let mut by_depth: BTreeMap<usize, Vec<&Path>> = BTreeMap::new();
-        for dir in &plan.directories {
-            by_depth
-                .entry(dir.source.components().count())
-                .or_default()
-                .push(dir.source.as_path());
-        }
-        for (_depth, dirs) in by_depth.into_iter().rev() {
+        for dirs in plan.directory_levels(false).into_values().rev() {
             if cancel.is_cancelled() {
                 return;
             }
-            for_each_batched(&dirs, workers, 16, cancel, "gt-del-dir", || (), |_, dir| {
-                let res = fs::symlink_metadata(dir).and_then(|m| {
-                    reject_symlink(&m)?;
-                    fs::remove_dir(dir)
-                });
-                match res {
-                    Ok(()) => metrics.complete_directory(),
-                    Err(err) => record_error(dir, &err),
-                }
-            });
+            for_each_batched(
+                &dirs,
+                workers,
+                16,
+                cancel,
+                "gt-del-dir",
+                || (),
+                |_, dir| {
+                    let res = fs::symlink_metadata(dir).and_then(|m| {
+                        reject_symlink(&m)?;
+                        fs::remove_dir(dir)
+                    });
+                    match res {
+                        Ok(()) => metrics.complete_directory(),
+                        Err(err) => log.record_error(dir, &err),
+                    }
+                },
+            );
         }
     }
 }
@@ -1001,12 +978,23 @@ where
     F: FnMut(u64) -> Result<(), io::Error>,
 {
     let target = file.target.as_ref().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, t!("Destino ausente para cópia.", "Missing destination for the copy."))
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!(
+                "Destino ausente para cópia.",
+                "Missing destination for the copy."
+            ),
+        )
     })?;
     let parent = target.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, t!("Pasta de destino inválida.", "Invalid destination folder."))
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("Pasta de destino inválida.", "Invalid destination folder."),
+        )
     })?;
-    if file.existing_target.is_none() && copy_planned_file_unnamed(file, target, parent, copier, cancel, on_written)? {
+    if file.existing_target.is_none()
+        && copy_planned_file_unnamed(file, target, parent, copier, cancel, on_written)?
+    {
         return Ok(());
     }
     let temp = parent.join(format!(".gt-{}.tmp", Uuid::new_v4().simple()));
@@ -1021,7 +1009,10 @@ where
         if same_path(&file.source, target) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                t!("A origem e o destino do arquivo são o mesmo caminho.", "The source and the destination of the file are the same path."),
+                t!(
+                    "A origem e o destino do arquivo são o mesmo caminho.",
+                    "The source and the destination of the file are the same path."
+                ),
             ));
         }
         validate_destination_path(target, false)?;
@@ -1082,7 +1073,9 @@ fn create_destination_dir(target: &Path) -> io::Result<()> {
                 return match make_dir_at(&dir, name) {
                     Ok(()) => Ok(()),
                     // Já existe: vale se for uma pasta de verdade (mesclagem); senão, a mensagem de sempre.
-                    Err(err) if err.kind() == io::ErrorKind::AlreadyExists => validate_destination_path(target, true),
+                    Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                        validate_destination_path(target, true)
+                    }
                     Err(err) => Err(err),
                 };
             }
@@ -1129,7 +1122,11 @@ where
             Ok(None) => return Ok(false),
             // Link no caminho ou arquivo onde devia haver pasta: a conferência por componente dá a
             // mensagem certa.
-            Err(err) => return Err(validate_destination_path(target, false).err().unwrap_or(err)),
+            Err(err) => {
+                return Err(validate_destination_path(target, false)
+                    .err()
+                    .unwrap_or(err));
+            }
         },
     };
     // Sem `lstat` antes: abrir sem seguir link e conferir o descritor (tipo, tamanho, data) cobre o mesmo.
@@ -1145,7 +1142,10 @@ where
         if same_path(&file.source, target) {
             return io::Error::new(
                 io::ErrorKind::InvalidInput,
-                t!("A origem e o destino do arquivo são o mesmo caminho.", "The source and the destination of the file are the same path."),
+                t!(
+                    "A origem e o destino do arquivo são o mesmo caminho.",
+                    "The source and the destination of the file are the same path."
+                ),
             );
         }
         let mut detail = validate_destination_path(target, false);
@@ -1155,7 +1155,14 @@ where
         detail.err().unwrap_or(err)
     };
     let Some(unnamed) = copier
-        .copy_to_tmpfile(&mut src_file, &file.snapshot, &dir, name, cancel, on_written)
+        .copy_to_tmpfile(
+            &mut src_file,
+            &file.snapshot,
+            &dir,
+            name,
+            cancel,
+            on_written,
+        )
         .map_err(name_taken)?
     else {
         return Ok(false);
@@ -1175,12 +1182,20 @@ where
 /// percorrer o caminho inteiro duas vezes por arquivo.
 fn delete_unit(
     unit: &[PlannedFile],
-    roots: &[PathBuf],
+    roots: &HashSet<PathBuf>,
     cancel: &CancelToken,
     done: &mut dyn FnMut(&PlannedFile, io::Result<()>),
 ) {
-    if let Some(parent) = unit.first().and_then(|f| f.source.parent()) {
-        match open_dir_beneath(parent, roots) {
+    if let Some(first) = unit.first()
+        && let Some(parent) = first.source.parent()
+    {
+        let dir = first
+            .source
+            .ancestors()
+            .find_map(|ancestor| roots.get(ancestor))
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+            .and_then(|root| open_dir_beneath(parent, std::slice::from_ref(root)));
+        match dir {
             Ok(Some(dir)) => {
                 for file in unit {
                     if cancel.is_cancelled() {
@@ -1209,7 +1224,12 @@ fn delete_unit(
 }
 
 fn delete_planned_file_at(dir: &fs::File, file: &PlannedFile) -> io::Result<()> {
-    let name = file.source.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("Nome de origem inválido.", "Invalid source name.")))?;
+    let name = file.source.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("Nome de origem inválido.", "Invalid source name."),
+        )
+    })?;
     remove_file_at_checked(dir, name, &file.snapshot)
 }
 
@@ -1218,14 +1238,18 @@ fn delete_planned_file(file: &PlannedFile) -> io::Result<()> {
     reject_symlink(&meta)?;
     let current = file_snapshot_from_metadata(&file.source, &meta);
     if !current.matches_content(&file.snapshot) {
-        return Err(io::Error::other(
-            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
-        ));
+        return Err(io::Error::other(t!(
+            "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
+            "File changed after the scan. Refresh the list and try again."
+        )));
     }
     if current.is_read_only() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            t!("O arquivo é somente leitura e foi preservado.", "The file is read-only and was preserved."),
+            t!(
+                "O arquivo é somente leitura e foi preservado.",
+                "The file is read-only and was preserved."
+            ),
         ));
     }
     fs::remove_file(&file.source)
@@ -1245,12 +1269,27 @@ enum DestParent {
 /// Pasta de destino na fila da varredura: origem, destino e "o destino não existia".
 type ScanJob = (PathBuf, Option<PathBuf>, bool);
 
+fn protect_selected_source(protected: &RootSet, target: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let target = &normalize_lexical(target);
+    if protected.covers(target) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!(
+                "O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.",
+                "The destination matches a selected source or is inside it. The source was preserved; use Copy with another name."
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn build_planned_file(
     source: PathBuf,
     target: Option<PathBuf>,
     snapshot: FileSnapshot,
     conflict_mode: CopyConflictMode,
-    roots: &[PathBuf],
+    protected: &RootSet,
     parent: DestParent,
 ) -> io::Result<PlannedFile> {
     let mut existing_target = None;
@@ -1258,17 +1297,13 @@ fn build_planned_file(
         let same_path_error = || {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                t!("A origem e o destino do arquivo são o mesmo caminho.", "The source and the destination of the file are the same path."),
+                t!(
+                    "A origem e o destino do arquivo são o mesmo caminho.",
+                    "The source and the destination of the file are the same path."
+                ),
             )
         };
-        if conflict_mode == CopyConflictMode::Replace
-            && roots.iter().any(|root| is_same_or_child(t, root))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                t!("O destino coincide com uma origem selecionada ou está dentro dela. A origem foi preservada; use Copiar com outro nome.", "The destination matches a selected source or is inside it. The source was preserved; use Copy with another name."),
-            ));
-        }
+        protect_selected_source(protected, t)?;
         match parent {
             DestParent::Absent => {}
             DestParent::Checked => {
@@ -1276,13 +1311,17 @@ fn build_planned_file(
                 if let Some(m) = probe_destination_leaf(t, false)? {
                     let current = file_snapshot_from_metadata(t, &m);
                     // (0, 0): sistema sem número de inode (Windows sem o id do arquivo); aí não decide.
-                    if current.dev == snapshot.dev && current.ino == snapshot.ino && (current.dev, current.ino) != (0, 0) {
+                    if current.dev == snapshot.dev
+                        && current.ino == snapshot.ino
+                        && (current.dev, current.ino) != (0, 0)
+                    {
                         return Err(same_path_error());
                     }
                     if conflict_mode == CopyConflictMode::Replace {
                         // Com o identificador: é ele que reconhece, na hora de substituir, um
                         // destino trocado por outro de mesmo tamanho e data.
-                        existing_target = Some(existing_destination_snapshot(file_snapshot_with_id(t, &m))?);
+                        existing_target =
+                            Some(existing_destination_snapshot(file_snapshot_with_id(t, &m))?);
                     }
                 }
             }
@@ -1311,9 +1350,10 @@ fn validate_source_path(path: &Path, expected: &FileSnapshot) -> io::Result<()> 
     reject_symlink(&meta)?;
     let current = file_snapshot_from_metadata(path, &meta);
     if !current.matches_content(expected) {
-        return Err(io::Error::other(
-            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
-        ));
+        return Err(io::Error::other(t!(
+            "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
+            "File changed after the scan. Refresh the list and try again."
+        )));
     }
     Ok(())
 }
@@ -1321,21 +1361,26 @@ fn validate_source_path(path: &Path, expected: &FileSnapshot) -> io::Result<()> 
 fn validate_open_source(path: &Path, file: &fs::File, expected: &FileSnapshot) -> io::Result<()> {
     let meta = file.metadata()?;
     if meta.is_dir() {
-        return Err(io::Error::other(
-            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
-        ));
+        return Err(io::Error::other(t!(
+            "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
+            "File changed after the scan. Refresh the list and try again."
+        )));
     }
     if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            t!("Arquivo especial (FIFO/socket/dispositivo) ignorado.", "Special file (FIFO/socket/device) skipped."),
+            t!(
+                "Arquivo especial (FIFO/socket/dispositivo) ignorado.",
+                "Special file (FIFO/socket/device) skipped."
+            ),
         ));
     }
     let current = file_snapshot_from_metadata(path, &meta);
     if !current.matches_content(expected) {
-        return Err(io::Error::other(
-            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
-        ));
+        return Err(io::Error::other(t!(
+            "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
+            "File changed after the scan. Refresh the list and try again."
+        )));
     }
     Ok(())
 }
@@ -1350,7 +1395,10 @@ pub fn capture_destination_file(path: &Path) -> io::Result<Option<FileSnapshot>>
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            t!("O destino existente é uma pasta, mas a origem é um arquivo.", "The existing destination is a folder, but the source is a file."),
+            t!(
+                "O destino existente é uma pasta, mas a origem é um arquivo.",
+                "The existing destination is a folder, but the source is a file."
+            ),
         ));
     }
     existing_destination_snapshot(file_snapshot_with_id(path, &meta)).map(Some)
@@ -1360,7 +1408,10 @@ fn existing_destination_snapshot(snap: FileSnapshot) -> io::Result<FileSnapshot>
     if snap.is_read_only() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            t!("O arquivo de destino é somente leitura e foi preservado.", "The destination file is read-only and was preserved."),
+            t!(
+                "O arquivo de destino é somente leitura e foi preservado.",
+                "The destination file is read-only and was preserved."
+            ),
         ));
     }
     Ok(snap)
@@ -1382,9 +1433,15 @@ fn validate_destination_file(file: &PlannedFile) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             if file.existing_target.is_none() {
-                t!("Um arquivo apareceu no destino após o inventário e foi preservado. Atualize a lista e tente novamente.", "A file appeared at the destination after the inventory and was preserved. Refresh the list and try again.")
+                t!(
+                    "Um arquivo apareceu no destino após o inventário e foi preservado. Atualize a lista e tente novamente.",
+                    "A file appeared at the destination after the inventory and was preserved. Refresh the list and try again."
+                )
             } else {
-                t!("O arquivo de destino foi alterado ou removido após o inventário e foi preservado. Atualize a lista e tente novamente.", "The destination file was changed or removed after the inventory and was preserved. Refresh the list and try again.")
+                t!(
+                    "O arquivo de destino foi alterado ou removido após o inventário e foi preservado. Atualize a lista e tente novamente.",
+                    "The destination file was changed or removed after the inventory and was preserved. Refresh the list and try again."
+                )
             },
         ));
     }
@@ -1413,9 +1470,15 @@ pub fn validate_destination_path(path: &Path, expect_directory: bool) -> io::Res
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 if expected_dir {
-                    t!("Uma pasta de destino coincide com um arquivo existente; o item foi preservado.", "A destination folder matches an existing file; the item was preserved.")
+                    t!(
+                        "Uma pasta de destino coincide com um arquivo existente; o item foi preservado.",
+                        "A destination folder matches an existing file; the item was preserved."
+                    )
                 } else {
-                    t!("Um arquivo de destino coincide com uma pasta existente; a pasta foi preservada.", "A destination file matches an existing folder; the folder was preserved.")
+                    t!(
+                        "Um arquivo de destino coincide com uma pasta existente; a pasta foi preservada.",
+                        "A destination file matches an existing folder; the folder was preserved."
+                    )
                 },
             ));
         }
@@ -1436,9 +1499,15 @@ fn probe_destination_leaf(path: &Path, expect_directory: bool) -> io::Result<Opt
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             if expect_directory {
-                t!("Uma pasta de destino coincide com um arquivo existente; o item foi preservado.", "A destination folder matches an existing file; the item was preserved.")
+                t!(
+                    "Uma pasta de destino coincide com um arquivo existente; o item foi preservado.",
+                    "A destination folder matches an existing file; the item was preserved."
+                )
             } else {
-                t!("Um arquivo de destino coincide com uma pasta existente; a pasta foi preservada.", "A destination file matches an existing folder; the folder was preserved.")
+                t!(
+                    "Um arquivo de destino coincide com uma pasta existente; a pasta foi preservada.",
+                    "A destination file matches an existing folder; the folder was preserved."
+                )
             },
         ));
     }
@@ -1448,7 +1517,10 @@ fn probe_destination_leaf(path: &Path, expect_directory: bool) -> io::Result<Opt
 fn link_error() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
+        t!(
+            "Link ou junção ignorado; não é percorrido.",
+            "Link or junction skipped; it is not traversed."
+        ),
     )
 }
 

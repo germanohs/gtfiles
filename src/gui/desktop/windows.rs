@@ -2,7 +2,7 @@
 //! Explorador de Arquivos (`CF_HDROP` + "Preferred DropEffect", que diz se é copiar ou recortar)
 //! os diálogos do próprio sistema para escolher pasta e salvar arquivo, o atalho no Menu Iniciar
 //! e o arrasto de arquivos para outros programas.
-use super::{ClipboardFiles, DialogOutcome, DialogPurpose, KwinRule};
+use super::{ClipboardFiles, DialogOutcome, DialogPurpose};
 use ::windows::core::{Interface, Result as ComResult, HSTRING};
 use ::windows::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use ::windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -355,40 +355,6 @@ fn system_drag(window: HWND, paths: &[PathBuf]) -> ComResult<()> {
         unsafe { ILFree(Some(id)) };
     }
     result
-}
-
-/// No Windows não há escolha entre X11 e Wayland.
-/// O `on_exit` do eframe muda de assinatura com o motor de desenho: com DirectX (o daqui) ele
-/// não recebe nada. Gera o método chamando o método sem argumentos indicado.
-macro_rules! on_exit_hook {
-    ($method:ident) => {
-        fn on_exit(&mut self) {
-            self.$method();
-        }
-    };
-}
-pub(crate) use on_exit_hook;
-
-pub fn event_loop_hook(_prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
-    None
-}
-
-/// No Windows a janela lê e define a própria posição, como no X11.
-pub fn running_on_x11(_prefer_x11: bool) -> bool {
-    true
-}
-
-/// As regras de janela do KWin só existem no KDE Plasma.
-pub fn kwin_rule_state() -> KwinRule {
-    KwinRule::Missing
-}
-
-pub fn is_kde() -> bool {
-    false
-}
-
-pub fn create_kwin_rule(_title_prefix: &str, _x: i32, _y: i32) -> Result<bool, String> {
-    Err(t!("Esta opção usa as regras de janela do KDE Plasma.", "This option uses KDE Plasma window rules.").into())
 }
 
 #[cfg(test)]

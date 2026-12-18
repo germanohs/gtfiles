@@ -29,8 +29,13 @@ fn exe_path() -> Option<PathBuf> {
 
 /// `<nome do executável>.conf`.
 pub fn config_file_name() -> String {
-    let stem = exe_path()
-        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+    config_name_for(exe_path().as_deref())
+}
+
+fn config_name_for(exe: Option<&Path>) -> String {
+    let stem = exe
+        .and_then(Path::file_stem)
+        .map(|s| s.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "GTFiles".to_string());
     format!("{stem}.conf")
@@ -45,9 +50,10 @@ fn xdg_dir() -> PathBuf {
 
 /// Arquivo âncora, sempre fora do pacote de aplicativos no macOS.
 pub fn anchor_path() -> PathBuf {
-    let name = config_file_name();
+    let exe = exe_path();
+    let name = config_name_for(exe.as_deref());
     #[cfg(not(target_os = "macos"))]
-    if let Some(dir) = exe_path().as_deref().and_then(Path::parent) {
+    if let Some(dir) = exe.as_deref().and_then(Path::parent) {
         let file = dir.join(&name);
         if file.exists() || dir_is_writable(dir) {
             return file;
@@ -86,28 +92,50 @@ pub fn dir_for(location: ConfigLocation, manual: Option<&str>) -> PathBuf {
             .unwrap_or_else(xdg_dir),
         ConfigLocation::WorkingDir => std::env::current_dir().unwrap_or_else(|_| xdg_dir()),
         ConfigLocation::Manual => manual
-            .map(|m| crate::core::paths::expand_user_path_with_home(m, &crate::platform::paths::home_dir()))
+            .map(|m| {
+                crate::core::paths::expand_user_path_with_home(
+                    m,
+                    &crate::platform::paths::home_dir(),
+                )
+            })
             .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| anchor_path().parent().map(Path::to_path_buf).unwrap_or_else(xdg_dir)),
+            .unwrap_or_else(|| {
+                anchor_path()
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(xdg_dir)
+            }),
     }
 }
 
-/// Arquivo de configuração em uso (respeitando `--config`, `GT_CONFIG` e a escolha salva na âncora).
+fn selected_path(settings: &ExplorerSettings, anchor: &Path) -> PathBuf {
+    if settings.config_location == ConfigLocation::AppFolder {
+        return anchor.to_owned();
+    }
+    dir_for(settings.config_location, settings.config_dir.as_deref())
+        .join(anchor.file_name().unwrap_or_default())
+}
+
+fn resolve_anchor(anchor: PathBuf) -> (PathBuf, Option<ExplorerSettings>) {
+    if !anchor.is_file() {
+        return (anchor, None);
+    }
+    let settings = ExplorerSettings::load_from(&anchor);
+    let target = selected_path(&settings, &anchor);
+    let cached = (target == anchor).then_some(settings);
+    (target, cached)
+}
+
+fn resolve() -> (PathBuf, Option<ExplorerSettings>) {
+    match override_path() {
+        Some(path) => (path, None),
+        None => resolve_anchor(anchor_path()),
+    }
+}
+
+/// Arquivo em uso, respeitando `--config`, `GT_CONFIG` e a escolha salva na âncora.
 pub fn settings_path() -> PathBuf {
-    if let Some(p) = override_path() {
-        return p;
-    }
-    let anchor = anchor_path();
-    let choice = std::fs::read_to_string(&anchor)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<ExplorerSettings>(&raw).ok())
-        .map(|s| (s.config_location, s.config_dir));
-    match choice {
-        Some((loc, dir)) if loc != ConfigLocation::AppFolder => {
-            dir_for(loc, dir.as_deref()).join(config_file_name())
-        }
-        _ => anchor,
-    }
+    resolve().0
 }
 
 pub fn error_log_path() -> PathBuf {
@@ -139,27 +167,59 @@ fn migrate_into(target: &Path) {
 }
 
 pub fn load_settings() -> ExplorerSettings {
-    let path = settings_path();
-    migrate_into(&path);
-    ExplorerSettings::load_from(&path)
+    load_with_path().0
 }
 
-/// Grava no local escolhido e mantém a âncora atualizada (ela guarda a escolha de local).
+/// Se a âncora já é o arquivo em uso, aproveita a leitura feita ao descobrir o local.
+pub(crate) fn load_with_path() -> (ExplorerSettings, PathBuf) {
+    let (path, cached) = resolve();
+    let settings = cached.unwrap_or_else(|| {
+        migrate_into(&path);
+        ExplorerSettings::load_from(&path)
+    });
+    (settings, path)
+}
+
 pub fn save_settings(settings: &mut ExplorerSettings) -> io::Result<()> {
-    let target = match override_path() {
-        Some(p) => p,
-        None if settings.config_location == ConfigLocation::AppFolder => anchor_path(),
-        None => dir_for(settings.config_location, settings.config_dir.as_deref()).join(config_file_name()),
+    save_with_path(settings).map(drop)
+}
+
+/// Só atualiza a âncora quando o local foi escolhido nas preferências.
+pub(crate) fn save_with_path(settings: &mut ExplorerSettings) -> io::Result<PathBuf> {
+    let (target, anchor) = match override_path() {
+        Some(p) => (p, None),
+        None => {
+            let anchor = anchor_path();
+            (selected_path(settings, &anchor), Some(anchor))
+        }
     };
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     settings.save_to_with(&target, crate::platform::fs_ops::atomic_replace)?;
-    let anchor = anchor_path();
-    if anchor != target && override_path().is_none() {
+    if let Some(anchor) = anchor
+        && anchor != target
+    {
         let _ = settings.save_to_with(&anchor, crate::platform::fs_ops::atomic_replace);
     }
-    Ok(())
+    Ok(target)
+}
+
+#[test]
+fn reuse_only_the_settings_from_the_selected_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let anchor = temp.path().join("renomeado.conf");
+    let custom = temp.path().join("custom");
+    assert!(resolve_anchor(anchor.clone()).1.is_none());
+    let mut settings = ExplorerSettings::default();
+    settings.save_to(&anchor).unwrap();
+    let (target, cached) = resolve_anchor(anchor.clone());
+    assert_eq!(target, anchor);
+    assert!(cached.is_some());
+
+    settings.config_location = ConfigLocation::Manual;
+    settings.config_dir = Some(custom.display().to_string());
+    settings.save_to(&anchor).unwrap();
+    let (target, cached) = resolve_anchor(anchor);
+    assert_eq!(target, custom.join("renomeado.conf"));
+    assert!(cached.is_none());
 }
 
 #[cfg(all(test, target_os = "macos"))]
