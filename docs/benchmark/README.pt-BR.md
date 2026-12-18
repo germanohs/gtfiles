@@ -2,7 +2,7 @@
 
 [English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório 0.0.13](../RELEASE-0.0.13.md)
 
-[Revisão local do motor no Linux · 18/12/2026](revisao-2026-12-18.md)
+[Melhorias no Linux incluídas na 0.0.15](../../README.pt-BR.md#desempenho) · [Dados por rodada](revisao-2026-12-18.csv) · [Método](revisao-2026-12-18.md)
 
 ## macOS · 0.0.14
 

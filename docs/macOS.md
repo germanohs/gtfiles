@@ -2,19 +2,19 @@
 
 [English](#english)
 
-O [GT Files 0.0.14 para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) reúne Apple Silicon e Intel em um único aplicativo. O alvo mínimo de compilação é o macOS 12. Os testes automatizados passaram no macOS 15 em [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154292) e [Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420).
+O [GT Files 0.0.15 para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) reúne Apple Silicon e Intel em um único aplicativo. O alvo mínimo de compilação é o macOS 12. Os testes automatizados passaram no macOS 15 em [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/50372661207/job/155403362146) e [Intel](https://github.com/germanohs/gtfiles/actions/runs/50372661207/job/155403362228).
 
 ## Baixar e abrir
 
-1. Baixe `GTFiles-0.0.14-macos.2-universal.zip` e `SHA256SUMS` da release 0.0.14. Salve os dois na mesma pasta.
-2. Nessa pasta, execute `grep -F '  GTFiles-0.0.14-macos.2-universal.zip' SHA256SUMS | shasum -a 256 -c -` no Terminal. Confira se o nome do ZIP aparece com `OK`.
+1. Baixe `GTFiles-0.0.15-macos-universal.zip` e `SHA256SUMS` da release 0.0.15. Salve os dois na mesma pasta.
+2. Nessa pasta, execute `grep -F '  GTFiles-0.0.15-macos-universal.zip' SHA256SUMS | shasum -a 256 -c -` no Terminal. Confira se o nome do ZIP aparece com `OK`.
 3. Extraia o ZIP pelo Finder e abra **GT Files.app**. Use uma pasta com cópias de teste. **Excluir é permanente** e não envia arquivos à Lixeira.
 
 O pacote tem assinatura local ad hoc. O macOS pode bloquear a abertura porque o aplicativo não tem assinatura Developer ID nem notarização da Apple. Consulte as [orientações da Apple](https://support.apple.com/pt-br/102445) ou compile o aplicativo a partir dos fontes.
 
 ## Compilar no Mac
 
-Use a tag [`v0.0.14-macos.2`](https://github.com/germanohs/gtfiles/tree/v0.0.14-macos.2) para compilar o aplicativo, com Rust estável instalado pelo rustup e as ferramentas de linha de comando do Xcode. Na pasta que contém `Cargo.toml`, execute os comandos abaixo. O primeiro instala as bibliotecas Rust das duas arquiteturas. O segundo executa os testes com o caminho físico da pasta temporária. O terceiro gera o pacote universal.
+Use a tag [`v0.0.15`](https://github.com/germanohs/gtfiles/tree/v0.0.15) para compilar o aplicativo, com Rust estável instalado pelo rustup e as ferramentas de linha de comando do Xcode. Na pasta que contém `Cargo.toml`, execute os comandos abaixo. O primeiro instala as bibliotecas Rust das duas arquiteturas. O segundo executa os testes com o caminho físico da pasta temporária. O terceiro gera o pacote universal.
 
 ```bash
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -22,7 +22,7 @@ TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" MACOSX_DEPLOYMENT_TARGET=12.0 cargo t
 bash scripts/build-macos.sh
 ```
 
-O script gera `target/macos/GTFiles-0.0.14-macos-universal.zip` e preserva o número da versão nas duas compilações.
+O script gera `target/macos/GTFiles-0.0.15-macos-universal.zip` e preserva o número da versão nas duas compilações.
 
 Para testar apenas na arquitetura do Mac atual, execute `MACOSX_DEPLOYMENT_TARGET=12.0 cargo run --locked` na raiz do projeto.
 
@@ -38,7 +38,7 @@ O GT Files salva as preferências em `~/Library/Application Support/GTFiles/GTFi
 
 ## Repetir os testes publicados
 
-Os [resultados e dados brutos](benchmark/README.pt-BR.md#macos--0014) e os scripts estão no repositório. O ZIP do aplicativo contém apenas o GT Files.
+Os [resultados e dados brutos da 0.0.14](benchmark/README.pt-BR.md#macos--0014) e os scripts estão no repositório. O ZIP do aplicativo contém apenas o GT Files.
 
 1. Salve [benchmark-macos.command](../scripts/benchmark-macos.command) ao lado de `GT Files.app` em uma pasta gravável no APFS. Abra o Terminal nessa pasta.
 2. Para copiar 10.000 arquivos de 4 KiB no mesmo volume e entre volumes, execute `/usr/bin/perl benchmark-macos.command small cross-small`. Permita que o Terminal automatize o Finder. Para o arquivo de 1 GiB entre volumes, use `/usr/bin/perl benchmark-macos.command cross-large`.
@@ -69,7 +69,7 @@ Em **Actions → macOS → Run workflow**, o [fluxo de compilação](../.github/
 
 ## English
 
-The [macOS release](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) targets macOS 12 or later on Apple Silicon and Intel. Automated tests passed on [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154292) and [Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420) running macOS 15. Download the universal ZIP and `SHA256SUMS` from that release. In the download folder, run `grep -F '  GTFiles-0.0.14-macos.2-universal.zip' SHA256SUMS | shasum -a 256 -c -`. Check for `OK`, extract the archive and open **GT Files.app**.
+The [macOS release](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) targets macOS 12 or later on Apple Silicon and Intel. Automated tests passed on [Apple Silicon](https://github.com/germanohs/gtfiles/actions/runs/50372661207/job/155403362146) and [Intel](https://github.com/germanohs/gtfiles/actions/runs/50372661207/job/155403362228) running macOS 15. Download the universal ZIP and `SHA256SUMS` from that release. In the download folder, run `grep -F '  GTFiles-0.0.15-macos-universal.zip' SHA256SUMS | shasum -a 256 -c -`. Check for `OK`, extract the archive and open **GT Files.app**.
 
 The app has an ad hoc signature. It lacks a Developer ID signature and Apple notarization, so macOS may block it. See [Apple’s guidance](https://support.apple.com/en-us/102445). To build locally, install stable Rust with rustup and Xcode Command Line Tools. Run the commands under [Compilar no Mac](#compilar-no-mac) from the project root.
 
@@ -77,7 +77,7 @@ Use disposable files for testing. **Deletion is permanent.** Use copy and paste 
 
 ### Reproduce the benchmarks
 
-The [results and raw data](benchmark/README.md#macos--0014) and scripts live in the repository. The app ZIP contains only GT Files.
+The [0.0.14 results and raw data](benchmark/README.md#macos--0014) and scripts live in the repository. The app ZIP contains only GT Files.
 
 1. Save [benchmark-macos.command](../scripts/benchmark-macos.command) next to `GT Files.app` in a writable APFS folder. Open Terminal in that folder.
 2. Run `/usr/bin/perl benchmark-macos.command small cross-small` for the two small-file scenarios. Allow Terminal to automate Finder. For the 1 GiB cross-volume run, use `/usr/bin/perl benchmark-macos.command cross-large`.

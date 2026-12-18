@@ -2,9 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-GT Files is a file manager for Windows and Linux (Wayland and X11) written in Rust. It uses all the CPU cores to list, search, copy and delete, and it has the Windows 11 look and feel (WinUI 3), with a light and a dark theme.
-
-This manual describes version 0.0.14.
+This manual covers **GT Files 0.0.15** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.15/docs/macOS.md#english).
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -30,19 +28,16 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-The program is built from source. You need Rust (2024 edition), `clang` and `lld` installed.
+Download and extract the [0.0.15 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+
+To build from source on Linux, install stable Rust, Clang, LLD and OpenGL development libraries. Run these commands in the source directory.
 
 ```bash
-cargo build --release
-```
-
-```bash
+GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-To open straight into a folder, pass its path: `./target/release/GTFiles ~/Documents`.
-
-On first run the program registers its own icon and a shortcut in the application menu. To install every icon size by hand:
+On Linux, the first run registers its own icon and a shortcut in the application menu. To install every icon size by hand:
 
 ```bash
 ./assets/install-desktop-icon.sh ./target/release/GTFiles
@@ -132,7 +127,7 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 
 **When moving between disks**, the source is only deleted after everything has been copied without errors.
 
-**As administrator.** In folders where your user cannot write, the context menu offers **Copy to…**, **Move to…**, **Paste here** and **Delete…** as administrator. The system asks for the password through the Polkit dialog.
+**As administrator.** On Linux, Polkit asks for permission to copy, move, paste or delete items in protected folders. On Windows, User Account Control (UAC) can authorize copies and deletions.
 
 ## 6. Create, rename and delete
 
@@ -292,4 +287,4 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 - Files dragged from another program always land in the current folder, even when dropped on a subfolder.
 - The **Subfolders** option of the advanced search and the **Also search in subfolders** button of the quick search are the same preference.
 - On Wayland, remembering the window position depends on a KDE rule or on opening through X11.
-- The program is developed on Linux. The Windows version is tested in a Windows Server 2025 virtual machine. On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.
+- On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.

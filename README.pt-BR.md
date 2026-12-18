@@ -4,33 +4,50 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Windows, Linux e macOS</strong></p>
 
-[English](README.md) · **Português** · [v0.0.14](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v0.0.15](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 0.0.14** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-universal.zip)
+**Baixar GT Files 0.0.15** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-macos-universal.zip)
 
-O GT Files copiou **10.000 arquivos pequenos** no mesmo volume APFS do macOS em **708,5 ms**, contra 2.925,5 ms do Finder (**75,8% menos tempo**). No Windows, a cópia levou **1,16 s** no GT Files e **9,15 s** no Explorador de Arquivos. [Testes em máquinas virtuais e resultados no Linux](#desempenho)
+**Novidades da 0.0.15** · O GT Files prepara seleções grandes e filtra nomes mais rápido. No teste com 100 mil itens no Linux, ordenar por localização passou de **44,8 para 20,3 ms**. [Ver medições](#desempenho)
 
-![Explorador com abas no tema escuro](docs/images/01_explorador_escuro.png)
+![GT Files 0.0.15 em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página:** [Baixar](#baixar-0014) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Plataformas](#recursos-por-plataforma) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-0015) · [Novidades](#novidades-da-0015) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Plataformas](#recursos-por-plataforma) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 0.0.14
+## Baixar 0.0.15
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) | Abra `GTFiles.exe` |
-| Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) | Execute `./GTFiles` |
-| macOS 12+ · Universal | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
+| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-windows-x86_64.zip) | Abra `GTFiles.exe` |
+| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| macOS 12+ · Universal | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [Código-fonte do macOS](https://github.com/germanohs/gtfiles/tree/v0.0.14-macos.2) · [Código-fonte de Windows e Linux](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) · [Código-fonte das três plataformas · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-source.zip)
 
-Os pacotes de Windows e Linux incluem o manual em português e em inglês. O executável do Windows é compilado no Linux com MinGW-w64. Os testes automáticos da 0.0.14 passam numa máquina virtual com Windows Server 2025; a janela não foi aberta no Windows nesta versão.
+Os pacotes de Windows e Linux incluem os manuais em português e inglês. O executável do Windows foi compilado com MinGW-w64 no Linux. O aplicativo para macOS tem assinatura ad hoc e não tem notarização da Apple.
+
+## Novidades da 0.0.15
+
+- **Seleções grandes.** No Windows e no Linux, o GT Files identifica itens já incluídos em uma pasta selecionada sem comparar cada caminho com todos os outros.
+- **Pesquisa.** Os filtros por nome e a ordenação usam menos operações por item. A leitura de texto em UTF-16, UTF-32 e Windows-1252 também ficou mais rápida nos testes locais.
+- **Operações com arquivos.** Se a seleção contiver um caminho vazio, o GT Files interrompe a operação antes de alterar arquivos. Isso evita que a pasta de trabalho entre na seleção por engano.
 
 ## Desempenho
 
-Os tempos abaixo são da versão 0.0.14. Em todos os gráficos, barra menor é melhor.
+### Linux · Melhorias da 0.0.15
+
+| Operação | Antes | Depois | Redução do tempo |
+|---|---:|---:|---:|
+| Preparar 1.000 caminhos na mesma pasta | 133,873 ms | 0,335 ms | 99,7% |
+| Filtrar 100 mil nomes por `*.txt` | 3,395 ms | 0,654 ms | 80,7% |
+| Ordenar 100 mil itens por localização | 44,797 ms | 20,257 ms | 54,8% |
+| Montar 199.999 linhas de resultados | 42,141 ms | 21,229 ms | 49,6% |
+
+Medianas de cinco execuções com dados sintéticos no Linux, sem interface e com otimizações para a CPU local. A comparação usa o código de `c23c9a3` e a revisão incorporada à 0.0.15. Os tempos de listagem, cópia e exclusão ficaram próximos dos anteriores. [Método e limites](docs/benchmark/revisao-2026-12-18.md) · [Dados por rodada](docs/benchmark/revisao-2026-12-18.csv)
+
+As comparações com outros gerenciadores de arquivos nas três seções seguintes foram feitas com a **0.0.14**.
 
 ### macOS · GT Files e Finder
 
@@ -108,7 +125,7 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 - **Clonagem de blocos** pode acelerar as cópias dentro do mesmo volume APFS no macOS e em volumes compatíveis com Btrfs, XFS e bcachefs no Linux.
 - **Arquivos grandes no Windows:** a partir de 1 GiB, a cópia não passa pelo cache do sistema.
 - **Mover entre discos:** a origem só é apagada depois que tudo foi copiado sem erro.
-- **Acesso de administrador no Windows e no Linux.** O sistema pede permissão para copiar, mover, colar ou excluir em pastas protegidas.
+- **Acesso de administrador.** No Windows e no Linux, é possível solicitar permissão para copiar e excluir em pastas protegidas. O Linux também permite mover como administrador.
 
 ### Criar, renomear, excluir e desfazer
 
@@ -212,7 +229,7 @@ O [manual](docs/MANUAL.pt-BR.md) explica cada função em detalhe, os programas 
 | Navegar, copiar, mover, excluir, pesquisar | sim | sim | sim |
 | Compactar e extrair | 7-Zip | 7-Zip | 7-Zip (`7zz`) |
 | Arrastar para outro aplicativo | sim | sim (Wayland e X11) | use copiar e colar |
-| Cópia de arquivos grandes sem o cache do sistema | sim | não se aplica | não se aplica |
+| Cópia de arquivos grandes sem o cache do sistema | a partir de 1 GiB | — | a partir de 1 GiB entre volumes compatíveis |
 | Clonagem de blocos | não | Btrfs, XFS, bcachefs | APFS |
 | Montar unidades | automático | sim, inclusive LUKS | Finder |
 | Conectar a servidor | SMB | SMB, SFTP, NFS, FTP e WebDAV | SMB pelo macOS |
@@ -223,31 +240,25 @@ No Linux, alguns recursos usam programas opcionais: `udisks2` para montar unidad
 
 ### GT Files no macOS
 
-![GT Files 0.0.14 no macOS, com abas, árvore de pastas e painel de detalhes](docs/images/09_macos.png)
+![GT Files 0.0.15 no macOS, com a pasta de ícones selecionada e o painel de detalhes aberto](docs/images/09_macos.png)
 
-O [pacote universal](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154519) foi aberto no macOS em Apple Silicon. Os [testes nativos em Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420) também passaram. O aplicativo usa assinatura ad hoc e ainda não tem notarização da Apple. **Excluir arquivos é permanente.**
-
-## Novidades da 0.0.14
-
-No macOS, o GT Files usa blocos de 8 MiB para copiar arquivos de 1 GiB ou mais entre volumes quando o destino aceita escrita sem cache. A clonagem no mesmo volume APFS continua disponível.
-
-No Windows, arquivos de 1 GiB ou mais passam a ser copiados sem o cache do sistema, em blocos de 16 MiB. Um arquivo de 4,3 GB copia em 0,93 s em vez de 1,77 s, e excluir a cópia logo depois leva cerca de 1 ms em vez de 0,27 s. Os arquivos menores seguem pelo caminho de antes. As [notas de cada versão](https://github.com/germanohs/gtfiles/releases) têm o histórico completo.
+A versão 0.0.15 passou em [105 testes por arquitetura](https://github.com/germanohs/gtfiles/actions/runs/50372661207) no macOS 15. A janela acima foi aberta no Apple Silicon depois da verificação da assinatura do aplicativo extraído. **A exclusão é permanente.** [Guia de instalação](docs/macOS.md)
 
 ## Compilar a partir do código-fonte
 
-Para macOS, use a tag `v0.0.14-macos.2` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
+Para macOS, use a tag `v0.0.15` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
 
 No Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Os comandos abaixo preservam o número da versão.
 
 ```bash
-git clone --branch v0.0.14 https://github.com/germanohs/gtfiles.git
+git clone --branch v0.0.15 https://github.com/germanohs/gtfiles.git
 cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-No Linux, a compilação local usa a CPU do próprio computador. Para gerar o executável Windows x64 a partir do Linux, instale o MinGW-w64 e execute os comandos abaixo.
+O pacote Linux publicado usa o alvo x86-64 genérico. A compilação local usa as instruções da CPU do próprio computador. Para gerar o executável Windows x64 a partir do Linux, instale o MinGW-w64 e execute os comandos abaixo.
 
 ```bash
 rustup target add x86_64-pc-windows-gnu

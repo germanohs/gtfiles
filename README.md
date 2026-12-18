@@ -4,33 +4,50 @@
 
 <p align="center"><strong>A Rust file manager for Windows, Linux and macOS</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v0.0.14](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v0.0.15](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Windows, Linux (Wayland and X11) and macOS**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 0.0.14** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-universal.zip)
+**Download GT Files 0.0.15** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-macos-universal.zip)
 
-On macOS, GT Files copied **10,000 small files** in **708.5 ms** on one APFS volume versus 2,925.5 ms for Finder (**75.8% less time**). On Windows, GT Files took **1.16 s** versus **9.15 s** for File Explorer. [VM test details and Linux results](#performance)
+**New in 0.0.15** · GT Files prepares large selections and filters filenames faster. In a Linux test with 100,000 items, sorting by location took **20.3 ms**, down from **44.8 ms**. [See measurements](#performance)
 
-![Tabbed file browser in dark mode](docs/images/01_explorador_escuro.png)
+![GT Files 0.0.15 with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page:** [Download](#download-0014) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
+**On this page** · [Download](#download-0015) · [What changed](#what-changed-in-0015) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
 
-## Download 0.0.14
+## Download 0.0.15
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-windows-x86_64.zip) | Run `GTFiles.exe` |
-| Linux x64 | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-linux-x86_64.tar.gz) | Run `./GTFiles` |
-| macOS 12+ · Universal | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-macos.2-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
+| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-windows-x86_64.zip) | Run `GTFiles.exe` |
+| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| macOS 12+ · Universal | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-macos-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.14) · [macOS source](https://github.com/germanohs/gtfiles/tree/v0.0.14-macos.2) · [Windows and Linux source](https://github.com/germanohs/gtfiles/releases/download/v0.0.14/GTFiles-0.0.14-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) · [Source for all platforms · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-source.zip)
 
-Both Windows and Linux archives include the manual in English and Portuguese. The Windows executable is cross-compiled on Linux with MinGW-w64. The automated tests of 0.0.14 pass in a Windows Server 2025 virtual machine; the app window was not opened on Windows for this version.
+The Windows and Linux archives include English and Portuguese manuals. The Windows executable was cross-compiled on Linux with MinGW-w64. The macOS app has an ad hoc signature and lacks Apple notarization.
+
+## What changed in 0.0.15
+
+- **Large selections.** On Windows and Linux, GT Files recognizes items already covered by a selected folder without comparing every path with every other path.
+- **Search.** Filename filters and sorting do less work per item. Reading UTF-16, UTF-32 and Windows-1252 text also took less time in local tests.
+- **File operations.** If a selection contains an empty path, GT Files stops before changing any files. This prevents the working directory from being selected by mistake.
 
 ## Performance
 
-The times below are for version 0.0.14. In every chart, a shorter bar is better.
+### Linux · Improvements in 0.0.15
+
+| Operation | Before | After | Time saved |
+|---|---:|---:|---:|
+| Prepare 1,000 paths in one folder | 133.873 ms | 0.335 ms | 99.7% |
+| Filter 100,000 names by `*.txt` | 3.395 ms | 0.654 ms | 80.7% |
+| Sort 100,000 items by location | 44.797 ms | 20.257 ms | 54.8% |
+| Build 199,999 result rows | 42.141 ms | 21.229 ms | 49.6% |
+
+Medians of five runs on synthetic data on Linux, without the GUI and with optimizations for the local CPU. The comparison covers commit `c23c9a3` and the changes included in 0.0.15. Listing, copying and deleting files took about the same time as before. [Method and limits in Portuguese](docs/benchmark/revisao-2026-12-18.md) · [Raw measurements](docs/benchmark/revisao-2026-12-18.csv)
+
+The next three sections compare **0.0.14** with other file managers.
 
 ### macOS · GT Files and Finder
 
@@ -108,7 +125,7 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 - **Block cloning** can speed up copies on the same APFS volume on macOS and on supported Btrfs, XFS and bcachefs volumes on Linux.
 - **Large files on Windows:** from 1 GiB up, the copy skips the system cache.
 - **Move between drives:** the source is only deleted after everything was copied without error.
-- **Administrator access on Windows and Linux.** The system requests permission to copy, move, paste or delete in protected folders.
+- **Administrator access.** On Windows and Linux you can request permission to copy or delete in protected folders. Linux also supports moving files as administrator.
 
 ### Create, rename, delete and undo
 
@@ -212,7 +229,7 @@ The [manual](docs/MANUAL.md) explains each feature in detail, the optional tools
 | Browse, copy, move, delete, search | yes | yes | yes |
 | Compress and extract | 7-Zip | 7-Zip | 7-Zip (`7zz`) |
 | Drag to another app | yes | yes (Wayland and X11) | use copy and paste |
-| Large-file copy without the system cache | yes | not applicable | not applicable |
+| Large-file copy without the system cache | 1 GiB and up | — | 1 GiB and up across volumes when supported |
 | Block cloning | no | Btrfs, XFS, bcachefs | APFS |
 | Mount drives | automatic | yes, including LUKS | Finder |
 | Connect to a server | SMB | SMB, SFTP, NFS, FTP and WebDAV | SMB via macOS |
@@ -223,31 +240,25 @@ On Linux, some features use optional tools: `udisks2` to mount drives, `avahi` a
 
 ### GT Files on macOS
 
-![GT Files 0.0.14 running on macOS with tabs, folder tree and details pane](docs/images/09_macos.png)
+![GT Files 0.0.15 on macOS with the icons folder selected and the details pane open](docs/images/09_macos.png)
 
-The [universal app](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154519) opened on Apple Silicon. [Native tests on Intel](https://github.com/germanohs/gtfiles/actions/runs/49448315070/job/152215154420) also passed. The app uses an ad hoc signature and lacks Apple notarization. **File deletion is permanent.**
-
-## What changed in 0.0.14
-
-On macOS, GT Files uses 8 MiB blocks to copy files of 1 GiB or larger across volumes when the destination supports uncached writes. Same-volume APFS cloning is unchanged.
-
-On Windows, files of 1 GiB or more are now copied without the system cache, in 16 MiB blocks. A 4.3 GB file copies in 0.93 s instead of 1.77 s, and deleting the copy right afterwards takes about 1 ms instead of 0.27 s. Smaller files keep the previous path. The [release notes](https://github.com/germanohs/gtfiles/releases) have the full history.
+Version 0.0.15 passed [105 tests on each architecture](https://github.com/germanohs/gtfiles/actions/runs/50372661207) on macOS 15. The window above opened on Apple Silicon after the workflow verified the extracted app’s signature. **File deletion is permanent.** [Installation guide](docs/macOS.md#english)
 
 ## Build from source
 
-For macOS, check out `v0.0.14-macos.2` and follow the [universal build instructions](docs/macOS.md#english).
+For macOS, check out `v0.0.15` and follow the [universal build instructions](docs/macOS.md#english).
 
 On Linux, install stable Rust, Clang, LLD and OpenGL development libraries. The following commands preserve the release number.
 
 ```bash
-git clone --branch v0.0.14 https://github.com/germanohs/gtfiles.git
+git clone --branch v0.0.15 https://github.com/germanohs/gtfiles.git
 cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-Local Linux builds target the host CPU. For Windows x64 from Linux, install MinGW-w64 and run the following commands.
+The published Linux package targets generic x86-64. Local builds target the host CPU. For Windows x64 from Linux, install MinGW-w64 and run the following commands.
 
 ```bash
 rustup target add x86_64-pc-windows-gnu

@@ -2,9 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-GT Files é um gerenciador de arquivos para Windows e Linux (Wayland e X11) escrito em Rust. Ele usa todos os núcleos do processador para listar, pesquisar, copiar e excluir, e tem a aparência do Windows 11 (WinUI 3), com tema claro e escuro.
-
-Este manual descreve a versão 0.0.14.
+Este manual cobre o **GT Files 0.0.15** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.15/docs/macOS.md).
 
 ## Sumário
 
@@ -28,19 +26,16 @@ Este manual descreve a versão 0.0.14.
 
 ## 1. Instalar e abrir
 
-O programa é compilado a partir do código-fonte. É preciso ter o Rust (edição 2024), o `clang` e o `lld` instalados.
+Baixe o [pacote da versão 0.0.15](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+
+Para compilar o código-fonte no Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Na raiz do código-fonte, execute os comandos abaixo.
 
 ```bash
-cargo build --release
-```
-
-```bash
+GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-Para abrir já em uma pasta, passe o caminho: `./target/release/GTFiles ~/Documentos`.
-
-Na primeira execução o programa registra o próprio ícone e um atalho no menu de aplicativos. Para instalar todos os tamanhos do ícone manualmente:
+No Linux, na primeira execução o programa registra o próprio ícone e um atalho no menu de aplicativos. Para instalar todos os tamanhos do ícone manualmente:
 
 ```bash
 ./assets/install-desktop-icon.sh ./target/release/GTFiles
@@ -130,7 +125,7 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 
 **Ao mover entre discos**, a origem só é apagada depois que tudo foi copiado sem erro.
 
-**Como administrador.** Em pastas onde o seu usuário não pode gravar, o menu de contexto oferece **Copiar para…**, **Mover para…**, **Colar aqui** e **Excluir…** como administrador. O sistema pede a senha pelo diálogo do Polkit.
+**Como administrador.** No Linux, o Polkit pede autorização para copiar, mover, colar ou excluir em pastas protegidas. No Windows, o controle de conta de usuário (UAC) permite autorizar cópias e exclusões.
 
 ## 6. Criar, renomear e excluir
 
@@ -290,4 +285,4 @@ Atenção: `cargo clean` apaga a pasta `target/` e, com ela, o `GTFiles.conf` qu
 - Arquivos arrastados de outro programa caem sempre na pasta atual, mesmo quando soltos sobre uma subpasta.
 - A opção **Subpastas** da pesquisa avançada e o botão **Pesquisar também nas subpastas** da busca rápida são a mesma preferência.
 - No Wayland, lembrar a posição da janela depende de uma regra do KDE ou de abrir via X11.
-- O programa é desenvolvido no Linux. A versão para Windows é testada numa máquina virtual com Windows Server 2025. No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.
+- No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.

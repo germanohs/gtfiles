@@ -2,6 +2,8 @@
 
 **English** · [Português](README.pt-BR.md) · [GT Files](../../README.md) · [0.0.13 technical report in Portuguese](../RELEASE-0.0.13.md)
 
+[Linux changes included in 0.0.15](../../README.md#performance) · [Raw data](revisao-2026-12-18.csv) · [Method in Portuguese](revisao-2026-12-18.md)
+
 ## macOS · 0.0.14
 
 [Reproduce these tests](../macOS.md#reproduce-the-benchmarks) · [48 copy measurements](v0.0.14/macos.csv) · [12 search measurements](v0.0.14/macos-search.csv) · [Chart generator](../../scripts/plot-macos.py)
