@@ -16,6 +16,8 @@ pub enum OperationPhase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct OperationProgress {
     pub phase: OperationPhase,
+    /// Executores escolhidos para a fila de arquivos, após o inventário.
+    pub copy_workers: Option<usize>,
     pub total_files: u64,
     pub total_directories: u64,
     pub total_bytes: u64,
@@ -39,6 +41,14 @@ impl OperationProgress {
 
     pub fn is_indeterminate(&self) -> bool {
         self.phase == OperationPhase::Scanning
+    }
+
+    /// O último bloco foi entregue, mas ainda há arquivos a sincronizar ou publicar.
+    pub fn is_finishing_write(&self) -> bool {
+        self.phase == OperationPhase::Copying
+            && self.in_flight_bytes > 0
+            && self.completed_files < self.total_files
+            && self.progress_bytes() == self.total_bytes
     }
 
     pub fn percent(&self) -> f64 {
@@ -77,6 +87,7 @@ pub struct OperationResult {
 
 struct SamplingState {
     phase: OperationPhase,
+    copy_workers: Option<usize>,
     executing: bool,
     execution_at: Instant,
     sample_at: Instant,
@@ -117,6 +128,7 @@ impl OperationMetrics {
             current_file: Mutex::new(String::new()),
             sampling: Mutex::new(SamplingState {
                 phase: OperationPhase::Scanning,
+                copy_workers: None,
                 executing: false,
                 execution_at: now,
                 sample_at: now,
@@ -197,6 +209,10 @@ impl OperationMetrics {
         }
     }
 
+    pub(crate) fn set_copy_workers(&self, workers: usize) {
+        self.sampling.lock().unwrap().copy_workers = Some(workers);
+    }
+
     pub fn snapshot(&self) -> OperationProgress {
         self.snapshot_at(Instant::now())
     }
@@ -234,6 +250,7 @@ impl OperationMetrics {
         st.sample_bytes = io_bytes;
         st.sample_files = completed_files;
         let phase = st.phase;
+        let copy_workers = st.copy_workers;
         drop(st);
 
         let current_file = self
@@ -245,6 +262,7 @@ impl OperationMetrics {
 
         OperationProgress {
             phase,
+            copy_workers,
             total_files: self.files.load(Ordering::Relaxed),
             total_directories: self.directories.load(Ordering::Relaxed),
             total_bytes: self.bytes.load(Ordering::Relaxed),

@@ -4,35 +4,35 @@
 
 <p align="center"><strong>A Rust file manager for Windows, Linux and macOS</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v0.0.15](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v0.0.16](https://github.com/germanohs/gtfiles/releases/tag/v0.0.16) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Windows, Linux (Wayland and X11) and macOS**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 0.0.15** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-macos-universal.zip)
+**Download GT Files 0.0.16** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.16/GTFiles-0.0.16-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.16/GTFiles-0.0.16-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.16/GTFiles-0.0.16-macos-universal.zip)
 
-**New in 0.0.15** · GT Files prepares large selections and filters filenames faster. In a Linux test with 100,000 items, sorting by location took **20.3 ms**, down from **44.8 ms**. [See measurements](#performance)
+**New in 0.0.16** · Google Drive backups, size-aware copy scheduling and optional continuous writing on Linux. [See changes](#what-changed-in-0016)
 
 ![GT Files 0.0.15 with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-0015) · [What changed](#what-changed-in-0015) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
+**On this page** · [Download](#download-0016) · [What changed](#what-changed-in-0016) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
 
-## Download 0.0.15
+## Download 0.0.16
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-windows-x86_64.zip) | Run `GTFiles.exe` |
-| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-linux-x86_64.tar.gz) | Run `./GTFiles` |
-| macOS 12+ · Universal | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-macos-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
+| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.16/GTFiles-0.0.16-windows-x86_64.zip) | Run `GTFiles.exe` |
+| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.16/GTFiles-0.0.16-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| macOS 12+ · Universal | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.16/GTFiles-0.0.16-macos-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) · [Source for all platforms · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.15/GTFiles-0.0.15-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.16/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.16) · [Source for all platforms · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.16/GTFiles-0.0.16-source.zip)
 
 The Windows and Linux archives include English and Portuguese manuals. The Windows executable was cross-compiled on Linux with MinGW-w64. The macOS app has an ad hoc signature and lacks Apple notarization.
 
-## What changed in 0.0.15
+## What changed in 0.0.16
 
-- **Large selections.** On Windows and Linux, GT Files recognizes items already covered by a selected folder without comparing every path with every other path.
-- **Search.** Filename filters and sorting do less work per item. Reading UTF-16, UTF-32 and Windows-1252 text also took less time in local tests.
-- **File operations.** If a selection contains an empty path, GT Files stops before changing any files. This prevents the working directory from being selected by mistake.
+- **Google Drive.** Open Drive in a browser for manual uploads or install rclone to schedule, verify and restore backups. If Google limits shared sign-in, you can use your own OAuth client.
+- **Copy queue.** GT Files uses file count and size to distribute work. Each available worker picks up the next file.
+- **Linux writes.** In Settings → Performance, choose between the default system cache and continuous writing for local files of 32 MiB or more. In [two-SSD tests](docs/benchmark/io-2026-12-19.md), continuous writing reduced time through data sync for a 320 MiB file by 19.4% to 33.7% depending on direction. The window can show completion later.
 
 ## Performance
 
@@ -123,6 +123,7 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 - **Parallel copy.** First a full inventory of the source, then the copy with several files at once. A file only appears at the destination when it is complete.
 - **What is preserved:** dates, permissions, extended attributes and sparse files on Linux; dates, attributes and alternate data streams on Windows.
 - **Block cloning** can speed up copies on the same APFS volume on macOS and on supported Btrfs, XFS and bcachefs volumes on Linux.
+- **Continuous writing on Linux** is optional in 0.0.16. In [Settings → Performance](docs/MANUAL.md#9-operations-and-performance), you can start disk writes early and wait for data to sync for local files of 32 MiB or more.
 - **Large files on Windows:** from 1 GiB up, the copy skips the system cache.
 - **Move between drives:** the source is only deleted after everything was copied without error.
 - **Administrator access.** On Windows and Linux you can request permission to copy or delete in protected folders. Linux also supports moving files as administrator.
@@ -158,6 +159,15 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 - **Adjustable threads** from 1 to 64 for the inventory and for the work, with three ready-made profiles: Default, HDD/USB and NVMe maximum.
 
 ![Performance settings with the thread profiles](docs/images/08_desempenho_threads.png)
+
+### [Google Drive backup](docs/MANUAL.md#18-google-drive-backup)
+
+Open **Google Drive** in the sidebar and choose how to save your files.
+
+- **Upload on the website** opens Drive in your browser. Click **New → Folder upload** to upload without setting up rclone.
+- **Automatic backup** supports scheduling, verification and recovery with rclone. Click **Set up your own connection** and follow the guide to download and import the Google JSON file. This option is independent of rclone’s shared sign-in quota.
+
+Integrated backups require a separate installation of rclone.
 
 ### Drives, network and sharing
 
@@ -246,12 +256,12 @@ Version 0.0.15 passed [105 tests on each architecture](https://github.com/german
 
 ## Build from source
 
-For macOS, check out `v0.0.15` and follow the [universal build instructions](docs/macOS.md#english).
+For macOS, check out `v0.0.16` and follow the [universal build instructions](docs/macOS.md#english).
 
 On Linux, install stable Rust, Clang, LLD and OpenGL development libraries. The following commands preserve the release number.
 
 ```bash
-git clone --branch v0.0.15 https://github.com/germanohs/gtfiles.git
+git clone --branch v0.0.16 https://github.com/germanohs/gtfiles.git
 cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked

@@ -35,41 +35,8 @@ use uuid::Uuid;
 
 use crate::core::parallel::{IoJob, for_each_batched, walk_jobs};
 
-/// Intercala os arquivos de pastas diferentes (round-robin por pasta-pai, mantendo a ordem dentro
-/// de cada pasta). Criar/renomear/apagar arquivos na MESMA pasta é serializado pelo kernel
-/// (trava `i_rwsem` do diretório, ext4/btrfs/XFS); com as pastas intercaladas, as N threads
-/// trabalham em pastas diferentes ao mesmo tempo. Medido: 2× mais rápido em 40 mil arquivos pequenos.
-fn interleave_by_parent(files: Vec<PlannedFile>) -> Vec<PlannedFile> {
-    use std::collections::HashMap;
-    if files.len() < 2
-        || files
-            .iter()
-            .all(|f| f.source.parent() == files[0].source.parent())
-    {
-        return files;
-    }
-    let total = files.len();
-    let mut slots: HashMap<PathBuf, usize> = HashMap::new();
-    let mut groups: Vec<std::collections::VecDeque<PlannedFile>> = Vec::new();
-    for file in files {
-        let parent = file.source.parent().unwrap_or_else(|| Path::new(""));
-        let slot = slots.get(parent).copied().unwrap_or_else(|| {
-            groups.push(std::collections::VecDeque::new());
-            slots.insert(parent.to_owned(), groups.len() - 1);
-            groups.len() - 1
-        });
-        groups[slot].push_back(file);
-    }
-    // Descartar os grupos vazios mantém o custo linear mesmo com pastas muito desiguais.
-    let mut out = Vec::with_capacity(total);
-    while !groups.is_empty() {
-        groups.retain_mut(|group| {
-            out.push(group.pop_front().unwrap());
-            !group.is_empty()
-        });
-    }
-    out
-}
+mod copy_schedule;
+use copy_schedule::CopySchedule;
 
 /// Máximo de mensagens de erro detalhadas mantidas em memória por operação.
 pub const MAX_ERROR_MESSAGES: usize = 2_000;
@@ -176,9 +143,24 @@ impl OperationLog {
 
 /// Inventário completo antes da primeira escrita ou exclusão. Os arquivos
 /// só aparecem completos e as pastas vazias são removidas de baixo para cima.
-pub struct FileOperationService;
+pub struct FileOperationService {
+    pub profile: OperationProfile,
+    /// Em Linux, antecipa e sincroniza a gravação de arquivos grandes em discos locais.
+    pub continuous_write: bool,
+}
 
 impl FileOperationService {
+    fn buffered(scanners: usize, workers: usize, refresh_interval_seconds: u64) -> Self {
+        Self {
+            profile: OperationProfile {
+                scanners,
+                workers,
+                refresh_interval_seconds,
+            },
+            continuous_write: false,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn copy<F>(
         paths: &[PathBuf],
@@ -193,15 +175,30 @@ impl FileOperationService {
     where
         F: Fn(OperationProgress) + Send + Sync + 'static,
     {
+        Self::buffered(scanners, workers, refresh_interval_seconds).copy_to(
+            paths,
+            destination,
+            cancel,
+            conflict_mode,
+            on_progress,
+        )
+    }
+
+    pub fn copy_to<F>(
+        &self,
+        paths: &[PathBuf],
+        destination: &Path,
+        cancel: CancelToken,
+        conflict_mode: CopyConflictMode,
+        on_progress: Option<F>,
+    ) -> OperationResult
+    where
+        F: Fn(OperationProgress) + Send + Sync + 'static,
+    {
         let cb = on_progress.map(|f| Arc::new(f) as ProgressCallback);
-        Self::run(
+        self.run(
             paths,
             Some(destination),
-            OperationProfile {
-                scanners,
-                workers,
-                refresh_interval_seconds,
-            },
             &cancel,
             conflict_mode,
             cb,
@@ -222,20 +219,16 @@ impl FileOperationService {
         F: Fn(OperationProgress) + Send + Sync + 'static,
     {
         let cb = on_progress.map(|f| Arc::new(f) as ProgressCallback);
-        Self::run(
-            paths,
-            None,
-            OperationProfile {
-                scanners,
-                workers,
-                refresh_interval_seconds,
-            },
-            &cancel,
-            CopyConflictMode::Rename,
-            cb,
-            HashSet::new(),
-        )
-        .0
+        Self::buffered(scanners, workers, refresh_interval_seconds)
+            .run(
+                paths,
+                None,
+                &cancel,
+                CopyConflictMode::Rename,
+                cb,
+                HashSet::new(),
+            )
+            .0
     }
 
     /// Move itens para `destination`.
@@ -259,6 +252,31 @@ impl FileOperationService {
     where
         F: Fn(OperationProgress) + Send + Sync + 'static,
     {
+        Self::buffered(scanners, workers, refresh_interval_seconds).move_to(
+            paths,
+            destination,
+            cancel,
+            conflict_mode,
+            on_progress,
+        )
+    }
+
+    pub fn move_to<F>(
+        &self,
+        paths: &[PathBuf],
+        destination: &Path,
+        cancel: CancelToken,
+        conflict_mode: CopyConflictMode,
+        on_progress: Option<F>,
+    ) -> OperationResult
+    where
+        F: Fn(OperationProgress) + Send + Sync + 'static,
+    {
+        let OperationProfile {
+            workers,
+            refresh_interval_seconds,
+            ..
+        } = self.profile;
         let started = std::time::Instant::now();
         let cb = on_progress.map(|f| Arc::new(f) as ProgressCallback);
         if let Err(error) = validate_operation_paths(paths, Some(destination)) {
@@ -363,6 +381,7 @@ impl FileOperationService {
 
         let mut final_progress = OperationProgress {
             phase: OperationPhase::Completed,
+            copy_workers: None,
             total_files: renamed,
             total_directories: 0,
             total_bytes: 0,
@@ -379,22 +398,22 @@ impl FileOperationService {
         let mut cancelled = cancel.is_cancelled();
 
         if !slow.is_empty() && !cancelled {
-            let (copy_res, plan) = Self::run(
+            let (copy_res, plan) = self.run(
                 &slow,
                 Some(&dest),
-                OperationProfile {
-                    scanners,
-                    workers,
-                    refresh_interval_seconds,
-                },
                 &cancel,
                 conflict_mode,
                 cb.clone(),
                 moved,
             );
             cancelled = copy_res.cancelled;
+            // Nunca remova a origem se a fila não concluiu todo o inventário.
+            let progress = &copy_res.final_progress;
             let copy_ok = copy_res.errors.is_empty()
-                && copy_res.final_progress.errors == 0
+                && progress.errors == 0
+                && progress.completed_files == progress.total_files
+                && progress.completed_directories == progress.total_directories
+                && progress.completed_bytes == progress.total_bytes
                 && !copy_res.cancelled;
             errors.extend(copy_res.errors);
             final_progress = copy_res.final_progress;
@@ -445,16 +464,16 @@ impl FileOperationService {
     /// A movimentação reutiliza o inventário da cópia. Os nomes ocupados por
     /// renomeações anteriores da mesma operação ficam reservados.
     fn run(
+        &self,
         paths: &[PathBuf],
         destination: Option<&Path>,
-        profile: OperationProfile,
         cancel: &CancelToken,
         conflict_mode: CopyConflictMode,
         callback: Option<ProgressCallback>,
         taken: HashSet<PathBuf>,
     ) -> (OperationResult, Option<OperationPlan>) {
         let job = IoJob::start();
-        let workers = job.budget(profile.workers);
+        let profile = self.profile;
         let log = OperationLog::start(callback, profile.refresh_interval_seconds);
         if let Err(error) = validate_operation_paths(paths, destination) {
             return (log.reject(error, cancel), None);
@@ -477,9 +496,10 @@ impl FileOperationService {
         if let Some(plan) = &mut plan {
             log.phase(OperationPhase::Preparing);
             if !cancel.is_cancelled() {
+                let workers = job.budget(profile.workers);
                 match destination {
                     Some(dest) => {
-                        if let Err(err) = Self::execute_copy(plan, &dest, workers, &log, cancel) {
+                        if let Err(err) = self.execute_copy(plan, &dest, workers, &log, cancel) {
                             log.record_error(&dest, &err);
                         }
                     }
@@ -491,7 +511,8 @@ impl FileOperationService {
     }
 
     fn execute_copy(
-        plan: &mut OperationPlan,
+        &self,
+        plan: &OperationPlan,
         dest: &Path,
         workers: usize,
         log: &OperationLog,
@@ -522,8 +543,7 @@ impl FileOperationService {
             );
         }
         if !cancel.is_cancelled() {
-            log.phase(OperationPhase::Copying);
-            Self::copy_plan(plan, workers, log, cancel);
+            self.copy_plan(plan, dest, workers, log, cancel);
         }
         Ok(())
     }
@@ -538,7 +558,7 @@ impl FileOperationService {
     ) -> OperationResult {
         let job = IoJob::start();
         let log = OperationLog::start(callback, refresh_interval_seconds);
-        // A cópia pode ter intercalado as pastas, a exclusão trabalha com cada pasta junta.
+        // O inventário pode vir de vários leitores. A exclusão trabalha com cada pasta junta.
         plan.files
             .sort_by(|a, b| a.source.parent().cmp(&b.source.parent()));
         for f in &plan.files {
@@ -798,57 +818,39 @@ impl FileOperationService {
     }
 
     fn copy_plan(
-        plan: &mut OperationPlan,
-        workers: usize,
+        &self,
+        plan: &OperationPlan,
+        dest: &Path,
+        budget: usize,
         log: &OperationLog,
         cancel: &CancelToken,
     ) {
         let metrics = &log.metrics;
         if plan.files.is_empty() {
+            log.phase(OperationPhase::Copying);
             return;
         }
-        // Escalonamento LPT só para os GRANDES (≥ 16 MiB): começam primeiro, eliminando a "cauda" em
-        // que um arquivo gigante prende o fim da cópia. Os pequenos são intercalados por pasta
-        // (`interleave_by_parent`) para as threads não disputarem a trava da mesma pasta.
-        const LARGE: u64 = 16 << 20;
-        // Os grandes saem da lista sem copiar o resto (a ordem dos pequenos fica a mesma).
-        let mut large: Vec<PlannedFile> = plan
-            .files
-            .extract_if(.., |f| f.snapshot.len >= LARGE)
-            .collect();
-        large.sort_by_key(|f| std::cmp::Reverse(f.snapshot.len));
-        let first_dest = plan.files.first().or_else(|| large.first()).and_then(|f| {
-            let dir = f.target.as_deref()?.parent()?;
-            Some((fs::metadata(dir).ok()?, dir, f.snapshot.dev))
-        });
-        let btrfs_dest = first_dest.as_ref().is_some_and(|(_, dir, _)| is_btrfs(dir));
-        // btrfs: localidade por pasta e no máximo 8 workers (medido: 32 workers = 60% mais lento).
-        // Origem no mesmo volume: a cópia é só referência (reflink), tudo metadado, e aí 4 rende
-        // mais (medido em 123 mil arquivos: 1,14 s com 4, 1,28 s com 8, 1,37 s com 2).
-        let same_volume = first_dest.as_ref().is_some_and(|(meta, dir, src_dev)| {
-            file_snapshot_from_metadata(dir, meta).dev == *src_dev
-        });
-        let workers = match (btrfs_dest, same_volume) {
-            (true, true) => workers.min(4),
-            (true, false) => workers.min(8),
-            _ => workers,
+        let btrfs_dev = if is_btrfs(dest) {
+            fs::metadata(dest).ok().and_then(|m| volume_id(dest, &m))
+        } else {
+            None
         };
-        if !btrfs_dest {
-            plan.files = interleave_by_parent(std::mem::take(&mut plan.files));
+        let queue = CopySchedule::new(&plan.files, budget, btrfs_dev);
+        let workers = queue.workers;
+        metrics.set_copy_workers(workers);
+        log.phase(OperationPhase::Copying);
+        if cancel.is_cancelled() {
+            return;
         }
-        if !large.is_empty() {
-            plan.files.splice(0..0, large);
-        }
-
         #[cfg(target_os = "linux")]
-        let preferred = (btrfs_dest && same_volume && workers > 1 && plan.files.len() >= 4096)
+        let preferred = (queue.prefer_performance && workers > 1)
             .then(crate::platform::linux::copy_affinity::performance_cpus)
             .flatten();
 
-        // Um arquivo por vez: com a ordem por pasta, cada thread ainda pega arquivos vizinhos da mesma
-        // pasta (medido: lotes de 16 ou 64 não mudaram o tempo).
+        // Cada executor livre pega o próximo arquivo. Um disco lento não retém
+        // os demais itens de uma divisão fixa por thread.
         for_each_batched(
-            &plan.files,
+            &queue.files,
             workers,
             1,
             cancel,
@@ -860,7 +862,9 @@ impl FileOperationService {
                         crate::platform::linux::copy_affinity::prefer(cpus, workers)
                     });
                     let mut copier = NativeCopier::new();
-                    copier.parallel_ranges = plan.files.len() == 1 && workers > 1;
+                    copier.continuous_write = self.continuous_write;
+                    // Com vários arquivos os próprios executores sobrepõem as transferências.
+                    copier.parallel_ranges = plan.files.len() == 1 && budget > 1;
                     (copier, affinity)
                 }
                 #[cfg(not(target_os = "linux"))]

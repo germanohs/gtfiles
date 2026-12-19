@@ -21,6 +21,7 @@ macro_rules! shortcut {
 mod app;
 mod desktop;
 mod dragdrop;
+mod drive;
 mod filelist;
 pub(crate) mod icons;
 mod modals;

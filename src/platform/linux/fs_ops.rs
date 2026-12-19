@@ -9,12 +9,36 @@ use std::path::Path;
 /// localidade (arquivos da mesma pasta juntos, poucas threads na exclusão) é o que rende.
 /// Em ext4/XFS/F2FS o gargalo é a trava por pasta → intercalar pastas e usar muitas threads.
 pub fn is_btrfs(path: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
+    fs_type(path) == Some(libc::BTRFS_SUPER_MAGIC as u32)
+}
+
+/// Só ajustamos a fila ao número de CPUs em sistemas de arquivos locais conhecidos.
+pub(crate) fn is_local_fs(path: &Path) -> bool {
+    fs_type(path).is_some_and(|kind| kind == libc::TMPFS_MAGIC as u32 || disk_fs(kind))
+}
+
+/// Confere o arquivo já aberto. Uma subpasta pode estar em outra montagem.
+pub(super) fn is_local_disk(file: &File) -> bool {
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-    unsafe { libc::statfs(c.as_ptr(), &mut st) == 0 && st.f_type as i64 == 0x9123_683E }
+    (unsafe { libc::fstatfs(file.as_raw_fd(), &mut st) } == 0) && disk_fs(st.f_type as u32)
+}
+
+fn disk_fs(kind: u32) -> bool {
+    [
+        libc::BTRFS_SUPER_MAGIC,
+        libc::EXT4_SUPER_MAGIC,
+        libc::F2FS_SUPER_MAGIC,
+        libc::XFS_SUPER_MAGIC,
+    ]
+    .iter()
+    .any(|&local| local as u32 == kind)
+}
+
+fn fs_type(path: &Path) -> Option<u32> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statfs(c.as_ptr(), &mut st) } == 0).then_some(st.f_type as u32)
 }
 
 /// O mesmo teste de `is_hidden_entry` para um item de listagem, sem consultar o arquivo.

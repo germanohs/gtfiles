@@ -847,6 +847,7 @@ impl ExplorerController {
                 },
             ),
         };
+        let continuous_write = self.state.settings.continuous_write;
         let cancel = CancelToken::new();
         let (id, profile) = self.push_task(
             kind,
@@ -854,11 +855,10 @@ impl ExplorerController {
             Some(cancel.clone()),
             action.destination(),
             move |id, tx, profile| {
-                let OperationProfile {
-                    scanners,
-                    workers,
-                    refresh_interval_seconds: interval,
-                } = profile;
+                let service = FileOperationService {
+                    profile,
+                    continuous_write,
+                };
                 let progress = Some(move |progress| {
                     let _ = tx.send(UiEvent::OperationProgress {
                         version: id,
@@ -866,14 +866,19 @@ impl ExplorerController {
                     });
                 });
                 let result = match action {
-                    FileAction::Copy(dest, mode) => FileOperationService::copy(
-                        &paths, &dest, scanners, workers, cancel, interval, mode, progress,
-                    ),
-                    FileAction::Move(dest, mode) => FileOperationService::move_items(
-                        &paths, &dest, scanners, workers, cancel, interval, mode, progress,
-                    ),
+                    FileAction::Copy(dest, mode) => {
+                        service.copy_to(&paths, &dest, cancel, mode, progress)
+                    }
+                    FileAction::Move(dest, mode) => {
+                        service.move_to(&paths, &dest, cancel, mode, progress)
+                    }
                     FileAction::Delete => FileOperationService::delete(
-                        &paths, scanners, workers, cancel, interval, progress,
+                        &paths,
+                        profile.scanners,
+                        profile.workers,
+                        cancel,
+                        profile.refresh_interval_seconds,
+                        progress,
                     ),
                 };
                 UiEvent::OperationFinished {

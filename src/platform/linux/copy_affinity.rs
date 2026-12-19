@@ -1,5 +1,5 @@
-//! Hybrid Linux CPUs may schedule short, metadata-heavy Btrfs copies on efficiency
-//! cores. Prefer the kernel's performance-core list for this worker pool only.
+//! Prefer performance cores for large local transfers and metadata-heavy Btrfs
+//! copies on hybrid Linux CPUs. Only the copy worker pool changes affinity.
 //! Never widen the caller's CPU mask or change the process-wide scheduler.
 use libc::cpu_set_t;
 use std::mem::size_of;
@@ -92,9 +92,12 @@ mod tests {
         let before = mask();
         assert!(prefer(&[], 1).is_none());
         if before.len() > 1 {
+            assert!(prefer(&before[..1], 2).is_none());
+            assert_eq!(mask(), before);
             let Some(_guard) = prefer(&before[..1], 1) else {
                 return;
             };
+            assert!(prefer(&before[1..], 1).is_none());
             assert_eq!(mask(), before[..1]);
         }
         assert_eq!(mask(), before);

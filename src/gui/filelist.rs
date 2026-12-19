@@ -547,6 +547,11 @@ impl GtApp {
             ui.close();
         }
         fluent::divider(ui);
+        if menu_item(ui, fluent::icon::UPLOAD_SIMPLE, t!("Backup no Google Drive…", "Back up to Google Drive…"), "", has_selection && !self.drive.busy()) {
+            self.drive.select(self.selected_paths());
+            self.page = super::pages::Page::Drive;
+            ui.close();
+        }
         ui.menu_button("7-Zip", |ui| {
             let is_archive = first
                 .as_ref()

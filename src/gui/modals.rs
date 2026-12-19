@@ -309,8 +309,14 @@ impl GtApp {
             }
             Modal::PathInput { purpose, value } => {
                 let r = content_dialog(ctx, t!("Informe o caminho", "Enter the path"), Some(t!("Usar este caminho", "Use this path")), None, t!("Cancelar", "Cancel"), DialogResult::Primary, |ui| {
-                    ui.label(body(t!("Seletor de arquivos indisponível. Digite o caminho.", "File picker unavailable. Enter the path.")));
-                    text_box(ui, value, t!("/caminho/para/pasta", "/path/to/folder"), f32::INFINITY);
+                    let hint = if matches!(purpose, DialogPurpose::DriveCredentials) {
+                        ui.label(body(t!("Digite o caminho do arquivo JSON do Google. Não cole o conteúdo do arquivo.", "Enter the path to your Google JSON file. Do not paste the file contents.")));
+                        t!("/caminho/para/cliente.json", "/path/to/client.json")
+                    } else {
+                        ui.label(body(t!("Seletor de arquivos indisponível. Digite o caminho.", "File picker unavailable. Enter the path.")));
+                        t!("/caminho/para/pasta", "/path/to/folder")
+                    };
+                    text_box(ui, value, hint, f32::INFINITY);
                 });
                 match r {
                     Some(DialogResult::Primary) if !value.trim().is_empty() => {
@@ -325,7 +331,7 @@ impl GtApp {
                 }
             }
             Modal::ConfirmQuit => {
-                let n = self.ctrl.state.active_operation_count();
+                let n = self.ctrl.state.active_operation_count() + usize::from(self.drive.busy());
                 let r = content_dialog(ctx, t!("Há operações em andamento", "There are operations in progress"), Some(t!("Cancelar e sair", "Cancel and quit")), None, t!("Continuar trabalhando", "Keep working"), DialogResult::Close, |ui| {
                     ui.label(body(tf!("{n} operação(ões) ainda em execução. Ao sair, elas serão canceladas e os arquivos temporários removidos.", "{n} operation(s) still running. If you quit, they will be canceled and the temporary files removed.")));
                 });
@@ -333,6 +339,7 @@ impl GtApp {
                     Some(DialogResult::Primary) => {
                         self.ctrl.state.close_after_cancel = true;
                         self.ctrl.state.cancel_all_operations();
+                        self.drive.cancel();
                         keep = false;
                     }
                     Some(_) => keep = false,

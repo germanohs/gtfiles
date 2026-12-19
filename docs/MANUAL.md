@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 0.0.15** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.15/docs/macOS.md#english).
+This manual covers **GT Files 0.0.16** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.16/docs/macOS.md#english).
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -25,10 +25,11 @@ The interface is available in Portuguese and English. It follows the system lang
 15. [Keyboard shortcuts](#15-keyboard-shortcuts)
 16. [Program files](#16-program-files)
 17. [Known limits](#17-known-limits)
+18. [Google Drive backup](#18-google-drive-backup)
 
 ## 1. Install and run
 
-Download and extract the [0.0.15 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [0.0.16 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.16). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 To build from source on Linux, install stable Rust, Clang, LLD and OpenGL development libraries. Run these commands in the source directory.
 
@@ -47,6 +48,7 @@ Optional programs, used only by the features listed:
 
 | Feature | Package |
 |---|---|
+| Google Drive backup | `rclone` |
 | Mount USB drives, disks and LUKS volumes | `udisks2`, `util-linux`, a Polkit agent |
 | Find computers and shared folders on the network | `avahi`, `smbclient` |
 | Connect to SMB, SFTP, NFS, FTP and WebDAV | `kio-fuse` (KDE) or `gvfs` (GNOME), `cifs-utils`, `sshfs` |
@@ -59,10 +61,11 @@ Copying and pasting files between GT Files and other file managers (Dolphin, Nau
 
 ## 2. The window
 
-On the left is the application navigation, with five pages:
+On the left is the application navigation, with six pages.
 
 - **Explorer**: the folders and the files.
 - **Search**: the advanced search by name, content and dates.
+- [**Google Drive**](#18-google-drive-backup) for backups and restores.
 - **Operations**: the progress of copies, moves, deletions and compressions.
 - **Settings** and **About**, at the bottom.
 
@@ -115,7 +118,7 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 
 **Send to another application.** Drag selected files by their names or icons across the window edge. In search results, drag the file path. On Linux, GT Files offers a copy through Wayland or X11. On Windows, the destination negotiates the action with the system. Use `Ctrl+Shift+C` to copy paths as text.
 
-**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. Files dragged from another program into the window are copied to the current folder.
+**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. In Explorer, files dropped from another program are copied to the current folder. On the Google Drive page, they join the backup selection.
 
 **When an item with the same name already exists.** The program asks before starting:
 
@@ -177,14 +180,14 @@ Bitmaps can reveal content fragments. They reside in the private directory `$XDG
 
 ## 9. Operations and performance
 
-The **Operations** page shows each operation, in progress or finished, with the percentage, the files and bytes already processed, the speed, the files per second, the estimated remaining time and the threads in use. Several operations can run at the same time, and each one can be cancelled. If there are issues (files that could not be copied or deleted), **View details…** lists each one.
+The **Operations** page shows progress, file and byte counts, speed, files per second and estimated time remaining. After the scan, **Copy · 4 of 8 workers** means the queue can copy up to four files at once under a configured limit of eight. Several operations can run at the same time and you can cancel each one separately. **View details…** lists files that could not be copied or deleted.
 
 **Settings → Performance (I/O threads)** has four settings, each from 1 to 64:
 
 | Setting | What it does | Default |
 |---|---|---|
 | Copy: scanners | threads that take the inventory of the source | 32 |
-| Copy: workers | files copied at the same time | 8 |
+| Copy: workers | maximum number of files copied at the same time | 8 |
 | Delete: scanners | threads that take the inventory | 32 |
 | Delete: workers | files deleted at the same time | 8 |
 
@@ -194,9 +197,20 @@ There are three presets:
 - **HD/USB**: few threads, for mechanical disks and USB sticks, where too much concurrency gets in the way.
 - **NVMe max**: scanners and workers at the limit of the processor.
 
+On Linux, **Write mode** applies to new copies and to the copy stage of moves between drives.
+
+- **Default (system cache)** keeps the existing behavior. Linux decides when to send data to the drive. The window may show completion while the system is still writing.
+- **Continuous writing** starts writing during reads and waits for data to sync before publishing each eligible file. This can shorten the time until data reaches the drive while increasing the time shown in the window. If the sync fails, GT Files keeps the source and the file it would have replaced.
+
+Continuous writing applies to **files of 32 MiB or more** when both volumes use Btrfs, ext4, XFS or F2FS. Smaller files, block clones, renames, network shares and elevated operations keep their usual behavior. **Finishing writes…** means the last block has been delivered and files still need to be synced or published. See the [two-drive measurements in Portuguese](benchmark/io-2026-12-19.md).
+
 Thread settings are upper bounds. New jobs share resources with active operations. Btrfs copies use up to four workers on the same volume or eight across volumes. Deletion uses up to two.
 
-For parallel copies of at least 4,096 files on the same Btrfs volume, GT Files prefers performance cores on hybrid Linux systems that expose `cpu_core`. This applies only to copy workers. Scanning and other operations keep their normal CPU affinity. If the topology is unavailable or the allowed CPU set is too small, workers keep their inherited affinity. To disable this preference run `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
+GT Files uses file count and size to estimate each worker's share of the copy. Files that account for a large share start first. As soon as a worker finishes a file, it picks up the next one, so a slow transfer keeps only one worker busy. The estimate only affects scheduling. Progress still counts actual file bytes.
+
+On Linux, copies from a single source volume between known local file systems can use fewer workers for small batches. For a single destination folder, the queue uses up to eight workers, capped at the number of available logical CPUs. With multiple folders it can use up to two workers per logical CPU. Copies within the same Btrfs volume retain their separate four-worker limit. See the [copy queue measurements in Portuguese](benchmark/fila-copia-2026-12-19.md).
+
+On hybrid Linux systems that expose `cpu_core`, GT Files prefers performance cores for parallel copies. Within a Btrfs volume, this applies to at least 4,096 files. Other copies between known local file systems qualify when all files come from one volume and total at least 32 MiB. This applies only to copy workers. Scanning and other operations keep their normal CPU affinity. If the topology is unavailable or the allowed CPU set is too small, workers keep their inherited affinity. To disable this preference run `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
 
 The file [benchmark/README.md](benchmark/README.md) has measured copy and delete tests, compared with Dolphin, Nautilus, `cp`, `rsync` and `rm`.
 
@@ -236,7 +250,7 @@ Every option takes effect immediately, with no Save button.
 | Details pane | show or hide the pane on the right |
 | File list columns | show or hide Date modified, Type and Size |
 | Window | remember position and size; open through X11/XWayland |
-| Performance (I/O threads) | copy and delete scanners and workers; presets; progress update interval |
+| Performance (I/O threads) | copy and delete scanners and workers, presets, write mode on Linux and progress update interval |
 | Search | also search in subfolders |
 | Left pane when the app opens | which groups start open |
 | Folder menu: terminal | which commands appear in the context menu |
@@ -284,7 +298,61 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 
 - Deletion is always permanent. There is no trash.
 - The interface is available in Portuguese and English only. Dates are always shown as day/month/year.
-- Files dragged from another program always land in the current folder, even when dropped on a subfolder.
+- In Explorer, files dragged from another program land in the current folder, even when dropped on a subfolder.
 - The **Subfolders** option of the advanced search and the **Also search in subfolders** button of the quick search are the same preference.
 - On Wayland, remembering the window position depends on a KDE rule or on opening through X11.
 - On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.
+
+## 18. Google Drive backup
+
+
+Open **Google Drive** in the sidebar. If you see only icons, open the menu in the upper left to show their names.
+
+![Website upload and automatic backup options](images/10_google_drive.png)
+
+### Upload on the website
+
+Click **Open Drive**. In [Google Drive](https://drive.google.com/drive/my-drive), choose **New → Folder upload** or **File upload**. Select the items and follow the transfer in the browser. [Manual uploads](https://support.google.com/drive/answer/2424368?hl=en) work without rclone. Your GT Files selection is not automatically sent to the website. Scheduling, history and verification in GT Files apply to integrated backups.
+
+### Set up automatic backup
+
+Click **Set up your own connection** to use your own app’s sign-in quota. If you already have a Google desktop client JSON file, skip to step 5.
+
+1. In [Google Cloud](https://console.cloud.google.com/projectcreate), create or choose your own project, for example **GTFiles**. Keep the same project selected throughout.
+2. Open [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) and click **Enable**.
+3. Under [Branding](https://console.cloud.google.com/auth/branding), click **Get started** if needed. Enter your app name and email. For a personal account, choose **External**. Under [Audience](https://console.cloud.google.com/auth/audience), add your email to the test user list if your project is in testing.
+4. Under [Clients](https://console.cloud.google.com/auth/clients), click **Create OAuth client**, choose **Desktop app** and click **Create**. Download the JSON file and keep it outside your backup folders. See [Google's guide](https://developers.google.com/workspace/drive/api/quickstart/go#authorize_credentials_for_a_desktop_application).
+5. In GT Files, drop the JSON file on the **Your own connection** screen or click **Choose JSON and connect…**. In your browser, check the app name, choose your account and grant access. Enter your password only on Google's page. GT Files saves the connection after verifying access.
+
+![Guide for creating a desktop client and importing its JSON file](images/11_google_drive.png)
+
+For external projects in testing, [Google limits Drive authorization to seven days](https://developers.google.com/identity/protocols/oauth2#expiration). For ongoing use, review Google's requirements and the publishing status under **Audience**.
+
+### First backup
+
+1. Click **Choose folder** or drag your files and folders onto the Drive page. Check the list.
+2. Click **Back up now** and wait for **Backup verified**. Your copies are in **My Drive → GTFiles → Atual**.
+3. To repeat the backup, expand **Scheduled backup**, choose the frequency and click **Schedule selection**. Signing in alone does not start uploads.
+
+### If you see a 403 sign-in rate limit error
+
+**Try shared sign-in** requests access under rclone's name. The [`rate_limit_exceeded` error](https://support.google.com/cloud/answer/9028764?hl=en) indicates that Google has limited new authorizations for that app. Even if the error appears only in your browser, return to GT Files and click **Open Drive** or **Set up your own connection**. GT Files ends the previous attempt and keeps your selection. You can retry shared sign-in later.
+
+If the authorization page does not open, use **Reopen browser**. The wait ends after five minutes. **Cancel** stops the attempt without adding a new destination.
+
+### Back up and restore
+
+- In Explorer, select files or folders, right-click and choose **Back up to Google Drive…**. The selection stays in the list while you sign in. Click **Preview** to estimate the transfer and **Check free space** to see available storage.
+- Each source has a path-based identifier under `GTFiles/Atual`. Subsequent runs copy new and changed files. Local deletions leave remote copies intact. Replaced versions live under `GTFiles/Historico`, grouped by run. They take up space until you remove them. Each date holds only the replaced files.
+- Integrity checks run after transfer. Symbolic links are skipped. If the selection includes your rclone configuration, select data folders separately. Canceling can leave completed transfers in place. Run the backup again to finish.
+- In **History and restore**, open a folder and click **Restore folder**, or click a file. Choose the destination. GT Files creates a new subfolder and verifies restored files. Test recovery before relying on the backup.
+- **Scheduled backup → Schedule selection** saves one plan per user. The first run is one day, week or month later at the time of setup. An overdue job runs when the app reopens. No service runs after you quit. Use **Disable schedule** before changing the connection or sources.
+
+### Advanced options and privacy
+
+- For integrated backups, install [rclone](https://rclone.org/install/) and click **Refresh connections**. GT Files looks on your PATH and also in `~/.local/bin` on Linux. The integration was tested with version 1.76.1.
+- **Advanced options** also lets you enter a desktop client ID and secret manually. Do not share or publish your JSON file. GT Files protects the original path of the imported file, including when its parent folder is selected. Keep any moved files and copies outside your backups.
+- New connections request [drive.file](https://rclone.org/drive/#drive-file). Access depends on the client used to create the files. If you change clients or revoke access, previous backups may only be visible on the website. Use the same client to find them again.
+- If you already use rclone, select an authorized `drive` connection or an [encrypted destination](https://rclone.org/crypt/) of type `crypt`. Check that it points to the right account and keep its key outside the backup. External connections retain their own permissions and settings.
+
+On Linux, the connection created by GT Files is stored in `$XDG_CONFIG_HOME/gt-files/drive/rclone.conf` (normally `~/.config/gt-files/drive/rclone.conf`). The corresponding directories on Windows and macOS are `%APPDATA%/GTFiles/drive` and `~/Library/Application Support/GTFiles/drive`. The plan is stored alongside it in `schedule.json`. Protect this directory. The rclone configuration contains credentials and is separate from `GTFiles.conf`. **Disconnect** removes the local connection created by GT Files. Revoke access in your Google Account. Manage external remotes with `rclone config`.

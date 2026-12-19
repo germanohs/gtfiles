@@ -71,6 +71,8 @@ pub struct ExplorerSettings {
     pub copy_scanners: usize,
     #[serde(default = "default_workers")]
     pub copy_workers: usize,
+    #[serde(default)]
+    pub continuous_write: bool,
     #[serde(default = "default_scanners")]
     pub delete_scanners: usize,
     #[serde(default = "default_workers")]
@@ -250,6 +252,7 @@ impl Default for ExplorerSettings {
             workers: 8,
             copy_scanners: 32,
             copy_workers: 8,
+            continuous_write: false,
             delete_scanners: 32,
             delete_workers: 8,
             refresh_interval_seconds: 1,

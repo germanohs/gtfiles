@@ -2,6 +2,10 @@
 
 **English** · [Português](README.pt-BR.md) · [GT Files](../../README.md) · [0.0.13 technical report in Portuguese](../RELEASE-0.0.13.md)
 
+[Continuous writing across two Linux SSDs (Portuguese)](io-2026-12-19.md) · [Raw measurements](io-2026-12-19.csv)
+
+[Scheduling copies by file count and size (Portuguese)](fila-copia-2026-12-19.md) · [Raw measurements](fila-copia-2026-12-19.csv)
+
 [Linux changes included in 0.0.15](../../README.md#performance) · [Raw data](revisao-2026-12-18.csv) · [Method in Portuguese](revisao-2026-12-18.md)
 
 ## macOS · 0.0.14

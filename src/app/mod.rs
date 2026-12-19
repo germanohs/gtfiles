@@ -1,3 +1,4 @@
+pub mod drive;
 pub mod archive;
 pub mod content_prefilter;
 pub mod content_reader;

@@ -75,6 +75,7 @@ pub struct GtApp {
     pub prefs: Option<PrefsDraft>,
     pub about_open: bool,
     pub network: Option<NetworkForm>,
+    pub(super) drive: super::drive::DrivePanel,
     pub dialogs: NativeDialogs,
     pub toasts: Vec<Toast>,
     pub rename: Option<(usize, String, bool)>,
@@ -219,6 +220,7 @@ impl GtApp {
             prefs: None,
             about_open: false,
             network: None,
+            drive: Default::default(),
             dialogs: NativeDialogs::default(),
             toasts: Vec::new(),
             rename: None,
@@ -671,6 +673,9 @@ impl GtApp {
 
     pub fn apply_dialog(&mut self, purpose: DialogPurpose, path: PathBuf) {
         match purpose {
+            DialogPurpose::DriveCredentials => self.drive.connect_file(path),
+            DialogPurpose::DriveSource => self.drive.add_sources(vec![path]),
+            DialogPurpose::DriveRestore(remote, item) => self.drive.restore(remote, item, path),
             DialogPurpose::CopyAsRootTo(paths) => self.import_paths(paths, path, true),
             DialogPurpose::CopyTo(paths) => self.import_paths(paths, path, false),
             DialogPurpose::MoveTo(paths) => self.transfer(paths, path, Transfer::Move, false),
@@ -838,7 +843,8 @@ impl GtApp {
         if let Some(path) = out.navigate_to {
             self.navigate(path);
         }
-        if out.should_close_window {
+        if (out.should_close_window || self.ctrl.state.close_after_cancel)
+            && !self.ctrl.state.has_running_operations() && !self.drive.busy() {
             self.quit_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -1980,10 +1986,22 @@ impl GtApp {
 
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        let target = self.ctrl.state.current_path.clone();
-        // Soltar na própria pasta em que os itens já estão não faz nada (como no arrasto interno).
-        if !dropped.is_empty() && !dropped.iter().all(|p| p.parent() == Some(target.as_path())) {
-            self.import_paths(dropped, target, false);
+        let drive = self.page == Page::Drive;
+        if !dropped.is_empty() {
+            if drive {
+                // Um arquivo de conexão nunca deve entrar na seleção de backup
+                // quando o usuário o solta sobre o assistente do Google.
+                if self.drive.busy() {
+                    self.toast(t!("Aguarde a operação e solte os arquivos novamente.", "Wait for the operation to finish and drop the files again."), ToastKind::Info);
+                } else {
+                    self.drive.drop_files(dropped);
+                }
+            } else {
+                let target = &self.ctrl.state.current_path;
+                if !dropped.iter().all(|p| p.parent() == Some(target.as_path())) {
+                    self.import_paths(dropped, target.clone(), false);
+                }
+            }
         }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
@@ -1994,7 +2012,15 @@ impl GtApp {
             painter.text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                tf!("Solte para copiar para {}", "Drop to copy to {}", crate::core::models::folder_display_name(&self.ctrl.state.current_path)),
+                if drive && self.drive.busy() {
+                    t!("Aguarde a operação terminar", "Wait for the operation to finish").to_string()
+                } else if drive && self.drive.configuring() {
+                    t!("Solte o JSON para conectar ao Google", "Drop the JSON file to connect to Google").to_string()
+                } else if drive {
+                    t!("Solte para adicionar ao backup", "Drop to add to backup").to_string()
+                } else {
+                    tf!("Solte para copiar para {}", "Drop to copy to {}", crate::core::models::folder_display_name(&self.ctrl.state.current_path))
+                },
                 egui::FontId::proportional(20.0),
                 p.text,
             );
@@ -2025,6 +2051,7 @@ impl GtApp {
                 let row = 1.min(self.ctrl.state.visible.len() - 1);
                 self.select_row(row, false, false);
             }
+            if scene.contains("cloud") { self.page = Page::Drive; }
             if scene.contains("props") || scene.contains("share") {
                 self.open_properties(vec![self.ctrl.state.current_path.clone()]);
                 if scene.contains("share") && let Some(w) = self.properties.last_mut() {
@@ -2110,11 +2137,12 @@ impl GtApp {
                     .as_ref()
                     .map_or((0, 0, 0), |pr| (pr.elapsed.as_millis(), pr.completed_files, pr.completed_bytes));
                 eprintln!(
-                    "GT_BENCH wall_ms={} motor_ms={motor_ms} arquivos={files} bytes={bytes} erros={} threads={}/{}",
+                    "GT_BENCH wall_ms={} motor_ms={motor_ms} arquivos={files} bytes={bytes} erros={} threads={}/{} copy_workers={}",
                     t0.elapsed().as_millis(),
                     task.error_count,
                     task.profile.scanners,
-                    task.profile.workers
+                    task.profile.workers,
+                    task.progress.as_ref().and_then(|pr| pr.copy_workers).unwrap_or(0)
                 );
                 // A captura mostra os números finais da operação.
                 self.page = Page::Operations;
@@ -2443,6 +2471,7 @@ impl eframe::App for GtApp {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
         super::translate_clipboard_keys(&ctx);
+        self.poll_drive(&ctx);
         self.pump_events(&ctx);
         if self.frame_no == 0 {
             self.apply_sidebar_start_state();
@@ -2485,7 +2514,7 @@ impl eframe::App for GtApp {
 
         // Pedido de fechar com operações em andamento → confirmação.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit_confirmed {
-            if self.ctrl.state.has_running_operations() {
+            if self.ctrl.state.has_running_operations() || self.drive.busy() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.modal = Some(Modal::ConfirmQuit);
             } else if std::env::var_os("GT_SCREENSHOT").is_none() {
@@ -2522,6 +2551,7 @@ impl eframe::App for GtApp {
         let items = [
             fluent::NavItem { page: Page::Explorer, icon: fluent::icon::FOLDER, label: t!("Explorador", "Explorer") },
             fluent::NavItem { page: Page::Search, icon: fluent::icon::MAGNIFYING_GLASS, label: t!("Pesquisa", "Search") },
+            fluent::NavItem { page: Page::Drive, icon: fluent::icon::UPLOAD_SIMPLE, label: if self.drive.busy() { "Google Drive…" } else { "Google Drive" } },
             fluent::NavItem { page: Page::Operations, icon: I::STACK, label: ops_label.as_str() },
         ];
         let footer = [
@@ -2534,6 +2564,9 @@ impl eframe::App for GtApp {
             Page::Explorer => self.explorer_page(ui, win_w),
             Page::Search => {
                 fluent::content_layer(ui, |ui| self.search_page(ui));
+            }
+            Page::Drive => {
+                fluent::content_layer(ui, |ui| self.drive_page(ui));
             }
             Page::Operations => {
                 fluent::content_layer(ui, |ui| self.operations_page(ui));

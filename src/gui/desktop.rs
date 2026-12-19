@@ -68,12 +68,22 @@ pub struct ClipboardFiles {
 /// Finalidade de um diálogo nativo (o resultado volta para a interface com ela).
 #[derive(Debug, Clone)]
 pub enum DialogPurpose {
+    DriveCredentials,
+    DriveSource,
+    DriveRestore(crate::app::drive::Remote, String),
     CopyAsRootTo(Vec<PathBuf>),
     CopyTo(Vec<PathBuf>),
     MoveTo(Vec<PathBuf>),
     MoveAsRootTo(Vec<PathBuf>),
     ExportTree(PathBuf),
     ExportResults { include_lines: bool },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialogKind {
+    Folder,
+    OpenFile,
+    SaveFile,
 }
 
 pub enum DialogOutcome {
@@ -97,15 +107,19 @@ impl Default for NativeDialogs {
 
 impl NativeDialogs {
     pub fn pick_folder(&self, ctx: &eframe::egui::Context, title: &str, start: &Path, purpose: DialogPurpose) {
-        self.run(ctx, title, start, purpose, false);
+        self.run(ctx, title, start, purpose, DialogKind::Folder);
+    }
+
+    pub fn pick_file(&self, ctx: &eframe::egui::Context, title: &str, start: &Path, purpose: DialogPurpose) {
+        self.run(ctx, title, start, purpose, DialogKind::OpenFile);
     }
 
     pub fn save_file(&self, ctx: &eframe::egui::Context, title: &str, suggested: &Path, purpose: DialogPurpose) {
-        self.run(ctx, title, suggested, purpose, true);
+        self.run(ctx, title, suggested, purpose, DialogKind::SaveFile);
     }
 
-    fn run(&self, ctx: &eframe::egui::Context, title: &str, start: &Path, purpose: DialogPurpose, save: bool) {
-        os::run_dialog(self.tx.clone(), ctx.clone(), title.to_string(), start.to_path_buf(), purpose, save);
+    fn run(&self, ctx: &eframe::egui::Context, title: &str, start: &Path, purpose: DialogPurpose, kind: DialogKind) {
+        os::run_dialog(self.tx.clone(), ctx.clone(), title.to_string(), start.to_path_buf(), purpose, kind);
     }
 
     pub fn poll(&self) -> Option<DialogOutcome> {

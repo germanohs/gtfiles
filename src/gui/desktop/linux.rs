@@ -1,7 +1,7 @@
 //! Integração com o desktop Linux: área de transferência de arquivos compatível com
 //! Dolphin/Nautilus/Thunar, diálogos nativos (KDE `kdialog` / GNOME `zenity`),
 //! registro do ícone + lançador `.desktop`, regra de janela do KWin e escolha X11/Wayland.
-use super::{ClipboardFiles, DialogOutcome, DialogPurpose, KwinRule, APP_ID, ICON_128};
+use super::{ClipboardFiles, DialogKind, DialogOutcome, DialogPurpose, KwinRule, APP_ID, ICON_128};
 use crate::core::paths::{parse_uri_list, paths_to_uri_list};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -175,28 +175,39 @@ pub(super) fn run_dialog(
     title: String,
     start: PathBuf,
     purpose: DialogPurpose,
-    save: bool,
+    kind: DialogKind,
 ) {
     std::thread::spawn(move || {
         let start_s = start.to_string_lossy().into_owned();
         let output = if has_cmd("kdialog") {
             let mut c = Command::new("kdialog");
             c.arg("--title").arg(&title);
-            if save {
-                c.arg("--getsavefilename").arg(&start_s);
-            } else {
-                c.arg("--getexistingdirectory").arg(&start_s);
+            let action = match kind {
+                DialogKind::Folder => "--getexistingdirectory",
+                DialogKind::OpenFile => "--getopenfilename",
+                DialogKind::SaveFile => "--getsavefilename",
+            };
+            c.arg(action).arg(&start_s);
+            if matches!(purpose, DialogPurpose::DriveCredentials) {
+                c.arg("*.json|Google OAuth (*.json)");
             }
             c.output().ok()
         } else if has_cmd("zenity") {
             let mut c = Command::new("zenity");
             c.arg("--file-selection").arg(format!("--title={title}"));
-            if save {
-                c.arg("--save").arg("--confirm-overwrite");
-            } else {
-                c.arg("--directory");
+            match kind {
+                DialogKind::SaveFile => { c.arg("--save").arg("--confirm-overwrite"); }
+                DialogKind::Folder => { c.arg("--directory"); }
+                DialogKind::OpenFile if matches!(purpose, DialogPurpose::DriveCredentials) => {
+                    c.arg("--file-filter=Google OAuth | *.json");
+                }
+                DialogKind::OpenFile => {}
             }
-            c.arg(format!("--filename={start_s}"));
+            if kind == DialogKind::OpenFile {
+                c.arg(format!("--filename={start_s}/"));
+            } else {
+                c.arg(format!("--filename={start_s}"));
+            }
             c.output().ok()
         } else {
             let _ = tx.send(DialogOutcome::Unavailable(purpose, start));

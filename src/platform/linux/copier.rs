@@ -9,8 +9,12 @@ use std::path::Path;
 
 pub use crate::platform::unix_copier::*;
 
+mod pipeline;
+
 const CHUNK_SIZE: usize = 4 * 1024 * 1024; // 4 MiB chunks for copy_file_range
 const FALLBACK_BUF_SIZE: usize = 1024 * 1024; // 1 MiB reusable worker buffer
+const CONTINUOUS_MIN: u64 = 32 << 20;
+const WRITEBACK_STEP: u64 = 8 << 20;
 const LARGE_FILE_THRESHOLD: u64 = 1024 * 1024 * 1024; // 1 GiB page-cache eviction hint
 
 // Linux FICLONE ioctl number (`_IOW(0x94, 9, int)` = 0x40049409)
@@ -24,13 +28,17 @@ pub type NativeCopier = LinuxNativeCopier;
 /// - `FICLONE` CoW reflink (instant zero-copy on Btrfs / XFS / bcachefs when on same volume)
 /// - `copy_file_range(2)` in 4 MiB chunks (kernel-space copy, zero userspace bounce)
 /// - Sparse hole preservation (`SEEK_DATA` / `SEEK_HOLE`)
-/// - `posix_fadvise(POSIX_FADV_DONTNEED)` for >= 1 GiB files (Linux equivalent of unbuffered I/O)
+/// - Optional early writeback and data sync for large local transfers
+/// - `posix_fadvise(POSIX_FADV_DONTNEED)` cache hint for >= 1 GiB files
 /// - Nanosecond timestamp (`futimens`), permission (`fchmod`), and `user.*` xattr preservation
 /// - New files written unnamed (`O_TMPFILE`) and named with `linkat` only when complete; the
 ///   classic path (other filesystems, replacing a file) uses a temporary name and `renameat2`
 pub struct LinuxNativeCopier {
     buffer: Vec<u8>,
+    /// Há uma vaga para adiantar a leitura de um arquivo isolado.
     pub parallel_ranges: bool,
+    /// Antecipa a gravação em disco e espera os dados antes de publicar o arquivo.
+    pub continuous_write: bool,
     /// `false` once `O_TMPFILE` + `linkat` proved unavailable here (filesystem, kernel or no `/proc`).
     tmpfile: bool,
     pub(in crate::platform) dest_dir: crate::platform::files::DestinationDir,
@@ -41,6 +49,7 @@ impl LinuxNativeCopier {
         Self {
             buffer: Vec::new(),
             parallel_ranges: false,
+            continuous_write: false,
             // `linkat` of an unnamed file: the direct form works for unprivileged processes only on
             // recent kernels; older ones need the `/proc/self/fd` form, so without `/proc` stay off.
             tmpfile: Path::new("/proc/self/fd").is_dir(),
@@ -120,18 +129,31 @@ impl LinuxNativeCopier {
             if copied_via_reflink {
                 on_written(length)?;
             } else {
-                // Advise sequential reading on source.
-                unsafe {
-                    libc::posix_fadvise(src_fd, 0, 0, libc::POSIX_FADV_SEQUENTIAL);
-                }
+                super::fs_ops::hint_sequential_read(src_file);
+                let continuous = self.continuous_write
+                    && length >= CONTINUOUS_MIN
+                    && super::fs_ops::is_local_disk(src_file)
+                    && super::fs_ops::is_local_disk(dst_file);
                 // Check if the file is sparse (allocated blocks < logical length).
                 let is_sparse = length >= 64 * 1024
                     && src_file.metadata().is_ok_and(|m| m.blocks() * 512 < length);
 
                 if is_sparse {
-                    self.copy_sparse(src_file, dst_file, length, cancel, on_written)?;
+                    self.copy_sparse(src_file, dst_file, length, continuous, cancel, on_written)?;
                 } else {
-                    self.copy_extent(src_file, dst_file, 0..length, cancel, on_written)?;
+                    self.copy_extent(
+                        src_file,
+                        dst_file,
+                        0..length,
+                        continuous,
+                        cancel,
+                        on_written,
+                    )?;
+                }
+                // Uma única espera por arquivo, ainda antes de publicar o temporário.
+                // Se falhar, a operação de mover também conserva a origem.
+                if continuous && !cancel.is_cancelled() {
+                    dst_file.sync_data()?;
                 }
             }
         }
@@ -140,8 +162,7 @@ impl LinuxNativeCopier {
             return Err(cancelled_error());
         }
 
-        // For >= 1 GiB files, hint the kernel to release page cache pages after write so
-        // bulk copies do not evict the user's working set (Linux analog of NO_BUFFERING).
+        // For >= 1 GiB files, ask the kernel to release clean cache pages.
         if length >= LARGE_FILE_THRESHOLD {
             unsafe {
                 libc::posix_fadvise(src_fd, 0, 0, libc::POSIX_FADV_DONTNEED);
@@ -178,10 +199,29 @@ impl LinuxNativeCopier {
         src: &mut File,
         dst: &mut File,
         range: std::ops::Range<u64>,
+        continuous: bool,
         cancel: &CancelToken,
         on_written: &mut impl FnMut(u64) -> io::Result<()>,
     ) -> io::Result<()> {
         let mut pos = range.start;
+        // Só os bytes transferidos nesta extensão entram no intervalo de gravação.
+        // O progresso lógico dos buracos é tratado separadamente por copy_sparse.
+        let dst_fd = dst.as_raw_fd();
+        let mut submitted = range.start;
+        let mut written = range.start;
+        let mut early_write = continuous;
+        let mut report = |delta| {
+            on_written(delta)?;
+            written += delta;
+            if early_write && written - submitted >= WRITEBACK_STEP && written < range.end {
+                if cancel.is_cancelled() {
+                    return Err(cancelled_error());
+                }
+                early_write = start_writeback(dst_fd, submitted, written - submitted)?;
+                submitted = written;
+            }
+            Ok(())
+        };
         while pos < range.end {
             if cancel.is_cancelled() {
                 return Err(cancelled_error());
@@ -196,7 +236,7 @@ impl LinuxNativeCopier {
             };
             if n > 0 {
                 pos += n as u64;
-                on_written(n as u64)?;
+                report(n as u64)?;
                 continue;
             }
             if n == 0 {
@@ -208,8 +248,11 @@ impl LinuxNativeCopier {
                 Some(libc::EXDEV | libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => {}
                 _ => return Err(err),
             }
-            if self.parallel_ranges && remaining >= 256 << 20 {
-                return copy_ranges(src, dst, pos, range.end, cancel, on_written);
+            if self.parallel_ranges
+                && (remaining >= 256 << 20 || (continuous && remaining >= CONTINUOUS_MIN))
+                && pipeline::copy(src, dst, pos, range.end, cancel, &mut report)?
+            {
+                return Ok(());
             }
             src.seek(SeekFrom::Start(pos))?;
             dst.seek(SeekFrom::Start(pos))?;
@@ -220,7 +263,7 @@ impl LinuxNativeCopier {
                 remaining,
                 &mut self.buffer,
                 cancel,
-                on_written,
+                &mut report,
             );
         }
         Ok(())
@@ -231,6 +274,7 @@ impl LinuxNativeCopier {
         src_file: &mut File,
         dst_file: &mut File,
         expected_len: u64,
+        continuous: bool,
         cancel: &CancelToken,
         on_written: &mut F,
     ) -> Result<(), io::Error>
@@ -258,6 +302,7 @@ impl LinuxNativeCopier {
                     src_file,
                     dst_file,
                     offset..expected_len,
+                    continuous,
                     cancel,
                     on_written,
                 );
@@ -276,10 +321,35 @@ impl LinuxNativeCopier {
             } else {
                 (hole_start as u64).min(expected_len)
             };
-            self.copy_extent(src_file, dst_file, offset..data_end, cancel, on_written)?;
+            self.copy_extent(
+                src_file,
+                dst_file,
+                offset..data_end,
+                continuous,
+                cancel,
+                on_written,
+            )?;
             offset = data_end;
         }
         Ok(())
+    }
+}
+
+/// Pede ao kernel que comece a gravar. Não substitui sync_data no fim do arquivo.
+fn start_writeback(fd: libc::c_int, offset: u64, len: u64) -> io::Result<bool> {
+    // O descritor permanece aberto durante toda a cópia. O intervalo já foi escrito.
+    let rc =
+        unsafe { libc::sync_file_range(fd, offset as _, len as _, libc::SYNC_FILE_RANGE_WRITE) };
+    if rc == 0 {
+        return Ok(true);
+    }
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        // O kernel, a montagem ou o sandbox pode não aceitar a antecipação.
+        Some(libc::ENOSYS | libc::EOPNOTSUPP | libc::EINVAL | libc::EPERM | libc::EINTR) => {
+            Ok(false)
+        }
+        _ => Err(err),
     }
 }
 
@@ -475,40 +545,6 @@ fn copy_user_xattrs(src_fd: libc::c_int, dst_fd: libc::c_int) {
     }
 }
 
-/// Only for a large extent of a single file after both native copy methods declined.
-/// Explicit offsets keep the two lanes independent. Progress stays on the caller.
-fn copy_ranges(
-    src: &File,
-    dst: &File,
-    mut pos: u64,
-    end: u64,
-    cancel: &CancelToken,
-    report: &mut impl FnMut(u64) -> io::Result<()>,
-) -> io::Result<()> {
-    use std::os::unix::fs::FileExt;
-    let mut buffers = vec![0; 2 * CHUNK_SIZE];
-    while pos < end {
-        if cancel.is_cancelled() {
-            return Err(cancelled_error());
-        }
-        let n = (end - pos).min(buffers.len() as u64) as usize;
-        let (left, right) = buffers[..n].split_at_mut(n.min(CHUNK_SIZE));
-        let transfer = |buf: &mut [u8], offset| {
-            src.read_exact_at(buf, offset)?;
-            if cancel.is_cancelled() {
-                return Err(cancelled_error());
-            }
-            dst.write_all_at(buf, offset)
-        };
-        let (a, b) = rayon::join(|| transfer(left, pos), || transfer(right, pos + CHUNK_SIZE as u64));
-        a?;
-        b?;
-        pos += n as u64;
-        report(n as u64)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod range_tests {
     use super::*;
@@ -530,6 +566,7 @@ mod range_tests {
                 &mut File::open(&input).unwrap(),
                 &mut File::create(&output).unwrap(),
                 len,
+                true,
                 &CancelToken::new(),
                 &mut |n| {
                     written += n;
@@ -551,15 +588,22 @@ mod range_tests {
         let f = File::open(&path).unwrap();
         let out = File::create(&dst).unwrap();
         let mut bytes = 0;
-        copy_ranges(&f, &out, 0, data.len() as u64, &CancelToken::new(), &mut |n| {
-            bytes += n;
-            Ok(())
-        })
+        pipeline::copy(
+            &f,
+            &out,
+            0,
+            data.len() as u64,
+            &CancelToken::new(),
+            &mut |n| {
+                bytes += n;
+                Ok(())
+            },
+        )
         .unwrap();
         assert_eq!(bytes, data.len() as u64);
         assert_eq!(fs::read(dst).unwrap(), data);
         let token = CancelToken::new();
         token.cancel();
-        assert!(copy_ranges(&f, &out, 0, 10, &token, &mut |_| panic!()).is_err());
+        assert!(pipeline::copy(&f, &out, 0, 10, &token, &mut |_| panic!()).is_err());
     }
 }

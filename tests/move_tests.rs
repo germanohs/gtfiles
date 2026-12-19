@@ -100,3 +100,66 @@ fn move_replace_keeps_both_same_named_items() {
     assert_eq!(fs::read(dest.join("y.txt")).unwrap(), b"novo");
     assert!(!a.join("x.txt").exists() && !b.join("x.txt").exists());
 }
+
+#[test]
+fn move_mixed_sizes_cancels_before_publication_then_completes_the_inventory() {
+    use gt_files::operation_progress::{OperationPhase, OperationProgress};
+
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("in");
+    let dest = tmp.path().join("out");
+    let merged = dest.join("in");
+    fs::create_dir_all(src.join("a")).unwrap();
+    fs::create_dir_all(src.join("b")).unwrap();
+    fs::create_dir_all(merged.join("b")).unwrap();
+    fs::write(merged.join("b/medium"), b"old").unwrap();
+    let files = [
+        ("a/empty", 0),
+        ("a/short", 4096),
+        ("a/long", (3 << 20) + 1),
+        ("b/short", 73),
+        ("b/medium", (1 << 20) + 19),
+    ];
+    for (id, (name, size)) in files.iter().enumerate() {
+        fs::write(src.join(name), vec![id as u8; *size]).unwrap();
+    }
+    let paths = std::slice::from_ref(&src);
+    let cancel = CancelToken::new();
+    let stop = cancel.clone();
+    let stopped = FileOperationService::move_items(
+        paths,
+        &dest,
+        4,
+        8,
+        cancel,
+        1,
+        CopyConflictMode::Replace,
+        Some(move |p: OperationProgress| {
+            if p.phase == OperationPhase::Copying {
+                assert!(matches!(p.copy_workers, Some(1..=5)));
+                stop.cancel();
+            }
+        }),
+    );
+    assert!(stopped.cancelled);
+    assert_eq!(stopped.final_progress.completed_files, 0);
+    assert_eq!(fs::read(merged.join("b/medium")).unwrap(), b"old");
+    assert!(!merged.join("a/long").exists());
+    assert!(files.iter().all(|(path, _)| src.join(path).is_file()));
+
+    let result = mv(paths, &dest, CopyConflictMode::Replace);
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let p = result.final_progress;
+    assert!(matches!(p.copy_workers, Some(1..=4)));
+    assert_eq!(p.completed_files, files.len() as u64);
+    assert_eq!(p.completed_directories, 3);
+    assert_eq!(
+        p.completed_bytes,
+        files.iter().map(|(_, n)| *n as u64).sum::<u64>()
+    );
+    assert_eq!(p.in_flight_bytes, 0);
+    assert!(!src.exists());
+    for (id, (name, size)) in files.iter().enumerate() {
+        assert_eq!(fs::read(merged.join(name)).unwrap(), vec![id as u8; *size]);
+    }
+}

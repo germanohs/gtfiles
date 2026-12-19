@@ -224,3 +224,19 @@ pub fn extract_pdf_text(
     }
     Ok(text)
 }
+
+/// Use apenas diretórios absolutos, nunca a pasta em que o usuário está navegando.
+pub fn find_rclone() -> io::Result<PathBuf> {
+    #[cfg(unix)]
+    let found = find_executable(&["rclone"]).or_else(|| {
+        let path = crate::platform::paths::home_dir().join(".local/bin/rclone");
+        path.metadata().ok().filter(|m| m.is_file() && m.mode() & 0o111 != 0).map(|_| path)
+    });
+    #[cfg(windows)]
+    let found = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("rclone.exe"))
+        .find(|file| file.is_file());
+    found.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound,
+        t!("Instale o rclone e clique em Atualizar conexões.", "Install rclone and click Refresh connections.")))
+}

@@ -2,6 +2,10 @@
 
 [English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório 0.0.13](../RELEASE-0.0.13.md)
 
+[Gravação contínua em dois SSDs no Linux](io-2026-12-19.md) · [Medições por rodada](io-2026-12-19.csv)
+
+[Distribuição da cópia por quantidade e tamanho dos arquivos](fila-copia-2026-12-19.md) · [Medições por rodada](fila-copia-2026-12-19.csv)
+
 [Melhorias no Linux incluídas na 0.0.15](../../README.pt-BR.md#desempenho) · [Dados por rodada](revisao-2026-12-18.csv) · [Método](revisao-2026-12-18.md)
 
 ## macOS · 0.0.14

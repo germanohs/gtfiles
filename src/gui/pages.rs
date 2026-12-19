@@ -23,6 +23,7 @@ pub enum Page {
     Explorer,
     Search,
     Operations,
+    Drive,
     Settings,
     About,
 }
@@ -299,6 +300,7 @@ impl GtApp {
                                 (Some(pr), true) => match pr.phase {
                                     OperationPhase::Scanning => tf!("Inventariando… {} arquivos · {}", "Taking inventory… {} files · {}", format_integer(pr.total_files), format_size(pr.total_bytes)),
                                     OperationPhase::Preparing => t!("Preparando destino…", "Preparing destination…").to_string(),
+                                    OperationPhase::Copying if pr.is_finishing_write() => t!("Finalizando a gravação…", "Finishing writes…").to_string(),
                                     OperationPhase::Copying if t.kind == OperationKind::Move => t!("Movendo entre discos: copiando com segurança", "Moving across disks: copying safely").to_string(),
                                     OperationPhase::Deleting if t.kind == OperationKind::Move => t!("Movendo: removendo as origens já copiadas", "Moving: removing the sources already copied").to_string(),
                                     OperationPhase::Copying => t!("Copiando", "Copying").to_string(),
@@ -347,13 +349,18 @@ impl GtApp {
                         if pr.total_bytes > 0 {
                             ui.label(caption(format!("{} / {}", format_size(pr.progress_bytes()), format_size(pr.total_bytes))));
                         }
-                        if t.is_running {
+                        if t.is_running && !pr.is_finishing_write() {
                             ui.label(caption(fmt_rate(pr.bytes_per_second)));
                             ui.label(caption(tf!("{} arq/s", "{} files/s", format_integer(pr.files_per_second as u64))));
                             ui.label(caption(format!("ETA {}", fmt_eta(pr.total_bytes.saturating_sub(pr.progress_bytes()), pr.bytes_per_second))));
                         }
                         ui.label(caption(format_elapsed_precise(pr.elapsed)));
-                        ui.label(caption(format!("{}/{} threads", t.profile.scanners, t.profile.workers)));
+                        if let Some(workers) = pr.copy_workers {
+                            ui.label(caption(tf!("Cópia · {} de {} workers", "Copy · {} of {} workers", workers, t.profile.workers)))
+                                .on_hover_text(tf!("Cada worker copia um arquivo por vez. A varredura usa até {} threads.", "Each worker copies one file at a time. Scanning uses up to {} threads.", t.profile.scanners));
+                        } else {
+                            ui.label(caption(tf!("Até {}/{} threads", "Up to {}/{} threads", t.profile.scanners, t.profile.workers)));
+                        }
                     });
                     if t.is_running && !pr.current_file.is_empty() {
                         ui.add(egui::Label::new(caption(&pr.current_file)).truncate());
@@ -519,7 +526,7 @@ impl GtApp {
                 let labels: Vec<String> = PARALLEL_OPTIONS.iter().map(|o| o.to_string()).collect();
                 for (id, title, desc, val) in [
                     ("cs", t!("Cópia: scanners", "Copy: scanners"), t!("Inventário em paralelo (fila profunda no NVMe).", "Parallel inventory (deep queue on NVMe)."), &mut s.copy_scanners),
-                    ("cw", t!("Cópia: workers", "Copy: workers"), t!("Arquivos copiados ao mesmo tempo.", "Files copied at the same time."), &mut s.copy_workers),
+                    ("cw", t!("Cópia: workers", "Copy: workers"), t!("Limite de cópias em paralelo. A fila considera a quantidade e o tamanho dos arquivos.", "Maximum parallel copies. The queue adjusts to the number and size of files."), &mut s.copy_workers),
                     ("ds", t!("Exclusão: scanners", "Delete: scanners"), t!("Inventário em paralelo.", "Parallel inventory."), &mut s.delete_scanners),
                     ("dw", t!("Exclusão: workers", "Delete: workers"), t!("Arquivos excluídos ao mesmo tempo.", "Files deleted at the same time."), &mut s.delete_workers),
                 ] {
@@ -547,6 +554,22 @@ impl GtApp {
                         changed = true;
                     }
                 });
+                #[cfg(target_os = "linux")]
+                {
+                    let modes = [t!("Padrão (cache do sistema)", "Default (system cache)"), t!("Gravação contínua", "Continuous writing")];
+                    let description = if s.continuous_write {
+                        t!("Em discos locais, grava durante a leitura e aguarda a sincronização dos dados de arquivos a partir de 32 MiB.", "On local drives, write while reading and wait for data to sync for files of 32 MiB or more.")
+                    } else {
+                        t!("O Linux decide quando gravar os dados no disco. A cópia pode terminar antes da gravação.", "Linux decides when to write data to disk. Copying can finish before the data reaches the drive.")
+                    };
+                    settings_card(ui, Some(icon::HARD_DRIVES), t!("Modo de gravação", "Write mode"), description, |ui| {
+                        let mut i = usize::from(s.continuous_write);
+                        if combo_box(ui, "write_mode", &mut i, &modes, 260.0) {
+                            s.continuous_write = i == 1;
+                            changed = true;
+                        }
+                    });
+                }
                 settings_card(ui, Some(icon::CLOCK), t!("Atualização do progresso", "Progress update"), t!("Intervalo entre medições de velocidade.", "Interval between speed measurements."), |ui| {
                     let mut i = if s.refresh_interval_seconds == 2 { 1 } else { 0 };
                     if combo_box(ui, "refresh", &mut i, &["1 s", "2 s"], COMBO_W) {

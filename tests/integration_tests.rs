@@ -902,6 +902,55 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
     assert!(src.join("pasta-0/subpasta/arquivo-0.txt").exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn cancelling_continuous_write_before_publication_preserves_both_paths() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("origem");
+    let dest = tmp.path().join("destino");
+    fs::create_dir(&dest).unwrap();
+    let target = dest.join("arquivo");
+    fs::write(&source, b"conteudo").unwrap();
+    File::options()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_len((32 << 20) + 17)
+        .unwrap();
+    let snapshot = FileSnapshot::from_metadata(&fs::metadata(&source).unwrap());
+    let mut copier = NativeCopier::new();
+    copier.continuous_write = true;
+    for replace in [false, true] {
+        if replace {
+            fs::write(&target, b"anterior").unwrap();
+        }
+        let plan = PlannedFile {
+            source: source.clone(),
+            target: Some(target.clone()),
+            snapshot,
+            conflict_mode: CopyConflictMode::Replace,
+            existing_target: capture_destination_file(&target).unwrap(),
+        };
+        let token = CancelToken::new();
+        let mut written = 0;
+        let err = copy_planned_file(&plan, &mut copier, &token, &mut |n| {
+            written += n;
+            if written == snapshot.len {
+                token.cancel();
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert_eq!(written, snapshot.len);
+        assert_eq!(fs::metadata(&source).unwrap().len(), snapshot.len);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), usize::from(replace));
+        if replace {
+            assert_eq!(fs::read(&target).unwrap(), b"anterior");
+        }
+    }
+}
+
 /// Cópia sem arquivo a substituir: nada aparece na pasta antes de ficar pronto, um arquivo que
 /// surgiu no meio é preservado e um link no caminho de destino não é atravessado.
 #[test]
@@ -1224,12 +1273,14 @@ fn test_settings_migration_metrics_and_linux_helpers() {
     let mut custom_ui = ExplorerSettings {
         file_row_height: 22,
         theme_mode: ThemeMode::Dark,
+        continuous_write: true,
         ..Default::default()
     };
     custom_ui.save_to(&cfg_theme).unwrap();
     let loaded_ui = ExplorerSettings::load_from(&cfg_theme);
     assert_eq!(loaded_ui.file_row_height, 22);
     assert_eq!(loaded_ui.theme_mode, ThemeMode::Dark);
+    assert!(loaded_ui.continuous_write);
 
     // v1 -> v2 inherits custom shared profile into both Copy and Delete
     let mut v1: ExplorerSettings = serde_json::from_str(
@@ -1237,6 +1288,8 @@ fn test_settings_migration_metrics_and_linux_helpers() {
     )
     .unwrap();
     v1.normalize();
+    assert!(!v1.continuous_write);
+    assert!(!ExplorerSettings::default().continuous_write);
     assert_eq!(
         v1.get_operation_profile(false),
         OperationProfile {
@@ -1274,8 +1327,13 @@ fn test_settings_migration_metrics_and_linux_helpers() {
     metrics.written(1_000_000);
     let s1 = metrics.snapshot();
     assert!((s1.percent() - 25.0).abs() < 0.01);
+    assert!(!s1.is_finishing_write());
     metrics.written(3_000_000);
+    let finishing = metrics.snapshot();
+    assert!(finishing.is_finishing_write());
+    assert!(finishing.percent() < 100.0);
     metrics.complete_file(4_000_000, false);
+    assert!(!metrics.snapshot().is_finishing_write());
     assert!((metrics.snapshot().percent() - 99.9).abs() < 0.01);
     metrics.set_phase(OperationPhase::Completed);
     assert_eq!(metrics.snapshot().percent(), 100.0);

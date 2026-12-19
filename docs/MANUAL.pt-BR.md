@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 0.0.15** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.15/docs/macOS.md).
+Este manual cobre o **GT Files 0.0.16** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.16/docs/macOS.md).
 
 ## Sumário
 
@@ -23,10 +23,11 @@ Este manual cobre o **GT Files 0.0.15** no Windows e no Linux (Wayland e X11). P
 15. [Atalhos de teclado](#15-atalhos-de-teclado)
 16. [Arquivos do programa](#16-arquivos-do-programa)
 17. [Limites conhecidos](#17-limites-conhecidos)
+18. [Backup no Google Drive](#18-backup-no-google-drive)
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 0.0.15](https://github.com/germanohs/gtfiles/releases/tag/v0.0.15) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 0.0.16](https://github.com/germanohs/gtfiles/releases/tag/v0.0.16) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Na raiz do código-fonte, execute os comandos abaixo.
 
@@ -45,6 +46,7 @@ Programas opcionais, usados só pelos recursos indicados:
 
 | Recurso | Pacote |
 |---|---|
+| Backup no Google Drive | `rclone` |
 | Montar unidades USB, discos e volumes LUKS | `udisks2`, `util-linux`, um agente Polkit |
 | Encontrar computadores e pastas na rede | `avahi`, `smbclient` |
 | Conectar a SMB, SFTP, NFS, FTP e WebDAV | `kio-fuse` (KDE) ou `gvfs` (GNOME), `cifs-utils`, `sshfs` |
@@ -57,10 +59,11 @@ Copiar e colar arquivos entre o GT Files e outros gerenciadores (Dolphin, Nautil
 
 ## 2. A janela
 
-À esquerda fica a navegação do aplicativo, com cinco páginas:
+À esquerda fica a navegação do aplicativo, com seis páginas.
 
 - **Explorador**: as pastas e os arquivos.
 - **Pesquisa**: a pesquisa avançada por nome, conteúdo e datas.
+- [**Google Drive**](#18-backup-no-google-drive) para fazer backups e restaurar arquivos.
 - **Operações**: o andamento das cópias, movimentações, exclusões e compactações.
 - **Configurações** e **Sobre**, no rodapé.
 
@@ -113,7 +116,7 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 
 **Enviar para outro aplicativo.** Selecione os arquivos e arraste pelo nome ou ícone para fora da janela. Na pesquisa, arraste pelo caminho do arquivo. O GT Files passa o gesto ao sistema ao cruzar a borda da janela. No Linux, o destino pode receber a seleção como cópia via Wayland ou X11. No Windows, o destino negocia a ação com o sistema. Use `Ctrl+Shift+C` para copiar apenas os caminhos como texto.
 
-**Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. Arquivos arrastados de outro programa para a janela são copiados para a pasta atual.
+**Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. No Explorador, arquivos arrastados de outro programa são copiados para a pasta atual. Na página Google Drive, eles entram na seleção do backup.
 
 **Quando já existe um item com o mesmo nome.** O programa pergunta antes de começar:
 
@@ -175,14 +178,14 @@ Os bitmaps podem revelar fragmentos do conteúdo. Ficam no diretório privado `$
 
 ## 9. Operações e desempenho
 
-A página **Operações** mostra cada operação em andamento ou concluída, com o percentual, os arquivos e bytes já processados, a velocidade, os arquivos por segundo, o tempo restante estimado e as threads em uso. Várias operações podem rodar ao mesmo tempo, e cada uma pode ser cancelada. Se houver ocorrências (arquivos que não puderam ser copiados ou excluídos), **Ver detalhes…** lista cada uma.
+A página **Operações** mostra o percentual, os arquivos e bytes já processados, a velocidade, os arquivos por segundo e o tempo restante estimado. Depois do inventário, **Cópia · 4 de 8 workers** indica que a fila pode copiar até quatro arquivos ao mesmo tempo, com um limite configurado de oito. Várias operações podem rodar ao mesmo tempo e cada uma pode ser cancelada. **Ver detalhes…** lista os arquivos que não puderam ser copiados ou excluídos.
 
 Em **Configurações → Desempenho (threads de E/S)** ficam quatro ajustes, cada um de 1 a 64:
 
 | Ajuste | O que faz | Padrão |
 |---|---|---|
 | Cópia: scanners | threads que fazem o inventário da origem | 32 |
-| Cópia: workers | arquivos copiados ao mesmo tempo | 8 |
+| Cópia: workers | máximo de arquivos copiados ao mesmo tempo | 8 |
 | Exclusão: scanners | threads que fazem o inventário | 32 |
 | Exclusão: workers | arquivos excluídos ao mesmo tempo | 8 |
 
@@ -192,9 +195,20 @@ Há três perfis prontos:
 - **HD/USB**: poucas threads, para discos mecânicos e pendrives, onde muita concorrência atrapalha.
 - **NVMe máximo**: scanners e workers no limite do processador.
 
+No Linux, **Modo de gravação** vale para as próximas cópias e para a etapa de cópia ao mover arquivos entre discos.
+
+- **Padrão (cache do sistema)** mantém a política atual. O Linux decide quando enviar os dados ao disco. A janela pode indicar conclusão enquanto o sistema ainda grava.
+- **Gravação contínua** inicia a gravação durante a leitura e espera pela sincronização dos dados antes de publicar cada arquivo elegível. Isso pode reduzir o tempo até os dados chegarem ao disco e aumentar o tempo exibido na janela. Se a sincronização falhar, o GT Files conserva a origem e o arquivo que seria substituído.
+
+O modo contínuo atua a partir de **32 MiB por arquivo** quando ambos os volumes usam Btrfs, ext4, XFS ou F2FS. Arquivos menores, cópias por clonagem de blocos, renomeações, pastas de rede e operações com elevação de privilégios seguem o caminho habitual. **Finalizando a gravação…** indica que o último bloco foi entregue e ainda há arquivos a sincronizar ou publicar. Consulte os [testes com dois SSDs](benchmark/io-2026-12-19.md).
+
 Os valores configurados são limites. Novos trabalhos dividem os recursos com operações já em curso. No Btrfs, a cópia usa até quatro workers no mesmo volume ou oito entre volumes. A exclusão usa até dois.
 
-Em processadores híbridos que o Linux identifica por `cpu_core`, a partir de 4.096 arquivos no mesmo volume Btrfs, o GT Files tenta usar os núcleos de desempenho para os trabalhadores da cópia em paralelo. A varredura e as outras operações continuam com a afinidade normal. Se o sistema não expõe a topologia ou restringe os núcleos disponíveis, a cópia continua com a afinidade permitida. Para comparar o comportamento sem essa preferência, inicie com `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
+O GT Files usa a quantidade e os tamanhos dos arquivos para calcular quanto trabalho cabe a cada executor. Os arquivos que mais pesam no lote entram primeiro. Quando termina um arquivo, o executor pega o próximo da fila. Assim, os demais podem continuar mesmo que uma transferência demore. A estimativa serve apenas para organizar a fila. A barra de progresso continua contando os bytes reais dos arquivos.
+
+No Linux, ao copiar de um único volume entre sistemas de arquivos locais conhecidos, o GT Files pode usar menos threads em lotes pequenos. Para uma única pasta de destino, usa até oito executores, respeitando o número de processadores lógicos disponíveis. Com várias pastas, pode usar até dois por processador lógico. As cópias internas do Btrfs seguem o limite próprio de quatro. Veja as [medições da fila de cópia](benchmark/fila-copia-2026-12-19.md).
+
+No Linux com processador híbrido e `cpu_core` disponível, o GT Files prefere os núcleos de desempenho para a cópia em paralelo. No mesmo volume Btrfs, a preferência começa em 4.096 arquivos. Nas demais cópias entre sistemas locais reconhecidos, ela começa em 32 MiB no total, desde que as origens estejam no mesmo volume entre si. A varredura e as outras operações continuam com a afinidade normal. Se o sistema não expõe a topologia ou restringe os núcleos disponíveis, a cópia continua com a afinidade permitida. Para comparar o comportamento sem essa preferência, inicie com `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
 
 O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz testes medidos de cópia e de exclusão, comparados com o Dolphin, o Nautilus, o `cp`, o `rsync` e o `rm`.
 
@@ -234,7 +248,7 @@ Todas as opções valem na hora, sem botão Salvar.
 | Painel de detalhes | mostrar ou esconder o painel à direita |
 | Colunas da lista de arquivos | mostrar ou esconder Modificado em, Tipo e Tamanho |
 | Janela | lembrar posição e tamanho; abrir via X11/XWayland |
-| Desempenho (threads de E/S) | scanners e workers de cópia e de exclusão; perfis prontos; intervalo de atualização do progresso |
+| Desempenho (threads de E/S) | scanners e workers de cópia e exclusão, perfis prontos, modo de gravação no Linux e intervalo de atualização do progresso |
 | Pesquisa | buscar também nas subpastas |
 | Painel esquerdo ao abrir o app | quais grupos começam abertos |
 | Menu das pastas: terminal | quais comandos aparecem no menu de contexto |
@@ -282,7 +296,61 @@ Atenção: `cargo clean` apaga a pasta `target/` e, com ela, o `GTFiles.conf` qu
 
 - A exclusão é sempre permanente. Não há lixeira.
 - A interface existe só em português e inglês. As datas aparecem sempre como dia/mês/ano.
-- Arquivos arrastados de outro programa caem sempre na pasta atual, mesmo quando soltos sobre uma subpasta.
+- No Explorador, os arquivos de outro programa caem na pasta atual, mesmo quando soltos sobre uma subpasta.
 - A opção **Subpastas** da pesquisa avançada e o botão **Pesquisar também nas subpastas** da busca rápida são a mesma preferência.
 - No Wayland, lembrar a posição da janela depende de uma regra do KDE ou de abrir via X11.
 - No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.
+
+## 18. Backup no Google Drive
+
+
+Abra **Google Drive** na barra lateral. Se aparecerem só ícones, use o menu no canto superior esquerdo para ver os nomes.
+
+![Opções de envio pelo site e backup automático](images/10_google_drive.pt-BR.png)
+
+### Enviar agora pelo site
+
+Clique em **Abrir o Drive**. No [Google Drive](https://drive.google.com/drive/my-drive), escolha **Novo → Upload de pasta** ou **Upload de arquivo**. Selecione os itens e acompanhe o envio no navegador. O [envio manual](https://support.google.com/drive/answer/2424368?hl=pt-BR) funciona sem configurar o rclone. O site não recebe automaticamente a seleção feita no GT Files. O agendamento, o histórico e a verificação do GT Files valem para o backup integrado.
+
+### Configurar o backup automático
+
+Clique em **Configurar conexão própria**. Isso permite usar o GT Files com a cota do seu próprio aplicativo. Se já tem o JSON do Google para computador, pule para a etapa 5.
+
+1. No [Google Cloud](https://console.cloud.google.com/projectcreate), crie ou selecione um projeto seu, por exemplo, **GTFiles**. Use o mesmo projeto nas próximas etapas.
+2. Abra [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) e clique em **Ativar**.
+3. Em [Branding](https://console.cloud.google.com/auth/branding), clique em **Começar** se necessário. Informe o nome do aplicativo e seu e-mail. Para uma conta pessoal, escolha **Externo**. Em [Público-alvo](https://console.cloud.google.com/auth/audience), adicione sua conta aos usuários de teste se o projeto estiver em teste.
+4. Em [Clientes](https://console.cloud.google.com/auth/clients), clique em **Criar cliente OAuth**, escolha **Aplicativo para computador**, clique em **Criar** e baixe o arquivo JSON. Guarde-o fora das pastas de backup. Veja também o [guia do Google](https://developers.google.com/workspace/drive/api/quickstart/go?hl=pt-br#authorize_credentials_for_a_desktop_application).
+5. Na tela **Conexão própria** do GT Files, arraste o JSON para a janela ou clique em **Escolher JSON e conectar…**. No navegador, confira o nome do aplicativo, escolha a conta e autorize. Informe sua senha somente na página do Google. A conexão só é salva depois de verificar o acesso.
+
+![Guia para configurar o cliente do Google e importar o JSON](images/11_google_drive.pt-BR.png)
+
+Em projetos externos em teste, o [Google limita a autorização do Drive a sete dias](https://developers.google.com/identity/protocols/oauth2#expiration). Para uso contínuo, consulte os requisitos do Google e o status de publicação em **Público-alvo**.
+
+### Primeiro backup
+
+1. Clique em **Escolher pasta** ou arraste os arquivos e pastas para a página do Drive. Confira a lista.
+2. Clique em **Fazer backup** e aguarde **Backup verificado**. As cópias ficam em **Meu Drive → GTFiles → Atual**.
+3. Para repetir o backup, abra **Backup agendado**, escolha a frequência e clique em **Agendar seleção**. O login sozinho não ativa envios.
+
+### Se aparecer o erro 403 de limite de login
+
+**Tentar login compartilhado** pede acesso em nome do rclone. O [erro `rate_limit_exceeded`](https://support.google.com/cloud/answer/9028764?hl=pt-BR) indica que o Google limitou novas autorizações desse aplicativo. Mesmo que o aviso apareça apenas no navegador, volte ao GT Files e clique em **Abrir o Drive** ou **Configurar conexão própria**. A tentativa anterior será encerrada e sua seleção será preservada. Você pode tentar o login compartilhado mais tarde.
+
+Se a página de autorização não abrir, use **Reabrir navegador**. A espera termina após cinco minutos. **Cancelar** encerra a tentativa sem criar um novo destino.
+
+### Copiar e recuperar
+
+- No Explorador, selecione arquivos ou pastas e clique com o botão direito em **Backup no Google Drive…**. A seleção permanece na lista enquanto você entra na conta. Use **Simular** para estimar o envio e **Ver espaço livre** para consultar a capacidade.
+- Cada origem ganha um identificador baseado no caminho em `GTFiles/Atual`. Uma nova execução copia os arquivos novos e alterados. As exclusões locais não apagam cópias remotas. As versões substituídas ficam em `GTFiles/Historico`, agrupadas por execução. O histórico ocupa espaço até você removê-lo. Não representa uma cópia completa de cada data.
+- A verificação de integridade roda depois da transferência. Links simbólicos não são seguidos. Se a seleção incluir a configuração do rclone, escolha pastas de dados separadas. O cancelamento pode deixar arquivos já transferidos. Execute novamente para concluir.
+- Em **Histórico e restauração**, abra uma pasta e use **Restaurar pasta**, ou clique no arquivo desejado. Escolha a pasta de destino. O GT Files cria uma subpasta nova e verifica os arquivos restaurados. Teste a recuperação antes de depender da cópia.
+- **Backup agendado → Agendar seleção** guarda um plano por usuário. O primeiro envio ocorre após um dia, uma semana ou um mês, no horário em que o plano foi criado. Se o app estiver fechado, a tarefa atrasada roda na próxima abertura. Não há serviço em segundo plano após sair. Use **Desativar agendamento** antes de trocar a conexão ou mudar as origens.
+
+### Opções avançadas e privacidade
+
+- Para o backup integrado, instale o [rclone](https://rclone.org/install/) e clique em **Atualizar conexões**. O GT Files procura o executável no PATH e também em `~/.local/bin` no Linux. A integração foi testada com a versão 1.76.1.
+- Em **Opções avançadas**, você também pode informar o ID e o segredo de um cliente para computador. Não publique nem compartilhe o JSON. O GT Files protege o arquivo no caminho de importação, inclusive quando a seleção contém a pasta dele. Guarde eventuais cópias e arquivos movidos fora do backup.
+- As novas conexões usam a permissão [drive.file](https://rclone.org/drive/#drive-file). O acesso depende do cliente usado ao criar os arquivos. Se você mudar de cliente ou revogar o acesso, os backups antigos podem ficar visíveis apenas no site. Use o mesmo cliente para reencontrá-los.
+- Se você já usa o rclone, selecione uma conexão `drive` autorizada ou um [destino criptografado](https://rclone.org/crypt/) do tipo `crypt`. Confira se o destino aponta para a conta correta e guarde a chave fora do backup. Conexões externas conservam as próprias permissões e configurações.
+
+No Linux, a conexão criada pelo GT Files fica em `$XDG_CONFIG_HOME/gt-files/drive/rclone.conf` (normalmente `~/.config/gt-files/drive/rclone.conf`). No Windows fica em `%APPDATA%/GTFiles/drive` e no macOS em `~/Library/Application Support/GTFiles/drive`. O plano fica ao lado em `schedule.json`. Proteja esse diretório. A configuração do rclone contém credenciais e fica separada de `GTFiles.conf`. **Desconectar** remove a conexão local criada pelo aplicativo. Para revogar o acesso, use sua Conta Google. Gerencie conexões externas com `rclone config`.

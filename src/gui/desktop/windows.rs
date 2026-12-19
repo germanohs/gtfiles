@@ -2,7 +2,7 @@
 //! Explorador de Arquivos (`CF_HDROP` + "Preferred DropEffect", que diz se é copiar ou recortar)
 //! os diálogos do próprio sistema para escolher pasta e salvar arquivo, o atalho no Menu Iniciar
 //! e o arrasto de arquivos para outros programas.
-use super::{ClipboardFiles, DialogOutcome, DialogPurpose};
+use super::{ClipboardFiles, DialogKind, DialogOutcome, DialogPurpose};
 use ::windows::core::{Interface, Result as ComResult, HSTRING};
 use ::windows::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use ::windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -15,7 +15,7 @@ use ::windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use ::windows::Win32::UI::Shell::{
     BHID_DataObject, DefSubclassProc, FileOpenDialog, FileSaveDialog, IFileDialog, ILCreateFromPathW, ILFree,
     IShellItem, IShellLinkW, SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
-    SetWindowSubclass, ShellLink, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    SetWindowSubclass, ShellLink, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use ::windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE,
@@ -180,16 +180,18 @@ impl Drop for Com {
     }
 }
 
-/// Monta o diálogo do sistema (o mesmo do Explorador): escolher uma pasta a partir de `start`,
-/// ou salvar um arquivo com `start` como nome sugerido.
-fn build_dialog(title: &str, start: &Path, save: bool) -> ComResult<IFileDialog> {
+/// Diálogo do Explorador para escolher uma pasta, abrir ou salvar um arquivo.
+fn build_dialog(title: &str, start: &Path, kind: DialogKind) -> ComResult<IFileDialog> {
     unsafe {
+        let save = kind == DialogKind::SaveFile;
         let class = if save { &FileSaveDialog } else { &FileOpenDialog };
         let dialog: IFileDialog = CoCreateInstance(class, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetTitle(&HSTRING::from(title))?;
         let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
-        if !save {
-            options |= FOS_PICKFOLDERS;
+        match kind {
+            DialogKind::Folder => options |= FOS_PICKFOLDERS,
+            DialogKind::OpenFile => options |= FOS_FILEMUSTEXIST,
+            DialogKind::SaveFile => {}
         }
         dialog.SetOptions(options)?;
         let folder = if save { start.parent() } else { Some(start) };
@@ -228,8 +230,8 @@ fn app_window() -> Option<HWND> {
 }
 
 /// Mostra o diálogo e espera a resposta. `Ok(None)`: a pessoa cancelou.
-fn show_dialog(title: &str, start: &Path, save: bool) -> ComResult<Option<PathBuf>> {
-    let dialog = build_dialog(title, start, save)?;
+fn show_dialog(title: &str, start: &Path, kind: DialogKind) -> ComResult<Option<PathBuf>> {
+    let dialog = build_dialog(title, start, kind)?;
     match unsafe { dialog.Show(app_window()) } {
         Err(err) if err.code() == ERROR_CANCELLED.to_hresult() => Ok(None),
         shown => shown.and_then(|()| dialog_result(&dialog)).map(Some),
@@ -244,10 +246,10 @@ pub(super) fn run_dialog(
     title: String,
     start: PathBuf,
     purpose: DialogPurpose,
-    save: bool,
+    kind: DialogKind,
 ) {
     std::thread::spawn(move || {
-        let shown = Com::init().and_then(|_com| show_dialog(&title, &start, save).ok());
+        let shown = Com::init().and_then(|_com| show_dialog(&title, &start, kind).ok());
         let outcome = match shown {
             Some(Some(path)) => DialogOutcome::Picked(purpose, path),
             Some(None) => DialogOutcome::Cancelled,
@@ -382,7 +384,7 @@ mod tests {
 
         let title = format!("GT Files teste {}", std::process::id());
         let (tx, rx) = mpsc::channel();
-        run_dialog(tx, eframe::egui::Context::default(), title.clone(), std::env::temp_dir(), DialogPurpose::CopyTo(Vec::new()), false);
+        run_dialog(tx, eframe::egui::Context::default(), title.clone(), std::env::temp_dir(), DialogPurpose::CopyTo(Vec::new()), DialogKind::Folder);
         let mut seen = false;
         for _ in 0..100 {
             std::thread::sleep(Duration::from_millis(100));
@@ -407,14 +409,18 @@ mod tests {
     fn system_dialogs_and_shortcut_are_built() {
         let _com = Com::init().expect("COM");
         let temp = std::env::temp_dir();
-        let pick = build_dialog("Escolha a pasta", &temp, false).unwrap();
+        let pick = build_dialog("Escolha a pasta", &temp, DialogKind::Folder).unwrap();
         unsafe {
             assert!(pick.GetOptions().unwrap().contains(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM));
             let folder = pick.GetFolder().unwrap().GetDisplayName(SIGDN_FILESYSPATH).unwrap();
             assert_eq!(std::fs::canonicalize(OsString::from_wide(folder.as_wide())).unwrap(), std::fs::canonicalize(&temp).unwrap());
             CoTaskMemFree(Some(folder.0 as *const c_void));
 
-            let save = build_dialog("Salvar", &temp.join("lista.txt"), true).unwrap();
+            let open = build_dialog("Abrir", &temp, DialogKind::OpenFile).unwrap();
+            assert!(open.GetOptions().unwrap().contains(FOS_FILEMUSTEXIST));
+            assert!(!open.GetOptions().unwrap().contains(FOS_PICKFOLDERS));
+
+            let save = build_dialog("Salvar", &temp.join("lista.txt"), DialogKind::SaveFile).unwrap();
             let name = save.GetFileName().unwrap();
             assert_eq!(name.to_string().unwrap(), "lista.txt");
             CoTaskMemFree(Some(name.0 as *const c_void));
@@ -431,6 +437,6 @@ mod tests {
         assert_ne!(std::fs::metadata(&link).unwrap().modified().unwrap(), written);
         std::fs::remove_file(&link).unwrap();
         // Uma pasta inicial que não existe não impede o diálogo.
-        build_dialog("Escolha a pasta", Path::new(r"C:\gt-nao-existe\x"), false).unwrap();
+        build_dialog("Escolha a pasta", Path::new(r"C:\gt-nao-existe\x"), DialogKind::Folder).unwrap();
     }
 }

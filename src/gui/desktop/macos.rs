@@ -1,5 +1,5 @@
 //! Integração com o Finder e os painéis de arquivo do AppKit.
-use super::{ClipboardFiles, DialogOutcome, DialogPurpose};
+use super::{ClipboardFiles, DialogKind, DialogOutcome, DialogPurpose};
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::runtime::ProtocolObject;
@@ -100,14 +100,14 @@ pub(super) fn run_dialog(
     title: String,
     start: PathBuf,
     purpose: DialogPurpose,
-    save: bool,
+    kind: DialogKind,
 ) {
     let Some(mtm) = MainThreadMarker::new() else {
         let _ = tx.send(DialogOutcome::Unavailable(purpose, start));
         ctx.request_repaint();
         return;
     };
-    let panel = if save {
+    let panel = if kind == DialogKind::SaveFile {
         let panel = NSSavePanel::savePanel(mtm);
         if let Some(name) = start.file_name().and_then(|name| name.to_str()) {
             panel.setNameFieldStringValue(&NSString::from_str(name));
@@ -115,14 +115,14 @@ pub(super) fn run_dialog(
         panel
     } else {
         let panel = NSOpenPanel::openPanel(mtm);
-        panel.setCanChooseFiles(false);
-        panel.setCanChooseDirectories(true);
+        panel.setCanChooseFiles(kind == DialogKind::OpenFile);
+        panel.setCanChooseDirectories(kind == DialogKind::Folder);
         panel.setAllowsMultipleSelection(false);
         panel.into_super()
     };
     panel.setMessage(Some(&NSString::from_str(&title)));
     panel.setCanCreateDirectories(true);
-    let directory = if save {
+    let directory = if kind == DialogKind::SaveFile {
         start.parent()
     } else {
         Some(start.as_path())
