@@ -101,18 +101,20 @@ impl SevenZipJob {
         let mut child = cmd.spawn().map_err(|e| {
             io::Error::new(
                 e.kind(),
-                tf!("Não foi possível iniciar o 7-Zip ({}): {e}", "Could not start 7-Zip ({}): {e}", self.executable.display()),
+                tf!(
+                    "Não foi possível iniciar o 7-Zip ({}): {e}",
+                    "Could not start 7-Zip ({}): {e}",
+                    self.executable.display()
+                ),
             )
         })?;
 
         let mut stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let stderr_thread = std::thread::spawn(move || {
-            let mut s = String::new();
             if let Some(mut se) = stderr {
-                let _ = se.read_to_string(&mut s);
+                let _ = io::copy(&mut se, &mut io::sink());
             }
-            s
         });
 
         // Parse 7-Zip `-bsp1` progress updates (`  42%`) if callback provided.
@@ -133,15 +135,10 @@ impl SevenZipJob {
                             accum.push_str(&String::from_utf8_lossy(&buf[..n]));
                             while let Some(pct_idx) = accum.find('%') {
                                 let prefix = accum[..pct_idx].trim_end();
-                                let digits: String = prefix
-                                    .chars()
-                                    .rev()
-                                    .take_while(|c| c.is_ascii_digit())
-                                    .collect::<String>()
-                                    .chars()
-                                    .rev()
-                                    .collect();
-                                if let Ok(val) = digits.parse::<u8>() {
+                                let start = prefix
+                                    .rfind(|c: char| !c.is_ascii_digit())
+                                    .map_or(0, |i| i + 1);
+                                if let Ok(val) = prefix[start..].parse::<u8>() {
                                     cb(val.min(100));
                                 }
                                 accum.drain(..=pct_idx);
@@ -232,11 +229,20 @@ impl SevenZipIntegration {
         if !Self::is_archive(&archive) || meta.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                t!("Selecione um arquivo compactado compatível com o 7-Zip.", "Select a compressed file supported by 7-Zip."),
+                t!(
+                    "Selecione um arquivo compactado compatível com o 7-Zip.",
+                    "Select a compressed file supported by 7-Zip."
+                ),
             ));
         }
         let parent = archive.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, t!("Pasta pai do arquivo inválida.", "Invalid parent folder for the file."))
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                t!(
+                    "Pasta pai do arquivo inválida.",
+                    "Invalid parent folder for the file."
+                ),
+            )
         })?;
         let destination = if named_folder {
             parent.join(Self::archive_folder_name(&archive))
@@ -248,14 +254,18 @@ impl SevenZipIntegration {
             if dest_meta.file_type().is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    t!("A pasta de destino é um link simbólico. Escolha uma pasta normal para extrair.", "The destination folder is a symbolic link. Choose a regular folder to extract to."),
+                    t!(
+                        "A pasta de destino é um link simbólico. Escolha uma pasta normal para extrair.",
+                        "The destination folder is a symbolic link. Choose a regular folder to extract to."
+                    ),
                 ));
             }
             if !dest_meta.is_dir() {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     tf!(
-                        "Já existe um arquivo com o nome da pasta de destino: {}", "A file with the destination folder's name already exists: {}",
+                        "Já existe um arquivo com o nome da pasta de destino: {}",
+                        "A file with the destination folder's name already exists: {}",
                         destination.display()
                     ),
                 ));
@@ -302,10 +312,13 @@ impl SevenZipIntegration {
 
         let destination = if let Some(ref custom) = options.archive_name {
             let trimmed = custom.trim();
-            if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\0') {
+            if !crate::core::paths::is_valid_entry_name(trimmed) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    t!("Nome de arquivo compactado inválido.", "Invalid archive file name."),
+                    t!(
+                        "Nome de arquivo compactado inválido.",
+                        "Invalid archive file name."
+                    ),
                 ));
             }
             let ext = options.format.extension();

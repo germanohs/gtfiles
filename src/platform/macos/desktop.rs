@@ -1,5 +1,4 @@
 //! Integração com os aplicativos e o Terminal do macOS.
-pub use super::storage::list_mounted_volumes;
 use crate::i18n::{Lang, from_locale};
 use crate::platform::types::InstalledApp;
 use objc2_foundation::NSLocale;

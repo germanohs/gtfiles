@@ -46,14 +46,15 @@ impl TypeAhead {
         self.buffer.clear();
         self.last = None;
     }
-
-    pub fn is_active(&self, now: Instant) -> bool {
-        !self.buffer.is_empty() && self.last.is_some_and(|t| now.duration_since(t) <= RESET)
-    }
 }
 
 /// Procura a linha para a sequência `buffer` (já normalizada).
-fn find<'a>(buffer: &str, rows: usize, cursor: Option<usize>, name: impl Fn(usize) -> &'a str) -> Option<usize> {
+fn find<'a>(
+    buffer: &str,
+    rows: usize,
+    cursor: Option<usize>,
+    name: impl Fn(usize) -> &'a str,
+) -> Option<usize> {
     let mut chars = buffer.chars();
     let first = chars.next()?;
     let repeated = buffer.chars().count() > 1 && chars.all(|c| c == first);
@@ -138,7 +139,14 @@ impl Iterator for Fold {
 mod tests {
     use super::*;
 
-    const NAMES: [&str; 6] = ["assets", "Área de trabalho", "build.rs", "Cargo.lock", "Cargo.toml", "çedilha"];
+    const NAMES: [&str; 6] = [
+        "assets",
+        "Área de trabalho",
+        "build.rs",
+        "Cargo.lock",
+        "Cargo.toml",
+        "çedilha",
+    ];
 
     fn typed(ta: &mut TypeAhead, s: &str, t: Instant, cursor: Option<usize>) -> Option<usize> {
         ta.push(s, t, NAMES.len(), cursor, |r| NAMES[r])
@@ -176,7 +184,10 @@ mod tests {
         let mut ta = TypeAhead::default();
         let t = Instant::now();
         assert_eq!(typed(&mut ta, "c", t, None), Some(3));
-        assert_eq!(typed(&mut ta, "b", t + RESET + Duration::from_millis(50), Some(3)), Some(2));
+        assert_eq!(
+            typed(&mut ta, "b", t + RESET + Duration::from_millis(50), Some(3)),
+            Some(2)
+        );
     }
 
     #[test]

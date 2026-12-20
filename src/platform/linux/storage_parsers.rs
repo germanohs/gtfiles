@@ -1,5 +1,5 @@
-use crate::platform::types::StorageVolume;
 use crate::core::models::format_size;
+use crate::platform::types::StorageVolume;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -172,17 +172,7 @@ fn collect_lsblk_device(
             .collect()
     };
 
-    if all_mounts.iter().any(|m| {
-        m == "/"
-            || m == "/boot"
-            || m == "/boot/efi"
-            || m == "/efi"
-            || m == "[SWAP]"
-            || m.starts_with("/var/")
-            || m.starts_with("/snap/")
-            || m.starts_with("/home")
-            || m.starts_with("/tmp")
-    }) {
+    if all_mounts.iter().any(|m| hidden_mount(m)) {
         return;
     }
 
@@ -235,14 +225,6 @@ fn collect_lsblk_device(
         (_, _, true) => best_label.clone(),
     };
 
-    let icon_name = if is_encrypted && mount_point.is_none() {
-        "drive-harddisk-encrypted-symbolic"
-    } else if is_removable {
-        "drive-removable-media-symbolic"
-    } else {
-        "drive-harddisk-symbolic"
-    };
-
     let parent_disk = current_disk
         .or(dev.pkname.as_deref())
         .filter(|p| !p.is_empty())
@@ -250,8 +232,16 @@ fn collect_lsblk_device(
 
     let status_line = match (&mount_point, is_encrypted) {
         (Some(mp), _) => tf!("Montado em: {}", "Mounted at: {}", mp.display()),
-        (None, true) => t!("Volume criptografado (LUKS) — clique para desbloquear e montar", "Encrypted volume (LUKS) — click to unlock and mount").into(),
-        (None, false) => t!("Não montado — clique para montar", "Not mounted — click to mount").into(),
+        (None, true) => t!(
+            "Volume criptografado (LUKS) — clique para desbloquear e montar",
+            "Encrypted volume (LUKS) — click to unlock and mount"
+        )
+        .into(),
+        (None, false) => t!(
+            "Não montado — clique para montar",
+            "Not mounted — click to mount"
+        )
+        .into(),
     };
     let kind_line = if is_removable {
         t!("Dispositivo removível / USB", "Removable device / USB")
@@ -260,12 +250,14 @@ fn collect_lsblk_device(
     };
     let tooltip = if size_txt.is_empty() {
         tf!(
-            "{best_label}\n{kind_line} · {fstype}\nDispositivo: {}\n{status_line}", "{best_label}\n{kind_line} · {fstype}\nDevice: {}\n{status_line}",
+            "{best_label}\n{kind_line} · {fstype}\nDispositivo: {}\n{status_line}",
+            "{best_label}\n{kind_line} · {fstype}\nDevice: {}\n{status_line}",
             dev_path.display()
         )
     } else {
         tf!(
-            "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDispositivo: {}\n{status_line}", "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDevice: {}\n{status_line}",
+            "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDispositivo: {}\n{status_line}",
+            "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDevice: {}\n{status_line}",
             dev_path.display()
         )
     };
@@ -282,7 +274,6 @@ fn collect_lsblk_device(
         is_system_root: false,
         is_encrypted,
         tooltip,
-        icon_name: icon_name.to_string(),
     });
 }
 
@@ -321,4 +312,22 @@ pub fn parse_udisks_unlock_output(stdout: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+pub(super) fn hidden_mount(path: &str) -> bool {
+    matches!(path, "/" | "/boot" | "/boot/efi" | "/efi" | "[SWAP]")
+        || path.starts_with("/var/")
+        || path.starts_with("/snap/")
+        || path.starts_with("/home")
+        || path.starts_with("/tmp")
+}
+
+pub(super) fn unescape_mount_path(raw: &str) -> String {
+    if !raw.contains('\\') {
+        return raw.to_owned();
+    }
+    raw.replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\")
 }

@@ -6,6 +6,7 @@ mod schedule;
 pub use schedule::{Frequency, Schedule};
 
 use crate::core::operation_progress::CancelToken;
+use crate::core::paths::is_valid_entry_name;
 use crate::platform::{paths, tools};
 use process::Runner;
 use serde::{Deserialize, Serialize};
@@ -107,10 +108,6 @@ fn managed_config() -> PathBuf {
     private_dir().join("rclone.conf")
 }
 
-fn valid_component(name: &str) -> bool {
-    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', '\0'])
-}
-
 fn valid_remote(name: &str) -> bool {
     !name.trim().is_empty()
         && !name.starts_with(['-', ' '])
@@ -122,7 +119,7 @@ fn valid_remote(name: &str) -> bool {
 
 fn valid_item(path: &str) -> bool {
     matches!(path.split('/').next(), Some("Atual" | "Historico"))
-        && path.split('/').all(valid_component)
+        && path.split('/').all(is_valid_entry_name)
 }
 
 fn remotes(json: &[u8]) -> io::Result<Vec<Remote>> {
@@ -327,7 +324,7 @@ impl Runner<'_> {
         )?;
         let mut entries: Vec<Entry> = serde_json::from_slice(&json)?;
         entries.retain(|e| {
-            valid_component(&e.name) && (!path.is_empty() || (e.is_dir && valid_item(&e.name)))
+            is_valid_entry_name(&e.name) && (!path.is_empty() || (e.is_dir && valid_item(&e.name)))
         });
         entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
         if path == "Historico" {
@@ -511,7 +508,7 @@ fn prepare(paths: &[PathBuf], protected: &[PathBuf]) -> io::Result<Vec<(PathBuf,
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .filter(|s| valid_component(s))
+            .filter(|s| is_valid_entry_name(s))
             .ok_or_else(invalid)?;
         let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
         let hash = u64::from_be_bytes(digest[..8].try_into().unwrap());

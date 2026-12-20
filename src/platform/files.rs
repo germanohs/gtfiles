@@ -1,13 +1,14 @@
 //! Regras de cópia e renomeação compartilhadas pelos sistemas de arquivos.
 use super::copier::{NativeCopier, rename_noreplace};
 use super::fs_ops::same_path;
+use crate::core::file_snapshot::{EntryKind, ScanEntry};
 #[cfg(not(target_os = "macos"))]
 use crate::core::{
     file_snapshot::FileSnapshot,
     operation_progress::CancelToken,
     paths::{is_filesystem_root, normalize_lexical, validate_operation_paths},
 };
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -116,6 +117,47 @@ pub(super) fn copy_buffered(
         dst.write_all(&buffer[..n])?;
         remaining -= n as u64;
         on_written(n as u64)?;
+    }
+    Ok(())
+}
+
+pub fn atomic_replace(tmp_path: &Path, target_path: &Path) -> io::Result<()> {
+    fs::rename(tmp_path, target_path)
+}
+
+pub fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
+/// Lista nome, tipo e retrato de cada item, sem seguir links. `each` devolve `false` para parar.
+/// Um erro ao ler a própria pasta no meio da listagem chega a `each` como `Err`.
+pub fn scan_dir_plain(
+    dir: &Path,
+    each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool,
+) -> io::Result<()> {
+    use super::fs_ops::{check_exact_path, file_snapshot_from_metadata};
+    for entry in fs::read_dir(dir)? {
+        let entry = entry.map(|e| {
+            let name = e.file_name();
+            let info = check_exact_path(Path::new(&name))
+                .and_then(|_| e.metadata())
+                .map(|meta| {
+                    let kind = if is_link_or_reparse(&meta) {
+                        EntryKind::Link
+                    } else if meta.is_dir() {
+                        EntryKind::Directory
+                    } else if meta.is_file() {
+                        EntryKind::File
+                    } else {
+                        EntryKind::Other
+                    };
+                    (kind, file_snapshot_from_metadata(dir, &meta))
+                });
+            ScanEntry { name, info }
+        });
+        if !each(entry) {
+            break;
+        }
     }
     Ok(())
 }

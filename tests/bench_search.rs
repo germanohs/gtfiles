@@ -5,9 +5,9 @@
 //!   cargo test --release --test bench_search -- --ignored --nocapture
 //!
 //! A pasta só é lida. A primeira rodada aquece o cache de leitura e não entra na mediana.
-use gt_files::operation_progress::CancelToken;
-use gt_files::search_query::{ContentEncoding, ContentSearchMode, SearchRequest};
-use gt_files::search_service::FileSearchService;
+use gt_files::app::search_service::FileSearchService;
+use gt_files::core::operation_progress::CancelToken;
+use gt_files::core::search_query::{ContentEncoding, ContentSearchMode, SearchRequest};
 use std::path::PathBuf;
 
 fn flag(name: &str) -> bool {
@@ -75,7 +75,7 @@ fn bench_content_search() {
 #[test]
 #[ignore]
 fn bench_worker_only() {
-    use gt_files::find_text_worker::FindTextContentWorker;
+    use gt_files::app::find_text_worker::FindTextContentWorker;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::time::Instant;
 
@@ -108,15 +108,24 @@ fn bench_worker_only() {
             for _ in 0..workers {
                 scope.spawn(|| {
                     let cancel = CancelToken::new();
-                    let mut worker =
-                        FindTextContentWorker::with_options(&text, flag("GT_BENCH_CASE"), false, encoding).unwrap();
+                    let mut worker = FindTextContentWorker::with_options(
+                        &text,
+                        flag("GT_BENCH_CASE"),
+                        false,
+                        encoding,
+                    )
+                    .unwrap();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(path) = files.get(i) else { break };
                         match worker.search_file(path, &cancel) {
-                            Ok(sum) if sum.matching_lines > 0 => drop(hits.fetch_add(1, Ordering::Relaxed)),
+                            Ok(sum) if sum.matching_lines > 0 => {
+                                hits.fetch_add(1, Ordering::Relaxed);
+                            }
                             Ok(_) => {}
-                            Err(_) => drop(skipped.fetch_add(1, Ordering::Relaxed)),
+                            Err(_) => {
+                                skipped.fetch_add(1, Ordering::Relaxed);
+                            }
                         }
                     }
                 });
@@ -134,5 +143,10 @@ fn bench_worker_only() {
         }
     }
     times.sort_by(f64::total_cmp);
-    println!("mediana_ms {:.1}\tmin_ms {:.1}\tmax_ms {:.1}", times[times.len() / 2], times[0], times[times.len() - 1]);
+    println!(
+        "mediana_ms {:.1}\tmin_ms {:.1}\tmax_ms {:.1}",
+        times[times.len() / 2],
+        times[0],
+        times[times.len() - 1]
+    );
 }

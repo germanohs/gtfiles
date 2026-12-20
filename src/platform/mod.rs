@@ -1,5 +1,5 @@
 mod files;
-pub mod parsers;
+pub mod paths;
 #[cfg(not(target_os = "linux"))]
 pub mod samba_unavailable;
 pub mod tools;
@@ -23,4 +23,4 @@ pub mod windows;
 #[cfg(windows)]
 use windows as native;
 
-pub use native::{copier, desktop, elevation, fs_ops, network, paths, samba, storage};
+pub use native::{copier, desktop, elevation, fs_ops, network, samba, storage};

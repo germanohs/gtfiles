@@ -4,12 +4,11 @@ mod setup;
 use super::app::{GtApp, ToastKind};
 use super::desktop::{DialogPurpose, NativeDialogs};
 use super::pages::Page;
-use super::windows::{fmt_eta, fmt_rate};
 use crate::app::drive::{
     self, Entry, Frequency, Job, Kind, Login, Outcome, Progress, Remote, Schedule, Space, Stats,
 };
 use crate::core::{
-    models::{folder_display_name, format_size},
+    models::{fmt_eta, fmt_rate, folder_display_name, format_size},
     operation_progress::CancelToken,
 };
 use crate::fluent::*;
@@ -800,7 +799,7 @@ impl GtApp {
             drive.initialized = true;
             drive.start(Job::Discover);
         }
-        let current = &self.ctrl.state.current_path;
+        let current = &self.ctrl.state.active_tab().current_path;
         page(ui, "Google Drive", |ui| {
             drive.status_ui(ui);
             if drive.busy() {

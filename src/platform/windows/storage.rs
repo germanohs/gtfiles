@@ -1,12 +1,12 @@
+use crate::core::models::format_size;
 use crate::platform::types::StorageVolume;
 use crate::platform::windows::fs_ops::to_wide_null;
-use crate::core::models::format_size;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW, GetDriveTypeW,
+    GetLogicalDrives, GetVolumeInformationW, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
@@ -58,7 +58,9 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
 
         let label = if got_info != 0 {
             let len = vol_name.iter().position(|&c| c == 0).unwrap_or(0);
-            String::from_utf16_lossy(&vol_name[..len]).trim().to_string()
+            String::from_utf16_lossy(&vol_name[..len])
+                .trim()
+                .to_string()
         } else {
             String::new()
         };
@@ -84,7 +86,10 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
         let is_system_root = format!("{letter}:") == sys_drive;
         let short_label = if label.is_empty() {
             match drive_type {
-                DRIVE_REMOVABLE => tf!("Unidade removível ({letter}:)", "Removable drive ({letter}:)"),
+                DRIVE_REMOVABLE => tf!(
+                    "Unidade removível ({letter}:)",
+                    "Removable drive ({letter}:)"
+                ),
                 DRIVE_CDROM => tf!("Unidade óptica ({letter}:)", "Optical drive ({letter}:)"),
                 DRIVE_RAMDISK => format!("RAM Disk ({letter}:)"),
                 DRIVE_FIXED => tf!("Disco local ({letter}:)", "Local disk ({letter}:)"),
@@ -106,10 +111,19 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
         };
 
         let tooltip = tf!(
-            "{short_label}\nSistema de arquivos: {}\nCapacidade: {} · Livre: {}", "{short_label}\nFile system: {}\nCapacity: {} · Free: {}",
+            "{short_label}\nSistema de arquivos: {}\nCapacidade: {} · Livre: {}",
+            "{short_label}\nFile system: {}\nCapacity: {} · Free: {}",
             if fs_type.is_empty() { "—" } else { &fs_type },
-            if total_bytes > 0 { format_size(total_bytes) } else { "—".into() },
-            if total_bytes > 0 { format_size(free_bytes) } else { "—".into() },
+            if total_bytes > 0 {
+                format_size(total_bytes)
+            } else {
+                "—".into()
+            },
+            if total_bytes > 0 {
+                format_size(free_bytes)
+            } else {
+                "—".into()
+            },
         );
 
         volumes.push(StorageVolume {
@@ -124,11 +138,6 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
             is_system_root,
             is_encrypted: false,
             tooltip,
-            icon_name: if is_removable {
-                "drive-removable-media-symbolic".to_string()
-            } else {
-                "drive-harddisk-symbolic".to_string()
-            },
         });
     }
 
@@ -147,19 +156,25 @@ pub fn mount_block_device(device_path: &Path) -> Result<PathBuf, String> {
     if device_path.is_dir() {
         Ok(device_path.to_path_buf())
     } else {
-        Err(t!("No Windows as unidades locais são montadas automaticamente pelo sistema.", "On Windows, local drives are mounted automatically by the system.").to_string())
+        Err(t!(
+            "No Windows as unidades locais são montadas automaticamente pelo sistema.",
+            "On Windows, local drives are mounted automatically by the system."
+        )
+        .to_string())
     }
 }
 
 pub fn unlock_and_mount_luks(_device_path: &Path, _passphrase: &str) -> Result<PathBuf, String> {
-    Err(t!("Volumes LUKS são suportados no Linux; no Windows use o desbloqueio BitLocker do sistema.", "LUKS volumes are supported on Linux; on Windows use the system's BitLocker unlock.").to_string())
+    Err(t!(
+        "Volumes LUKS são suportados no Linux; no Windows use o desbloqueio BitLocker do sistema.",
+        "LUKS volumes are supported on Linux; on Windows use the system's BitLocker unlock."
+    )
+    .to_string())
 }
 
 pub fn unmount_block_device(device_path: &Path) -> Result<(), String> {
     eject_block_device(device_path, None)
 }
-
-pub use eject_block_device as eject_drive;
 
 pub fn eject_block_device(device_path: &Path, _parent_disk: Option<&Path>) -> Result<(), String> {
     let dev_wide = to_wide_null(device_path.as_os_str());
@@ -176,7 +191,8 @@ pub fn eject_block_device(device_path: &Path, _parent_disk: Option<&Path>) -> Re
     };
     if handle == INVALID_HANDLE_VALUE {
         return Err(tf!(
-            "Não foi possível abrir a unidade {} para ejeção segura.", "Could not open the drive {} for safe ejection.",
+            "Não foi possível abrir a unidade {} para ejeção segura.",
+            "Could not open the drive {} for safe ejection.",
             device_path.display()
         ));
     }
@@ -231,7 +247,11 @@ pub fn eject_block_device(device_path: &Path, _parent_disk: Option<&Path>) -> Re
         return Err(t!("A unidade está em uso por outro processo. Feche os arquivos abertos e tente novamente.", "The drive is in use by another process. Close the open files and try again.").to_string());
     }
     if dismounted == 0 && ejected == 0 {
-        return Err(t!("Não foi possível ejetar a unidade com segurança.", "Could not eject the drive safely.").to_string());
+        return Err(t!(
+            "Não foi possível ejetar a unidade com segurança.",
+            "Could not eject the drive safely."
+        )
+        .to_string());
     }
     Ok(())
 }
@@ -244,10 +264,22 @@ mod tests {
     fn system_drive_comes_first_with_size_and_file_system() {
         let volumes = list_storage_volumes();
         for v in &volumes {
-            println!("{:?}", (&v.display_name, &v.mount_point, &v.fs_type, v.size_bytes, v.is_removable));
+            println!(
+                "{:?}",
+                (
+                    &v.display_name,
+                    &v.mount_point,
+                    &v.fs_type,
+                    v.size_bytes,
+                    v.is_removable
+                )
+            );
         }
         for share in crate::platform::windows::network::list_mounted_network_shares() {
-            println!("rede: {:?}", (&share.display_name, &share.mount_point, &share.source));
+            println!(
+                "rede: {:?}",
+                (&share.display_name, &share.mount_point, &share.source)
+            );
         }
         let first = volumes.first().expect("pelo menos o disco do sistema");
         assert!(first.is_system_root && first.size_bytes > 0 && !first.fs_type.is_empty());

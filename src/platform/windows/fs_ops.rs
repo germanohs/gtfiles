@@ -1,6 +1,8 @@
 use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
 use crate::core::paths::normalize_lexical;
-pub use crate::platform::files::safe_rename;
+use crate::platform::files::scan_dir_plain;
+pub use crate::platform::files::{atomic_replace, is_link_or_reparse, safe_rename};
+pub use crate::platform::types::DiskSpace;
 use crate::platform::windows::copier::on_local_disk;
 use crate::platform::windows::nt;
 use std::ffi::{OsStr, OsString, c_void};
@@ -13,12 +15,11 @@ use std::path::Path;
 #[cfg(test)]
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
-    FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetDiskFreeSpaceExW,
-    GetFileInformationByHandle, GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION,
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, SYNCHRONIZE,
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
+    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
+    GetDiskFreeSpaceExW, GetFileInformationByHandle, GetFileInformationByHandleEx, SYNCHRONIZE,
 };
 
 pub(crate) fn to_wide_null(s: &OsStr) -> Vec<u16> {
@@ -30,9 +31,10 @@ pub(crate) fn to_wide_null(s: &OsStr) -> Vec<u16> {
 pub(crate) fn to_wide_long_path(path: &Path) -> Vec<u16> {
     const SEP: u16 = b'\\' as u16;
     const VERBATIM: [u16; 4] = [SEP, SEP, b'?' as u16, SEP];
-    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     if wide.starts_with(&VERBATIM) || wide.len() < 240 {
-        return to_wide_null(path.as_os_str());
+        wide.push(0);
+        return wide;
     }
     let mut out: Vec<u16> = VERBATIM.to_vec();
     let rest = if wide.starts_with(&[SEP, SEP]) {
@@ -41,7 +43,10 @@ pub(crate) fn to_wide_long_path(path: &Path) -> Vec<u16> {
     } else {
         &wide[..]
     };
-    out.extend(rest.iter().map(|&unit| if unit == b'/' as u16 { SEP } else { unit }));
+    out.extend(
+        rest.iter()
+            .map(|&unit| if unit == b'/' as u16 { SEP } else { unit }),
+    );
     out.push(0);
     out
 }
@@ -78,7 +83,10 @@ pub(crate) fn windows_filetime_to_unix(ft: u64) -> (i64, i64) {
     // Com sinal: uma data anterior a 1970 fica negativa em vez de virar 1970.
     const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
     let ticks = (ft as i64).saturating_sub(EPOCH_DIFF_100NS);
-    (ticks.div_euclid(10_000_000), ticks.rem_euclid(10_000_000) * 100)
+    (
+        ticks.div_euclid(10_000_000),
+        ticks.rem_euclid(10_000_000) * 100,
+    )
 }
 
 fn inexact_name_error() -> io::Error {
@@ -91,18 +99,15 @@ fn inexact_name_error() -> io::Error {
     )
 }
 
-fn ends_in_dot_or_space(name: &[u16]) -> bool {
-    matches!(name.last(), Some(0x2E | 0x20))
+// O Windows pode remover o ponto ou espaço final e atuar sobre o vizinho de mesmo nome.
+fn inexact_suffix(last: Option<u16>) -> bool {
+    matches!(last, Some(0x2E | 0x20))
 }
 
-/// Recusa um caminho com algum nome terminado em ponto ou espaço. As chamadas comuns do Windows
-/// tiram esse final e agem sobre o item vizinho (`a.` vira `a`), enquanto as chamadas por
-/// identificador usam o nome exato: misturar as duas apagaria ou copiaria o item errado.
-// shortcut: recusa esses nomes; para tratá-los, todo caminho teria de ir ao Windows na forma `\\?\`.
 pub fn check_exact_path(path: &Path) -> io::Result<()> {
     for part in path.components() {
         if let std::path::Component::Normal(name) = part
-            && ends_in_dot_or_space(&name.encode_wide().collect::<Vec<u16>>())
+            && inexact_suffix(name.encode_wide().last())
         {
             return Err(inexact_name_error());
         }
@@ -112,13 +117,9 @@ pub fn check_exact_path(path: &Path) -> io::Result<()> {
 
 /// Sem identificador de arquivo (`dev` = `ino` = 0): no Windows ele só existe com o arquivo
 /// aberto, e abrir cada arquivo da varredura custaria mais que a própria cópia. Quem precisa do
-/// identificador usa `file_snapshot_from_open_file` ou `same_path`.
+/// identificador usa `file_snapshot_with_id` ou `same_path`.
 pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSnapshot {
     snapshot(meta, (0, 0))
-}
-
-pub fn file_snapshot_from_open_file(file: &File, meta: &fs::Metadata) -> FileSnapshot {
-    snapshot(meta, file_id_for_handle(file).unwrap_or_default())
 }
 
 fn snapshot(meta: &fs::Metadata, (dev, ino): (u64, u64)) -> FileSnapshot {
@@ -155,15 +156,13 @@ pub fn same_path(left: &Path, right: &Path) -> bool {
     false
 }
 
-/// Troca o destino pelo temporário em uma operação só, como o `rename` do Linux.
-pub fn atomic_replace(tmp_path: &Path, target_path: &Path) -> io::Result<()> {
-    fs::rename(tmp_path, target_path)
-}
-
 /// O mesmo teste de `is_hidden_entry` para um item de listagem: no Windows a listagem já traz
 /// os atributos, então não custa outra consulta.
 pub fn is_hidden_dir_entry(entry: &fs::DirEntry) -> bool {
-    is_hidden_entry(&entry.file_name().to_string_lossy(), entry.metadata().ok().as_ref())
+    is_hidden_entry(
+        &entry.file_name().to_string_lossy(),
+        entry.metadata().ok().as_ref(),
+    )
 }
 
 pub fn is_hidden_entry(name: &str, meta: Option<&fs::Metadata>) -> bool {
@@ -175,15 +174,11 @@ pub fn is_hidden_entry(name: &str, meta: Option<&fs::Metadata>) -> bool {
     name.starts_with('.')
 }
 
-/// Link simbólico ou junção (pontos de nova análise que levam a outro lugar). Os outros pontos de
-/// nova análise, como os arquivos na nuvem do OneDrive, são arquivos e pastas comuns para o app.
-pub fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
-    meta.file_type().is_symlink()
-}
-
 /// Dá para gravar na pasta `dir`?
 pub fn dir_is_writable(dir: &Path) -> bool {
-    !fs::metadata(dir).map(|m| m.permissions().readonly()).unwrap_or(true)
+    !fs::metadata(dir)
+        .map(|m| m.permissions().readonly())
+        .unwrap_or(true)
 }
 
 /// `source` e `target` estão no mesmo sistema de arquivos? Vale a unidade (a letra ou o
@@ -208,12 +203,19 @@ fn attribute_names(attributes: u32) -> String {
     .filter(|(bit, _)| attributes & bit != 0)
     .map(|(_, name)| name)
     .collect();
-    if names.is_empty() { "Normal".to_string() } else { names.join(", ") }
+    if names.is_empty() {
+        "Normal".to_string()
+    } else {
+        names.join(", ")
+    }
 }
 
 /// Linhas da janela de propriedades próprias deste sistema: os atributos do arquivo.
 pub fn extra_properties(meta: &fs::Metadata, _is_directory: bool) -> Vec<(String, String)> {
-    vec![(t!("Atributos", "Attributes").to_string(), attribute_names(meta.file_attributes()))]
+    vec![(
+        t!("Atributos", "Attributes").to_string(),
+        attribute_names(meta.file_attributes()),
+    )]
 }
 
 pub fn file_mode(meta: &fs::Metadata) -> u32 {
@@ -260,26 +262,17 @@ pub fn is_btrfs(_path: &Path) -> bool {
     false
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DiskSpace {
-    pub total: u64,
-    pub free: u64,
-    pub available: u64,
-}
-
-impl DiskSpace {
-    pub fn used(&self) -> u64 {
-        self.total.saturating_sub(self.free)
-    }
-}
-
 pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
     let wide = to_wide_long_path(path);
     let (mut available, mut total, mut free) = (0u64, 0u64, 0u64);
     if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(DiskSpace { total, free, available })
+    Ok(DiskSpace {
+        total,
+        free,
+        available,
+    })
 }
 
 /// Retrato de um item selecionado pelo usuário, com o identificador do arquivo (uma abertura a
@@ -322,7 +315,12 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
     let mut class = FileIdBothDirectoryRestartInfo;
     loop {
         let ok = unsafe {
-            GetFileInformationByHandleEx(handle.as_raw_handle(), class, block.as_mut_ptr() as *mut c_void, BLOCK_BYTES as u32)
+            GetFileInformationByHandleEx(
+                handle.as_raw_handle(),
+                class,
+                block.as_mut_ptr() as *mut c_void,
+                BLOCK_BYTES as u32,
+            )
         };
         if ok == 0 {
             let err = io::Error::last_os_error();
@@ -331,20 +329,28 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
             }
             // Sistema de arquivos que não entrega a listagem com identificador (alguns de rede):
             // vale a listagem comum. Só na primeira chamada, antes de qualquer item ser entregue.
-            return if class == FileIdBothDirectoryRestartInfo { scan_dir_plain(dir, each) } else { Err(err) };
+            return if class == FileIdBothDirectoryRestartInfo {
+                scan_dir_plain(dir, each)
+            } else {
+                Err(err)
+            };
         }
         class = FileIdBothDirectoryInfo;
         let mut offset = 0usize;
         loop {
             // Um driver de sistema de arquivos com defeito não pode levar a leitura para fora do bloco.
-            let bad_listing = || io::Error::new(io::ErrorKind::InvalidData, "FILE_ID_BOTH_DIR_INFO");
-            if !offset.is_multiple_of(8) || offset + size_of::<FILE_ID_BOTH_DIR_INFO>() > BLOCK_BYTES {
+            let bad_listing =
+                || io::Error::new(io::ErrorKind::InvalidData, "FILE_ID_BOTH_DIR_INFO");
+            if !offset.is_multiple_of(8)
+                || offset + size_of::<FILE_ID_BOTH_DIR_INFO>() > BLOCK_BYTES
+            {
                 return Err(bad_listing());
             }
             // SAFETY: o registro inteiro está dentro do bloco e alinhado em 8 bytes (conferido
             // acima); o nome, que vem logo após o registro, é conferido antes de ser lido.
             let (next, entry) = unsafe {
-                let record = (block.as_ptr() as *const u8).add(offset) as *const FILE_ID_BOTH_DIR_INFO;
+                let record =
+                    (block.as_ptr() as *const u8).add(offset) as *const FILE_ID_BOTH_DIR_INFO;
                 let info = &*record;
                 if offset + NAME_OFFSET + info.FileNameLength as usize > BLOCK_BYTES {
                     return Err(bad_listing());
@@ -357,20 +363,28 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
                 let entry = (name != [dot] && name != [dot, dot]).then(|| {
                     let attrs = info.FileAttributes;
                     // Em um ponto de nova análise, `EaSize` traz a etiqueta dele.
-                    let kind = if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && info.EaSize & NAME_SURROGATE_BIT != 0 {
+                    let kind = if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                        && info.EaSize & NAME_SURROGATE_BIT != 0
+                    {
                         EntryKind::Link
                     } else if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
                         EntryKind::Directory
                     } else {
                         EntryKind::File
                     };
-                    let (mtime_sec, mtime_nsec) = windows_filetime_to_unix(info.LastWriteTime as u64);
-                    let (atime_sec, atime_nsec) = windows_filetime_to_unix(info.LastAccessTime as u64);
+                    let (mtime_sec, mtime_nsec) =
+                        windows_filetime_to_unix(info.LastWriteTime as u64);
+                    let (atime_sec, atime_nsec) =
+                        windows_filetime_to_unix(info.LastAccessTime as u64);
                     let id = info.FileId as u64;
                     let snapshot = FileSnapshot {
                         dev: 0,
                         // 0 = sem identificador: as conferências ficam com tamanho e data.
-                        ino: if with_ids && nt::known_file_id(id) { id } else { 0 },
+                        ino: if with_ids && nt::known_file_id(id) {
+                            id
+                        } else {
+                            0
+                        },
                         len: info.EndOfFile as u64,
                         mtime_sec,
                         mtime_nsec,
@@ -379,8 +393,15 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
                         mode: attrs,
                         read_only: attrs & FILE_ATTRIBUTE_READONLY != 0,
                     };
-                    let info = if ends_in_dot_or_space(name) { Err(inexact_name_error()) } else { Ok((kind, snapshot)) };
-                    ScanEntry { name: OsString::from_wide(name), info }
+                    let info = if inexact_suffix(name.last().copied()) {
+                        Err(inexact_name_error())
+                    } else {
+                        Ok((kind, snapshot))
+                    };
+                    ScanEntry {
+                        name: OsString::from_wide(name),
+                        info,
+                    }
                 });
                 (info.NextEntryOffset as usize, entry)
             };
@@ -395,29 +416,6 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
             offset += next;
         }
     }
-}
-
-/// A listagem comum, sem identificador de arquivo.
-fn scan_dir_plain(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry.map(|e| ScanEntry {
-            name: e.file_name(),
-            info: check_exact_path(Path::new(&e.file_name())).and_then(|_| e.metadata()).map(|meta| {
-                let kind = if is_link_or_reparse(&meta) {
-                    EntryKind::Link
-                } else if meta.is_dir() {
-                    EntryKind::Directory
-                } else {
-                    EntryKind::File
-                };
-                (kind, file_snapshot_from_metadata(dir, &meta))
-            }),
-        });
-        if !each(entry) {
-            break;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -445,7 +443,14 @@ mod tests {
         fs::create_dir_all(base.join("a")).unwrap();
         fs::write(base.join("a").join("fica.txt"), b"x").unwrap();
         // A forma `\\?\` cria o nome exato.
-        let exact = PathBuf::from(format!(r"\\?\{}\a.", base.canonicalize().unwrap().display().to_string().trim_start_matches(r"\\?\")));
+        let exact = PathBuf::from(format!(
+            r"\\?\{}\a.",
+            base.canonicalize()
+                .unwrap()
+                .display()
+                .to_string()
+                .trim_start_matches(r"\\?\")
+        ));
         fs::create_dir(&exact).unwrap();
 
         let mut refused = 0;
@@ -459,7 +464,14 @@ mod tests {
         assert_eq!(refused, 1);
 
         // Apagar `a.` pelo motor não toca em `a`.
-        let res = FileOperationService::delete(&[base.join("a.")], 1, 1, CancelToken::new(), 1, None::<fn(_)>);
+        let res = FileOperationService::delete(
+            &[base.join("a.")],
+            1,
+            1,
+            CancelToken::new(),
+            1,
+            None::<fn(_)>,
+        );
         assert!(!res.errors.is_empty());
         assert!(base.join("a").join("fica.txt").exists());
 

@@ -1,8 +1,8 @@
 use gt_files::{
-    controller::{EventOutcome, ExplorerController},
-    operation_progress::CancelToken,
-    search_query::{CompiledSearchQuery, ContentSearchMode, SearchRequest},
-    search_service::FileSearchService,
+    app::controller::{EventOutcome, ExplorerController},
+    app::search_service::FileSearchService,
+    core::operation_progress::CancelToken,
+    core::search_query::{CompiledSearchQuery, ContentSearchMode, SearchRequest},
 };
 use std::{
     fs, thread,
@@ -33,21 +33,21 @@ fn relative_path_and_failed_history_do_not_skip_an_extra_folder() {
     wait(&mut ctrl);
     ctrl.navigate_address("C");
     wait(&mut ctrl);
-    assert_eq!(ctrl.state.current_path, c);
-    ctrl.state.back_stack = vec![a.clone(), b.clone()];
+    assert_eq!(ctrl.state.active_tab().current_path, c);
+    ctrl.state.active_tab_mut().back_stack = vec![a.clone(), b.clone()];
     fs::remove_dir(b).unwrap();
     ctrl.go_back();
     assert!(wait(&mut ctrl).load_failed.is_some());
     assert!(ctrl.revert_failed_navigation());
     wait(&mut ctrl);
-    assert_eq!(ctrl.state.current_path, c);
-    assert!(ctrl.state.forward_stack.is_empty());
+    assert_eq!(ctrl.state.active_tab().current_path, c);
+    assert!(ctrl.state.active_tab().forward_stack.is_empty());
     ctrl.go_back();
     wait(&mut ctrl);
-    assert_eq!(ctrl.state.current_path, a);
+    assert_eq!(ctrl.state.active_tab().current_path, a);
     ctrl.go_forward();
     wait(&mut ctrl);
-    assert_eq!(ctrl.state.current_path, c);
+    assert_eq!(ctrl.state.active_tab().current_path, c);
     ctrl.reload();
     wait(&mut ctrl);
     assert!(!ctrl.revert_failed_navigation());
@@ -110,7 +110,7 @@ fn boolean_or_preserves_case_and_word_semantics() {
 fn watch_detects_external_create() {
     let temp = tempfile::tempdir().unwrap();
     let mut w =
-        gt_files::app::dir_cache::Watch::start(temp.path()).expect("watch on temporary directory");
+        gt_files::app::directory::Watch::start(temp.path()).expect("watch on temporary directory");
     assert!(!w.changed());
     fs::write(temp.path().join("x"), b"x").unwrap();
     assert!(w.changed());
@@ -118,7 +118,7 @@ fn watch_detects_external_create() {
 
 #[test]
 fn decoder_handles_all_split_points_and_rejects_truncation() {
-    use gt_files::content_reader::{ResolvedEncoding::*, StrictStreamDecoder};
+    use gt_files::app::content_reader::{ResolvedEncoding::*, StrictStreamDecoder};
     let text = "Aç😀漢字\r\nó🙂";
     for (encoding, bytes) in [
         (Utf8, text.as_bytes().to_vec()),
@@ -183,7 +183,7 @@ fn decoder_handles_all_split_points_and_rejects_truncation() {
 
 #[test]
 fn controller_keeps_filter_and_order_on_reload_and_recursive_search() {
-    use gt_files::models::SortColumn;
+    use gt_files::core::models::SortColumn;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     fs::create_dir(root.join("sub")).unwrap();
@@ -226,7 +226,7 @@ fn controller_keeps_filter_and_order_on_reload_and_recursive_search() {
 
 #[test]
 fn controller_finishes_copy_move_delete_and_reports_failures() {
-    use gt_files::file_operations::CopyConflictMode;
+    use gt_files::app::file_operations::CopyConflictMode;
     fn finish(ctrl: &mut ExplorerController, id: u64, errors: usize) {
         let start = Instant::now();
         loop {
@@ -284,7 +284,7 @@ fn controller_finishes_copy_move_delete_and_reports_failures() {
 
 #[test]
 fn delete_many_roots_preserves_unselected_siblings() {
-    use gt_files::file_operations::FileOperationService;
+    use gt_files::app::file_operations::FileOperationService;
 
     let dir = tempfile::tempdir().unwrap();
     let mut paths = Vec::new();
@@ -305,4 +305,228 @@ fn delete_many_roots_preserves_unselected_siblings() {
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
         assert_eq!(fs::read(parent.join("vizinho")).unwrap(), b"manter");
     }
+}
+
+#[test]
+fn failed_visit_preserves_both_stacks_at_history_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = gt_files::core::paths::normalize_lexical(&temp.path().join("items"));
+    let other = gt_files::core::paths::normalize_lexical(&temp.path().join("other"));
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(&other).unwrap();
+    let mut ctrl = ExplorerController::new();
+    ctrl.navigate(folder.clone(), false);
+    wait(&mut ctrl);
+    ctrl.navigate(other.clone(), true);
+    wait(&mut ctrl);
+    ctrl.go_back();
+    wait(&mut ctrl);
+    ctrl.state.active_tab_mut().back_stack = vec![folder.clone(); 256];
+    ctrl.navigate(temp.path().join("missing"), true);
+    assert!(wait(&mut ctrl).load_failed.is_some());
+    assert!(ctrl.revert_failed_navigation());
+    wait(&mut ctrl);
+    assert_eq!(ctrl.state.active_tab().back_stack.len(), 256);
+    assert_eq!(
+        ctrl.state.active_tab().forward_stack,
+        std::slice::from_ref(&other)
+    );
+    ctrl.go_forward();
+    wait(&mut ctrl);
+    assert_eq!(ctrl.state.active_tab().current_path, other);
+    assert_eq!(ctrl.state.active_tab().back_stack.len(), 193);
+}
+
+#[test]
+fn export_keeps_its_original_order_across_sort_and_navigation() {
+    use gt_files::core::models::SortColumn;
+    let temp = tempfile::tempdir().unwrap();
+    let folder = gt_files::core::paths::normalize_lexical(&temp.path().join("items"));
+    let other = gt_files::core::paths::normalize_lexical(&temp.path().join("other"));
+    let out = temp.path().join("export.txt");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(folder.join("b"), "b").unwrap();
+    fs::write(folder.join("a"), "a").unwrap();
+    let mut ctrl = ExplorerController::new();
+    ctrl.navigate(folder.clone(), false);
+    wait(&mut ctrl);
+    ctrl.set_sort(SortColumn::Name, false);
+    ctrl.export_search_results_async(out.clone(), false);
+    ctrl.set_sort(SortColumn::Name, true);
+    ctrl.navigate(other.clone(), true);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut exported = false;
+    while !exported || ctrl.state.is_loading {
+        let (_, events) = ctrl.poll_events();
+        if let Some((message, error)) = events.toast_notice {
+            assert!(!error, "{message}");
+            exported = true;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(ctrl.state.active_tab().current_path, other);
+    let expected = format!(
+        "{}\n{}\n",
+        folder.join("b").display(),
+        folder.join("a").display()
+    );
+    assert_eq!(fs::read_to_string(out).unwrap(), expected);
+}
+
+#[test]
+fn controller_emits_only_undoable_transfers_and_does_not_undo_the_undo() {
+    use gt_files::app::file_operations::CopyConflictMode;
+    use gt_files::app::state::TransferChange;
+
+    fn finish(ctrl: &mut ExplorerController, id: u64) -> Vec<TransferChange> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let (_, out) = ctrl.poll_events();
+            if out.operations_finished.contains(&id) {
+                assert_eq!(ctrl.state.operation_mut(id).unwrap().error_count, 0);
+                return out.transfers;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let original = root.join("src");
+    let target = root.join("dest");
+    fs::create_dir(&original).unwrap();
+    fs::create_dir(&target).unwrap();
+    let path = original.join("example.txt");
+    fs::write(&path, b"1").unwrap();
+    let mut ctrl = ExplorerController::new();
+    ctrl.navigate(root, false);
+    wait(&mut ctrl);
+    let id = ctrl
+        .start_copy(vec![path.clone()], target.clone(), CopyConflictMode::Rename)
+        .unwrap();
+    let changes = finish(&mut ctrl, id);
+    let [TransferChange::Copied(copies)] = changes.as_slice() else {
+        panic!("{changes:?}");
+    };
+    assert_eq!(copies, &[target.join("example.txt")]);
+
+    fs::write(&path, b"2").unwrap();
+    let id = ctrl
+        .start_move(vec![path.clone()], target.clone(), CopyConflictMode::Rename)
+        .unwrap();
+    let mut changes = finish(&mut ctrl, id);
+    let Some(TransferChange::Moved(mut groups)) = changes.pop() else {
+        panic!()
+    };
+    assert_eq!(groups.len(), 1);
+    let items = groups.remove(&original).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].0, path);
+    assert_ne!(items[0].1, copies[0]);
+    let id = ctrl.start_move_back(items, original).unwrap();
+    assert!(finish(&mut ctrl, id).is_empty());
+    assert_eq!(fs::read(path).unwrap(), b"2");
+    assert_eq!(fs::read(&copies[0]).unwrap(), b"1");
+
+    let id = ctrl.start_delete(copies.clone()).unwrap();
+    assert!(finish(&mut ctrl, id).is_empty());
+}
+
+#[test]
+fn transfer_checks_run_before_writing_and_conflicts_survive_a_tab_change() {
+    use gt_files::app::controller::EventOutcome;
+    use gt_files::app::file_operations::CopyConflictMode;
+    use gt_files::app::state::{Transfer, TransferChange};
+
+    fn drain(ctrl: &mut ExplorerController) -> EventOutcome {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let (_, out) = ctrl.poll_events();
+            if !ctrl.state.has_running_operations() {
+                return out;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let source = root.join("note.txt");
+    let dest = root.join("dest");
+    let other = root.join("other");
+    fs::create_dir(&dest).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(&source, b"original").unwrap();
+    fs::write(dest.join("note.txt"), b"already here").unwrap();
+    let mut ctrl = ExplorerController::new();
+    ctrl.navigate(root.clone(), false);
+    wait(&mut ctrl);
+    let id = ctrl
+        .request_transfer(
+            vec![source.clone()],
+            dest.clone(),
+            Transfer::Move,
+            None,
+            false,
+        )
+        .unwrap();
+    ctrl.navigate(other.clone(), true);
+    let mut out = drain(&mut ctrl);
+    assert!(out.transfers.is_empty() && out.operations_finished.is_empty());
+    assert!(ctrl.state.operation_mut(id).is_none());
+    let request = out.conflicts.pop().unwrap();
+    assert_eq!(request.target, dest);
+    assert_eq!(request.kind, Transfer::Move);
+    assert_eq!(request.conflicts, ["note.txt"]);
+    assert_eq!(fs::read(&source).unwrap(), b"original");
+    assert_eq!(fs::read(dest.join("note.txt")).unwrap(), b"already here");
+    ctrl.request_transfer(
+        request.paths,
+        request.target,
+        request.kind,
+        Some(CopyConflictMode::Rename),
+        false,
+    )
+    .unwrap();
+    let out = drain(&mut ctrl);
+    assert!(matches!(
+        out.transfers.as_slice(),
+        [TransferChange::Moved(_)]
+    ));
+    assert_eq!(fs::read(dest.join("note (2).txt")).unwrap(), b"original");
+    assert!(!source.exists() && !other.join("note.txt").exists());
+
+    let missing = root.join("missing");
+    let id = ctrl
+        .request_transfer(
+            vec![dest.join("note.txt")],
+            missing.clone(),
+            Transfer::Copy,
+            None,
+            false,
+        )
+        .unwrap();
+    let out = drain(&mut ctrl);
+    assert!(out.toast_notice.is_some_and(|(_, error)| error));
+    assert!(!missing.exists() && ctrl.state.operation_mut(id).is_none());
+
+    ctrl.request_transfer(
+        vec![dest.join("note.txt")],
+        other.clone(),
+        Transfer::Copy,
+        None,
+        false,
+    )
+    .unwrap();
+    let out = drain(&mut ctrl);
+    assert!(matches!(
+        out.transfers.as_slice(),
+        [TransferChange::Copied(_)]
+    ));
+    assert!(out.conflicts.is_empty());
+    assert_eq!(fs::read(other.join("note.txt")).unwrap(), b"already here");
 }

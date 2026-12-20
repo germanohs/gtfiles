@@ -173,34 +173,6 @@ struct WalkQueue<T> {
     active: usize,
 }
 
-/// Varre `root` recursivamente com `threads` threads trabalhando sobre uma pilha compartilhada.
-///
-/// * `visit` é chamado para TODA entrada (arquivos, pastas, links), em qualquer thread;
-///   o retorno decide se uma pasta deve ser varrida (`recursive = false` nunca desce).
-/// * `on_error` recebe falhas de `read_dir`/entrada.
-/// * Entradas identificadas como links simbólicos não entram na fila.
-pub fn par_walk<V, E>(
-    root: &Path,
-    threads: usize,
-    recursive: bool,
-    cancel: &CancelToken,
-    visit: V,
-    on_error: E,
-) where
-    V: Fn(&WalkEntry<'_>) -> WalkDecision + Sync,
-    E: Fn(&Path, &io::Error) + Sync,
-{
-    walk_roots(
-        vec![root.to_owned()],
-        threads,
-        recursive,
-        cancel,
-        |_| true,
-        |entry, _: &mut ()| visit(entry),
-        on_error,
-    );
-}
-
 /// Uma única fila para todas as raízes. `enter` permite revalidar uma pasta
 /// entre a descoberta da entrada e a leitura efetiva.
 pub(crate) fn walk_roots<S: Default + Send>(
@@ -296,33 +268,63 @@ pub(crate) fn walk_jobs<T: Send, S: Send + Default>(
         let _guard = CancelOnPanic(cancel);
         let mut result = S::default();
         let mut local = Vec::new();
+        let mut has_active = false;
         loop {
-            let job = {
-                let mut q = queue.lock().unwrap();
-                while !cancel.is_cancelled() && q.stack.is_empty() && q.active > 0 {
-                    q = ready
-                        .wait_timeout(q, std::time::Duration::from_millis(50))
-                        .unwrap()
-                        .0;
+            let job = if has_active && !cancel.is_cancelled() && !local.is_empty() {
+                local.pop().unwrap()
+            } else {
+                let mut notify_all = false;
+                let next_job = {
+                    let mut q = queue.lock().unwrap();
+                    if has_active {
+                        q.active -= 1;
+                        has_active = false;
+                        if !local.is_empty() {
+                            q.stack.append(&mut local);
+                            notify_all = true;
+                        }
+                    }
+                    while !cancel.is_cancelled() && q.stack.is_empty() && q.active > 0 {
+                        q = ready
+                            .wait_timeout(q, std::time::Duration::from_millis(50))
+                            .unwrap()
+                            .0;
+                    }
+                    if cancel.is_cancelled() || q.stack.is_empty() {
+                        if q.active == 0 {
+                            notify_all = true;
+                        }
+                        None
+                    } else {
+                        q.active += 1;
+                        has_active = true;
+                        q.stack.pop()
+                    }
+                };
+                if notify_all {
+                    ready.notify_all();
                 }
-                if cancel.is_cancelled() || q.stack.is_empty() {
-                    return result;
+                match next_job {
+                    Some(j) => j,
+                    None => return result,
                 }
-                q.active += 1;
-                q.stack.pop().unwrap()
             };
             visit(id, &mut result, job, &mut |child| {
                 local.push(child);
                 if threads > 1 && local.len() == 16 {
-                    queue.lock().unwrap().stack.append(&mut local);
+                    {
+                        queue.lock().unwrap().stack.append(&mut local);
+                    }
                     ready.notify_all();
                 }
             });
-            let mut q = queue.lock().unwrap();
-            q.active -= 1;
-            if !local.is_empty() || q.active == 0 {
-                q.stack.append(&mut local);
+            if threads > 1 && local.len() > 1 {
+                let keep = local.pop().unwrap();
+                {
+                    queue.lock().unwrap().stack.append(&mut local);
+                }
                 ready.notify_all();
+                local.push(keep);
             }
         }
     };
@@ -372,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn par_walk_finds_all_entries() {
+    fn walk_roots_finds_all_entries() {
         let dir = std::env::temp_dir().join(format!("gt-walk-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         for a in 0..8 {
@@ -386,12 +388,13 @@ mod tests {
         }
         let files = AtomicU64::new(0);
         let dirs = AtomicU64::new(0);
-        par_walk(
-            &dir,
+        walk_roots(
+            vec![dir.clone()],
             8,
             true,
             &CancelToken::new(),
-            |e| {
+            |_| true,
+            |e, _: &mut ()| {
                 if e.file_type.is_dir() {
                     dirs.fetch_add(1, Ordering::Relaxed);
                 } else {

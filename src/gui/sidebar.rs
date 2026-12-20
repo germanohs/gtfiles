@@ -5,29 +5,43 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Vec2};
 
 use super::app::GtApp;
-use super::icons as I;
 use super::modals::Modal;
-use super::windows::NetworkForm;
+use super::network_dialog::NetworkForm;
 use crate::core::models::{IconKind, format_size};
+use crate::fluent::icon as I;
 
-fn paint_row_background(ui: &egui::Ui, rect: Rect, active: bool, hovered: bool, fill: Color32) {
-    if active || hovered {
-        ui.painter()
-            .rect_filled(rect, fluent::cr(fluent::RADIUS_CONTROL), fill);
-    }
-    if active {
-        let bar = Rect::from_center_size(
-            Pos2::new(rect.left() + 1.5, rect.center().y),
-            Vec2::new(3.0, 16.0),
-        );
-        ui.painter()
-            .rect_filled(bar, fluent::cr(2), fluent::accent().fill);
-    }
-}
+use super::controls::{paint_row_background, volume_icon};
 
 impl GtApp {
+    /// Estado inicial dos grupos do painel esquerdo, conforme Preferências → "Ao abrir o app".
+    pub fn apply_sidebar_start_state(&mut self) {
+        let closed = self.ctrl.state.settings.start_closed.clone();
+        let is_closed = |k: &str| closed.iter().any(|c| c == k);
+        self.ctrl.state.settings.collapsed_sections = ["arvore", "favoritos", "unidades", "rede"]
+            .iter()
+            .filter(|k| is_closed(k))
+            .map(|k| k.to_string())
+            .collect();
+        self.tree_expanded.clear();
+        let home = crate::platform::paths::home_dir();
+        if !is_closed("sistema") {
+            let root = crate::platform::paths::fallback_root();
+            self.tree_expanded.insert(root.clone());
+            self.tree_request(&root);
+        }
+        if !is_closed("inicio") {
+            // Início aberto: já mostra o caminho até a pasta atual.
+            let cur = self.ctrl.state.active_tab().current_path.clone();
+            if cur.starts_with(&home) {
+                self.reveal_in_tree(&cur);
+            } else {
+                self.tree_expanded.insert(home.clone());
+                self.tree_request(&home);
+            }
+        }
+    }
+
     fn sidebar_row(
-        &mut self,
         ui: &mut egui::Ui,
         icon: &str,
         icon_color: Color32,
@@ -40,7 +54,7 @@ impl GtApp {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
         if ui.is_rect_visible(rect) {
             // NavigationView Fluent: item selecionado = preenchimento sutil + pílula de acento 3×16.
-            paint_row_background(ui, rect, active, resp.hovered(), p.subtle);
+            paint_row_background(ui, rect, active, resp.hovered(), 16.0);
             ui.painter().text(
                 Pos2::new(rect.left() + 18.0, rect.center().y),
                 Align2::CENTER_CENTER,
@@ -82,7 +96,13 @@ impl GtApp {
         extra: impl FnOnce(&mut Self, &mut egui::Ui),
     ) -> bool {
         let p = fluent::pal();
-        let collapsed = self.ctrl.state.settings.collapsed_sections.iter().any(|k| k == key);
+        let collapsed = self
+            .ctrl
+            .state
+            .settings
+            .collapsed_sections
+            .iter()
+            .any(|k| k == key);
         let mut toggle = false;
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -90,7 +110,17 @@ impl GtApp {
             // inteira (seta, nome e o espaço vazio); os botões de `extra`, adicionados depois,
             // ficam por cima dela e continuam recebendo os próprios cliques.
             let hover_bg = ui.painter().add(egui::Shape::Noop);
-            let caret = ui.label(fluent::icon_text(if collapsed { I::CARET_RIGHT } else { I::CARET_DOWN }, 12.0).color(p.text_secondary));
+            let caret = ui.label(
+                fluent::icon_text(
+                    if collapsed {
+                        I::CARET_RIGHT
+                    } else {
+                        I::CARET_DOWN
+                    },
+                    12.0,
+                )
+                .color(p.text_secondary),
+            );
             let name = ui.label(fluent::body_strong(label));
             let text = caret.rect.union(name.rect);
             let row = Rect::from_min_max(
@@ -99,13 +129,22 @@ impl GtApp {
             );
             let r = ui.interact(row, ui.scope_id().with(("gt-section", key)), Sense::click());
             if r.hovered() {
-                ui.painter().set(hover_bg, egui::Shape::rect_filled(row, fluent::cr(fluent::RADIUS_CONTROL), p.subtle));
+                ui.painter().set(
+                    hover_bg,
+                    egui::Shape::rect_filled(row, fluent::cr(fluent::RADIUS_CONTROL), p.subtle),
+                );
             }
             if r.clicked() {
                 toggle = true;
             }
-            r.on_hover_text(if collapsed { t!("Mostrar seção", "Show section") } else { t!("Recolher seção", "Collapse section") });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| extra(self, ui));
+            r.on_hover_text(if collapsed {
+                t!("Mostrar seção", "Show section")
+            } else {
+                t!("Recolher seção", "Collapse section")
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                extra(self, ui)
+            });
         });
         ui.add_space(2.0);
         if toggle {
@@ -133,7 +172,11 @@ impl GtApp {
     /// Expande na árvore todos os ancestrais de `path` (a partir de Início ou da raiz do sistema).
     pub fn reveal_in_tree(&mut self, path: &Path) {
         let home = crate::platform::paths::home_dir();
-        let base = if path.starts_with(&home) { home } else { crate::platform::paths::fallback_root() };
+        let base = if path.starts_with(&home) {
+            home
+        } else {
+            crate::platform::paths::fallback_root()
+        };
         let mut cur = base.clone();
         self.tree_expanded.insert(cur.clone());
         self.tree_request(&cur);
@@ -170,13 +213,17 @@ impl GtApp {
         let indent = 6.0 + depth as f32 * 14.0;
         let active = path == current;
         if ui.is_rect_visible(rect) {
-            paint_row_background(ui, rect, active, resp.hovered(), p.subtle);
+            paint_row_background(ui, rect, active, resp.hovered(), 16.0);
             let has_kids = self.tree_children.get(path).is_none_or(|c| !c.is_empty());
             if has_kids {
                 ui.painter().text(
                     Pos2::new(rect.left() + indent + 6.0, rect.center().y),
                     Align2::CENTER_CENTER,
-                    if expanded { I::CARET_DOWN } else { I::CARET_RIGHT },
+                    if expanded {
+                        I::CARET_DOWN
+                    } else {
+                        I::CARET_RIGHT
+                    },
                     fluent::icon_font(11.0),
                     p.text_tertiary,
                 );
@@ -187,9 +234,16 @@ impl GtApp {
                 Align2::CENTER_CENTER,
                 icon,
                 fluent::icon_fill_font(15.0),
-                if depth == 0 { fluent::accent().fill } else { folder_color },
+                if depth == 0 {
+                    fluent::accent().fill
+                } else {
+                    folder_color
+                },
             );
-            let clip = Rect::from_min_max(Pos2::new(rect.left() + indent + 34.0, rect.top()), Pos2::new(rect.right() - 4.0, rect.bottom()));
+            let clip = Rect::from_min_max(
+                Pos2::new(rect.left() + indent + 34.0, rect.top()),
+                Pos2::new(rect.right() - 4.0, rect.bottom()),
+            );
             ui.painter().with_clip_rect(clip).text(
                 Pos2::new(clip.left(), rect.center().y),
                 Align2::LEFT_CENTER,
@@ -199,8 +253,13 @@ impl GtApp {
             );
         }
         // Clique na seta expande/recolhe; no nome, abre a pasta.
-        let caret = Rect::from_min_size(Pos2::new(rect.left() + indent - 2.0, rect.top()), Vec2::new(18.0, rect.height()));
-        let on_caret = resp.interact_pointer_pos().is_some_and(|pos| caret.contains(pos));
+        let caret = Rect::from_min_size(
+            Pos2::new(rect.left() + indent - 2.0, rect.top()),
+            Vec2::new(18.0, rect.height()),
+        );
+        let on_caret = resp
+            .interact_pointer_pos()
+            .is_some_and(|pos| caret.contains(pos));
         if resp.clicked() {
             if on_caret {
                 if expanded {
@@ -222,7 +281,7 @@ impl GtApp {
             }
         }
         self.path_context_menu(&resp, path);
-        self.drop_target(ui, rect, path);
+        Self::drop_target(&mut self.drag, ui, rect, path);
         if expanded {
             match self.tree_children.get(path).cloned() {
                 Some(children) => {
@@ -243,190 +302,441 @@ impl GtApp {
 
     pub fn sidebar(&mut self, ui: &mut egui::Ui) {
         let p = fluent::pal();
-        let current = self.ctrl.state.current_path.clone();
+        let current = self.ctrl.state.active_tab().current_path.clone();
         let mut nav: Option<PathBuf> = None;
+        // O menu pode remover a própria linha. Aplique a ação só depois de ler a lista.
+        enum Action {
+            Navigate(PathBuf),
+            NewTab(PathBuf),
+            RemoveFavorite(PathBuf),
+            Mount(usize),
+            Unmount(usize, bool),
+            Properties(usize),
+            Disconnect(usize),
+            RemoveBookmark(usize),
+        }
+        let mut action = None;
 
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            let show_tree = self.section_header(ui, "arvore", t!("Árvore de pastas", "Folder tree"), |app, ui| {
-                if super::app::icon_button_small(ui, I::TREE_STRUCTURE, t!("Mostrar a pasta atual na árvore", "Show the current folder in the tree")).clicked() {
-                    let cur = app.ctrl.state.current_path.clone();
-                    app.reveal_in_tree(&cur);
-                }
-            });
-            if show_tree {
-                let home = crate::platform::paths::home_dir();
-                self.tree_node(ui, &home, t!("Início", "Home"), I::HOUSE, 0, &current, &mut nav);
-                let root = crate::platform::paths::fallback_root();
-                self.tree_node(ui, &root, t!("Sistema de arquivos", "File system"), I::HARD_DRIVES, 0, &current, &mut nav);
-            }
-
-            let show_favs = self.section_header(ui, "favoritos", t!("Favoritos", "Favorites"), |app, ui| {
-                let fav = app.ctrl.state.is_favorite();
-                if super::app::icon_button_small(ui, if fav { I::X } else { I::PLUS }, if fav { t!("Remover a pasta atual dos favoritos", "Remove the current folder from favorites") } else { t!("Favoritar a pasta atual", "Add the current folder to favorites") }).clicked() {
-                    app.ctrl.toggle_favorite();
-                }
-            });
-            let favs = if show_favs { self.ctrl.state.favorites.clone() } else { Vec::new() };
-            if favs.is_empty() && show_favs {
-                ui.label(RichText::new(t!("   Use + para fixar a pasta atual", "   Use + to pin the current folder")).size(11.5).color(p.text_tertiary));
-            }
-            let star = fluent::kind_color(IconKind::Folder);
-            for f in favs {
-                let r = self.sidebar_row(ui, I::STAR, star, &f.name, None, current == f.path);
-                if r.clicked() {
-                    nav = Some(f.path.clone());
-                }
-                self.drop_target(ui, r.rect, &f.path);
-                let path = f.path.clone();
-                fluent::context_menu(&r, |ui| {
-                    if fluent::menu_item(ui, Some(I::PLUS), t!("Abrir em nova aba", "Open in new tab"), "").clicked() {
-                        self.open_tab(path.clone());
-                        ui.close();
-                    }
-                    if fluent::menu_item(ui, Some(I::X), t!("Remover dos favoritos", "Remove from favorites"), "").clicked() {
-                        self.ctrl.remove_favorite(&path);
-                        ui.close();
-                    }
-                });
-            }
-
-            let show_vols = self.section_header(ui, "unidades", t!("Este computador", "This computer"), |app, ui| {
-                if super::app::icon_button_small(ui, I::ARROWS_CLOCKWISE, t!("Atualizar discos e partições", "Refresh disks and partitions")).clicked() {
-                    app.ctrl.refresh_sidebar_data();
-                }
-            });
-            let vols = if show_vols { self.ctrl.state.storage_volumes.clone() } else { Vec::new() };
-            let root = crate::platform::paths::fallback_root();
-            for v in vols {
-                let icon = if v.is_encrypted {
-                    I::LOCK
-                } else if v.is_removable {
-                    I::USB
-                } else {
-                    I::HARD_DRIVE
-                };
-                let color = if v.is_mounted() { p.success } else { p.text_tertiary };
-                let active = v.mount_point.as_ref().is_some_and(|m| current.starts_with(m) && *m != root) || (v.is_system_root && current == root);
-                let size = if v.size_bytes > 0 { Some(format_size(v.size_bytes)) } else { None };
-                // O nome do volume já traz o tamanho ("vmWin · 341,80 GB"): não repete à direita.
-                let size = size.filter(|sz| !v.display_name.contains(sz.as_str()));
-                let r = self.sidebar_row(ui, icon, color, &v.display_name, size.as_deref(), active);
-                let r = r.on_hover_text(&v.tooltip);
-                if let Some(mp) = &v.mount_point {
-                    self.drop_target(ui, r.rect, mp);
-                }
-                if r.clicked() {
-                    if let Some(mp) = &v.mount_point {
-                        nav = Some(mp.clone());
-                    } else if let Some(dev) = &v.device_path {
-                        if v.is_encrypted {
-                            self.modal = Some(Modal::LuksPassword { device: dev.clone(), label: v.display_name.clone(), pass: String::new() });
-                        } else {
-                            self.ctrl.mount_volume(dev.clone(), v.display_name.clone());
-                        }
-                    }
-                }
-                fluent::context_menu(&r, |ui| {
-                    if let Some(mp) = &v.mount_point {
-                        if fluent::menu_item(ui, Some(I::FOLDER_OPEN), t!("Abrir", "Open"), "").clicked() {
-                            self.navigate(mp.clone());
-                            ui.close();
-                        }
-                        if fluent::menu_item(ui, Some(I::PLUS), t!("Abrir em nova aba", "Open in new tab"), "").clicked() {
-                            self.open_tab(mp.clone());
-                            ui.close();
-                        }
-                        if fluent::menu_item(ui, Some(I::INFO), t!("Propriedades", "Properties"), "").clicked() {
-                            self.open_volume_properties(v.clone());
-                            ui.close();
-                        }
-                        if !v.is_system_root
-                            && let Some(dev) = &v.device_path
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let show_tree = self.section_header(
+                    ui,
+                    "arvore",
+                    t!("Árvore de pastas", "Folder tree"),
+                    |app, ui| {
+                        if fluent::icon_button_small(
+                            ui,
+                            I::TREE_STRUCTURE,
+                            t!(
+                                "Mostrar a pasta atual na árvore",
+                                "Show the current folder in the tree"
+                            ),
+                            22.0,
+                        )
+                        .clicked()
                         {
-                            fluent::divider(ui);
-                            if fluent::menu_item(ui, Some(I::EJECT), t!("Desmontar", "Unmount"), "").clicked() {
-                                self.ctrl.unmount_or_eject_volume(dev.clone(), v.parent_disk.clone(), v.display_name.clone(), false);
-                                ui.close();
-                            }
-                            if v.is_removable && fluent::menu_item(ui, Some(I::EJECT), t!("Ejetar com segurança", "Safely eject"), "").clicked() {
-                                self.ctrl.unmount_or_eject_volume(dev.clone(), v.parent_disk.clone(), v.display_name.clone(), true);
-                                ui.close();
-                            }
+                            let cur = app.ctrl.state.active_tab().current_path.clone();
+                            app.reveal_in_tree(&cur);
                         }
-                    } else if let Some(dev) = &v.device_path {
-                        if fluent::menu_item(ui, Some(I::LOCK_OPEN), if v.is_encrypted { t!("Desbloquear e montar…", "Unlock and mount…") } else { t!("Montar", "Mount") }, "").clicked() {
-                            if v.is_encrypted {
-                                self.modal = Some(Modal::LuksPassword { device: dev.clone(), label: v.display_name.clone(), pass: String::new() });
+                    },
+                );
+                if show_tree {
+                    let home = crate::platform::paths::home_dir();
+                    self.tree_node(
+                        ui,
+                        &home,
+                        t!("Início", "Home"),
+                        I::HOUSE,
+                        0,
+                        &current,
+                        &mut nav,
+                    );
+                    let root = crate::platform::paths::fallback_root();
+                    self.tree_node(
+                        ui,
+                        &root,
+                        t!("Sistema de arquivos", "File system"),
+                        I::HARD_DRIVES,
+                        0,
+                        &current,
+                        &mut nav,
+                    );
+                }
+
+                let show_favs = self.section_header(
+                    ui,
+                    "favoritos",
+                    t!("Favoritos", "Favorites"),
+                    |app, ui| {
+                        let fav = app.ctrl.state.is_favorite();
+                        if fluent::icon_button_small(
+                            ui,
+                            if fav { I::X } else { I::PLUS },
+                            if fav {
+                                t!(
+                                    "Remover a pasta atual dos favoritos",
+                                    "Remove the current folder from favorites"
+                                )
                             } else {
-                                self.ctrl.mount_volume(dev.clone(), v.display_name.clone());
+                                t!(
+                                    "Favoritar a pasta atual",
+                                    "Add the current folder to favorites"
+                                )
+                            },
+                            22.0,
+                        )
+                        .clicked()
+                        {
+                            app.ctrl.toggle_favorite();
+                        }
+                    },
+                );
+                let favs = if show_favs {
+                    self.ctrl.state.favorites.as_slice()
+                } else {
+                    &[]
+                };
+                if favs.is_empty() && show_favs {
+                    ui.label(
+                        RichText::new(t!(
+                            "   Use + para fixar a pasta atual",
+                            "   Use + to pin the current folder"
+                        ))
+                        .size(11.5)
+                        .color(p.text_tertiary),
+                    );
+                }
+                let star = fluent::kind_color(IconKind::Folder);
+                for f in favs {
+                    let r = Self::sidebar_row(ui, I::STAR, star, &f.name, None, current == f.path);
+                    if r.clicked() {
+                        nav = Some(f.path.clone());
+                    }
+                    Self::drop_target(&mut self.drag, ui, r.rect, &f.path);
+                    fluent::context_menu(&r, |ui| {
+                        if fluent::menu_item(
+                            ui,
+                            Some(I::PLUS),
+                            t!("Abrir em nova aba", "Open in new tab"),
+                            "",
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::NewTab(f.path.clone()));
+                            ui.close();
+                        }
+                        if fluent::menu_item(
+                            ui,
+                            Some(I::X),
+                            t!("Remover dos favoritos", "Remove from favorites"),
+                            "",
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::RemoveFavorite(f.path.clone()));
+                            ui.close();
+                        }
+                    });
+                }
+
+                let show_vols = self.section_header(
+                    ui,
+                    "unidades",
+                    t!("Este computador", "This computer"),
+                    |app, ui| {
+                        if fluent::icon_button_small(
+                            ui,
+                            I::ARROWS_CLOCKWISE,
+                            t!(
+                                "Atualizar discos e partições",
+                                "Refresh disks and partitions"
+                            ),
+                            22.0,
+                        )
+                        .clicked()
+                        {
+                            app.ctrl.refresh_sidebar_data();
+                        }
+                    },
+                );
+                let vols = if show_vols {
+                    self.ctrl.state.storage_volumes.as_slice()
+                } else {
+                    &[]
+                };
+                let root = crate::platform::paths::fallback_root();
+                for (i, v) in vols.iter().enumerate() {
+                    let icon = volume_icon(v);
+                    let color = if v.is_mounted() {
+                        p.success
+                    } else {
+                        p.text_tertiary
+                    };
+                    let active = v
+                        .mount_point
+                        .as_ref()
+                        .is_some_and(|m| current.starts_with(m) && *m != root)
+                        || (v.is_system_root && current == root);
+                    let size = if v.size_bytes > 0 {
+                        Some(format_size(v.size_bytes))
+                    } else {
+                        None
+                    };
+                    // O nome do volume já traz o tamanho ("vmWin · 341,80 GB"): não repete à direita.
+                    let size = size.filter(|sz| !v.display_name.contains(sz.as_str()));
+                    let r = Self::sidebar_row(
+                        ui,
+                        icon,
+                        color,
+                        &v.display_name,
+                        size.as_deref(),
+                        active,
+                    );
+                    let r = r.on_hover_text(&v.tooltip);
+                    if let Some(mp) = &v.mount_point {
+                        Self::drop_target(&mut self.drag, ui, r.rect, mp);
+                    }
+                    if r.clicked() {
+                        if let Some(mp) = &v.mount_point {
+                            nav = Some(mp.clone());
+                        } else {
+                            action = Some(Action::Mount(i));
+                        }
+                    }
+                    fluent::context_menu(&r, |ui| {
+                        if let Some(mp) = &v.mount_point {
+                            if fluent::menu_item(ui, Some(I::FOLDER_OPEN), t!("Abrir", "Open"), "")
+                                .clicked()
+                            {
+                                action = Some(Action::Navigate(mp.clone()));
+                                ui.close();
                             }
+                            if fluent::menu_item(
+                                ui,
+                                Some(I::PLUS),
+                                t!("Abrir em nova aba", "Open in new tab"),
+                                "",
+                            )
+                            .clicked()
+                            {
+                                action = Some(Action::NewTab(mp.clone()));
+                                ui.close();
+                            }
+                        } else if v.device_path.is_some() {
+                            let label = if v.is_encrypted {
+                                t!("Desbloquear e montar…", "Unlock and mount…")
+                            } else {
+                                t!("Montar", "Mount")
+                            };
+                            if fluent::menu_item(ui, Some(I::LOCK_OPEN), label, "").clicked() {
+                                action = Some(Action::Mount(i));
+                                ui.close();
+                            }
+                        }
+                        if (v.is_mounted() || v.device_path.is_some())
+                            && fluent::menu_item(
+                                ui,
+                                Some(I::INFO),
+                                t!("Propriedades", "Properties"),
+                                "",
+                            )
+                            .clicked()
+                        {
+                            action = Some(Action::Properties(i));
                             ui.close();
                         }
-                        if fluent::menu_item(ui, Some(I::INFO), t!("Propriedades", "Properties"), "").clicked() {
-                            self.open_volume_properties(v.clone());
-                            ui.close();
+                        if v.is_mounted() && !v.is_system_root && v.device_path.is_some() {
+                            fluent::divider(ui);
+                            if fluent::menu_item(ui, Some(I::EJECT), t!("Desmontar", "Unmount"), "")
+                                .clicked()
+                            {
+                                action = Some(Action::Unmount(i, false));
+                                ui.close();
+                            }
+                            if v.is_removable
+                                && fluent::menu_item(
+                                    ui,
+                                    Some(I::EJECT),
+                                    t!("Ejetar com segurança", "Safely eject"),
+                                    "",
+                                )
+                                .clicked()
+                            {
+                                action = Some(Action::Unmount(i, true));
+                                ui.close();
+                            }
                         }
+                    });
+                }
+
+                let show_net = self.section_header(ui, "rede", t!("Rede", "Network"), |app, ui| {
+                    if fluent::icon_button_small(
+                        ui,
+                        I::PLUS,
+                        t!("Conectar a servidor…", "Connect to server…"),
+                        22.0,
+                    )
+                    .clicked()
+                    {
+                        app.network = Some(NetworkForm::default());
                     }
                 });
-            }
-
-            let show_net = self.section_header(ui, "rede", t!("Rede", "Network"), |app, ui| {
-                if super::app::icon_button_small(ui, I::PLUS, t!("Conectar a servidor…", "Connect to server…")).clicked() {
-                    app.network = Some(NetworkForm::default());
+                let shares = if show_net {
+                    self.ctrl.state.mounted_network_shares.as_slice()
+                } else {
+                    &[]
+                };
+                for (i, s) in shares.iter().enumerate() {
+                    let active = current.starts_with(&s.mount_point);
+                    let r = Self::sidebar_row(
+                        ui,
+                        I::SHARE_NETWORK,
+                        p.success,
+                        &s.display_name,
+                        Some(&s.protocol_label),
+                        active,
+                    );
+                    let r = r.on_hover_ui(|ui| {
+                        ui.label(format!("{}\n{}", s.source, s.mount_point.display()));
+                    });
+                    if r.clicked() {
+                        nav = Some(s.mount_point.clone());
+                    }
+                    Self::drop_target(&mut self.drag, ui, r.rect, &s.mount_point);
+                    fluent::context_menu(&r, |ui| {
+                        if fluent::menu_item(ui, Some(I::FOLDER_OPEN), t!("Abrir", "Open"), "")
+                            .clicked()
+                        {
+                            action = Some(Action::Navigate(s.mount_point.clone()));
+                            ui.close();
+                        }
+                        if fluent::menu_item(
+                            ui,
+                            Some(I::PLUGS),
+                            t!("Desconectar", "Disconnect"),
+                            "",
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::Disconnect(i));
+                            ui.close();
+                        }
+                    });
                 }
+                let bookmarks = if show_net {
+                    self.ctrl.state.settings.network_bookmarks.as_slice()
+                } else {
+                    &[]
+                };
+                for (i, bm) in bookmarks.iter().enumerate() {
+                    let mounted = shares.iter().any(|s| {
+                        crate::core::network_models::mounted_share_matches_bookmark(s, bm)
+                    });
+                    if mounted {
+                        continue;
+                    }
+                    let r = Self::sidebar_row(
+                        ui,
+                        I::COMPUTER_TOWER,
+                        p.text_tertiary,
+                        &bm.name,
+                        Some(bm.protocol.short_badge()),
+                        false,
+                    );
+                    let r = r.on_hover_ui(|ui| {
+                        ui.label(bm.display_uri());
+                    });
+                    if r.clicked() {
+                        self.network = Some(NetworkForm::from_bookmark(bm));
+                    }
+                    fluent::context_menu(&r, |ui| {
+                        if fluent::menu_item(
+                            ui,
+                            Some(I::PLUGS_CONNECTED),
+                            t!("Conectar…", "Connect…"),
+                            "",
+                        )
+                        .clicked()
+                        {
+                            self.network = Some(NetworkForm::from_bookmark(bm));
+                            ui.close();
+                        }
+                        if fluent::menu_item(
+                            ui,
+                            Some(I::TRASH),
+                            t!("Remover atalho", "Remove shortcut"),
+                            "",
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::RemoveBookmark(i));
+                            ui.close();
+                        }
+                    });
+                }
+                if show_net {
+                    let r = Self::sidebar_row(
+                        ui,
+                        I::GLOBE,
+                        fluent::accent().fill,
+                        t!("Conectar a servidor…", "Connect to server…"),
+                        None,
+                        false,
+                    );
+                    if r.clicked() {
+                        self.network = Some(NetworkForm::default());
+                    }
+                }
+
+                ui.add_space(8.0);
             });
-            let shares = if show_net { self.ctrl.state.mounted_network_shares.clone() } else { Vec::new() };
-            for s in shares {
-                let active = current.starts_with(&s.mount_point);
-                let r = self.sidebar_row(ui, I::SHARE_NETWORK, p.success, &s.display_name, Some(&s.protocol_label), active);
-                let r = r.on_hover_text(format!("{}\n{}", s.source, s.mount_point.display()));
-                if r.clicked() {
-                    nav = Some(s.mount_point.clone());
-                }
-                self.drop_target(ui, r.rect, &s.mount_point);
-                fluent::context_menu(&r, |ui| {
-                    if fluent::menu_item(ui, Some(I::FOLDER_OPEN), t!("Abrir", "Open"), "").clicked() {
-                        self.navigate(s.mount_point.clone());
-                        ui.close();
-                    }
-                    if fluent::menu_item(ui, Some(I::PLUGS), t!("Desconectar", "Disconnect"), "").clicked() {
-                        self.ctrl.disconnect_network(s.clone());
-                        ui.close();
-                    }
-                });
-            }
-            let bookmarks = if show_net { self.ctrl.state.settings.network_bookmarks.clone() } else { Vec::new() };
-            for bm in bookmarks {
-                let mounted = self.ctrl.state.mounted_network_shares.iter().any(|s| crate::core::network_models::mounted_share_matches_bookmark(s, &bm));
-                if mounted {
-                    continue;
-                }
-                let r = self.sidebar_row(ui, I::COMPUTER_TOWER, p.text_tertiary, &bm.name, Some(bm.protocol.short_badge()), false);
-                let r = r.on_hover_text(bm.display_uri());
-                if r.clicked() {
-                    self.network = Some(NetworkForm::from_bookmark(&bm));
-                }
-                fluent::context_menu(&r, |ui| {
-                    if fluent::menu_item(ui, Some(I::PLUGS_CONNECTED), t!("Conectar…", "Connect…"), "").clicked() {
-                        self.network = Some(NetworkForm::from_bookmark(&bm));
-                        ui.close();
-                    }
-                    if fluent::menu_item(ui, Some(I::TRASH), t!("Remover atalho", "Remove shortcut"), "").clicked() {
-                        self.ctrl.delete_network_bookmark(&bm);
-                        ui.close();
-                    }
-                });
-            }
-            if show_net {
-                let r = self.sidebar_row(ui, I::GLOBE, fluent::accent().fill, t!("Conectar a servidor…", "Connect to server…"), None, false);
-                if r.clicked() {
-                    self.network = Some(NetworkForm::default());
-                }
-            }
 
-            ui.add_space(8.0);
-        });
+        match action {
+            Some(Action::Navigate(path)) => {
+                self.navigate(path);
+            }
+            Some(Action::NewTab(path)) => self.open_tab(path),
+            Some(Action::RemoveFavorite(path)) => self.ctrl.remove_favorite(&path),
+            Some(Action::Mount(i)) => {
+                let v = &self.ctrl.state.storage_volumes[i];
+                if let Some(device) = v.device_path.clone() {
+                    let label = v.display_name.clone();
+                    if v.is_encrypted {
+                        self.modal = Some(Modal::LuksPassword {
+                            device,
+                            label,
+                            pass: String::new(),
+                        });
+                    } else {
+                        self.ctrl.mount_volume(device, label);
+                    }
+                }
+            }
+            Some(Action::Unmount(i, eject)) => {
+                let v = &self.ctrl.state.storage_volumes[i];
+                if let Some(device) = v.device_path.clone() {
+                    self.ctrl.unmount_or_eject_volume(
+                        device,
+                        v.parent_disk.clone(),
+                        v.display_name.clone(),
+                        eject,
+                    );
+                }
+            }
+            Some(Action::Properties(i)) => {
+                self.open_volume_properties(self.ctrl.state.storage_volumes[i].clone())
+            }
+            Some(Action::Disconnect(i)) => self
+                .ctrl
+                .disconnect_network(self.ctrl.state.mounted_network_shares[i].clone()),
+            Some(Action::RemoveBookmark(i)) => {
+                let bookmark = self.ctrl.state.settings.network_bookmarks[i].clone();
+                self.ctrl.delete_network_bookmark(&bookmark);
+            }
+            None => {}
+        }
 
         if let Some(path) = nav {
             // Foco no painel esquerdo: Ctrl+C/X/V passam a agir nesta pasta.
@@ -438,31 +748,60 @@ impl GtApp {
 
     fn path_context_menu(&mut self, r: &egui::Response, path: &Path) {
         fluent::context_menu(r, |ui| {
-            if fluent::menu_item(ui, Some(I::SCISSORS), shortcut!("Recortar", "Cut", "X"), "").clicked() {
+            if fluent::menu_item(ui, Some(I::SCISSORS), shortcut!("Recortar", "Cut", "X"), "")
+                .clicked()
+            {
                 self.put_paths_on_clipboard(vec![path.to_path_buf()], true);
                 ui.close();
             }
-            if fluent::menu_item(ui, Some(I::COPY), shortcut!("Copiar", "Copy", "C"), "").clicked() {
+            if fluent::menu_item(ui, Some(I::COPY), shortcut!("Copiar", "Copy", "C"), "").clicked()
+            {
                 self.put_paths_on_clipboard(vec![path.to_path_buf()], false);
                 ui.close();
             }
-            if fluent::menu_item(ui, Some(I::CLIPBOARD), shortcut!("Colar dentro", "Paste inside", "V"), "").clicked() {
-                self.paste_into(Some(path.to_path_buf()), false);
+            if fluent::menu_item(
+                ui,
+                Some(I::CLIPBOARD),
+                shortcut!("Colar dentro", "Paste inside", "V"),
+                "",
+            )
+            .clicked()
+            {
+                self.paste_into(ui.ctx(), Some(path.to_path_buf()), false);
                 ui.close();
             }
             fluent::divider(ui);
-            if fluent::menu_item(ui, Some(I::PLUS), t!("Abrir em nova aba", "Open in new tab"), "").clicked() {
+            if fluent::menu_item(
+                ui,
+                Some(I::PLUS),
+                t!("Abrir em nova aba", "Open in new tab"),
+                "",
+            )
+            .clicked()
+            {
                 self.open_tab(path.to_path_buf());
                 ui.close();
             }
             self.terminal_menu_items(ui, path, "");
-            if fluent::menu_item(ui, Some(I::INFO), t!("Propriedades", "Properties"), "").clicked() {
+            if fluent::menu_item(ui, Some(I::INFO), t!("Propriedades", "Properties"), "").clicked()
+            {
                 self.open_properties(vec![path.to_path_buf()]);
                 ui.close();
             }
             fluent::divider(ui);
             let is_fav = self.ctrl.state.favorites.iter().any(|f| f.path == path);
-            if fluent::menu_item(ui, Some(I::STAR), if is_fav { t!("Remover dos favoritos", "Remove from favorites") } else { t!("Favoritar", "Add to favorites") }, "").clicked() {
+            if fluent::menu_item(
+                ui,
+                Some(I::STAR),
+                if is_fav {
+                    t!("Remover dos favoritos", "Remove from favorites")
+                } else {
+                    t!("Favoritar", "Add to favorites")
+                },
+                "",
+            )
+            .clicked()
+            {
                 self.ctrl.toggle_favorite_path(path);
                 ui.close();
             }

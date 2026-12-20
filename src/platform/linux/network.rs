@@ -1,9 +1,10 @@
+use super::elevation::run_pkexec_output;
+use super::network_parsers::{merge_discovered_host, parse_avahi_output, parse_smbclient_shares};
+use super::storage_parsers::unescape_mount_path;
 use crate::core::network_models::{
-    merge_discovered_host, parse_avahi_output, parse_network_uri, parse_smbclient_shares,
-    split_host_port, validate_credential_value, DiscoveredHost, MountedNetworkShare,
-    NetworkConnectRequest, NetworkProtocol, NetworkShare, NetworkUnmountKind,
+    DiscoveredHost, MountedNetworkShare, NetworkConnectRequest, NetworkProtocol, NetworkShare,
+    NetworkUnmountKind, parse_network_uri, split_host_port, validate_credential_value,
 };
-use crate::core::paths::unescape_mount_path;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -39,8 +40,20 @@ pub fn discover_network_hosts() -> Vec<DiscoveredHost> {
     }
 
     if let Ok(out) = run_command_with_timeout("nmblookup", &["*"], Duration::from_secs(2)) {
-        for ip in parse_nmblookup_ips(&out) {
-            let name = resolve_netbios_name(&ip).unwrap_or_else(|| ip.clone());
+        let ips = parse_nmblookup_ips(&out);
+        let resolved: Vec<(String, String)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = ips
+                .into_iter()
+                .map(|ip| {
+                    scope.spawn(move || {
+                        let name = resolve_netbios_name(&ip).unwrap_or_else(|| ip.clone());
+                        (ip, name)
+                    })
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        for (ip, name) in resolved {
             merge_discovered_host(
                 &mut map,
                 DiscoveredHost {
@@ -98,7 +111,11 @@ pub fn list_smb_shares(
         split_host_port(host_only, None)
     };
     if clean_host.is_empty() {
-        return Err(t!("Informe o nome ou IP do computador na rede.", "Enter the name or IP of the computer on the network.").to_string());
+        return Err(t!(
+            "Informe o nome ou IP do computador na rede.",
+            "Enter the name or IP of the computer on the network."
+        )
+        .to_string());
     }
 
     let mut cmd = Command::new("smbclient");
@@ -124,7 +141,10 @@ pub fn list_smb_shares(
 
     cmd.stdin(Stdio::null());
     let output = cmd.output().map_err(|err| {
-        tf!("`smbclient` não encontrado ({err}). Instale o pacote `smbclient` (Samba).", "`smbclient` not found ({err}). Install the `smbclient` package (Samba).")
+        tf!(
+            "`smbclient` não encontrado ({err}). Instale o pacote `smbclient` (Samba).",
+            "`smbclient` not found ({err}). Install the `smbclient` package (Samba)."
+        )
     })?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -141,9 +161,11 @@ pub fn list_smb_shares(
         || lower.contains("nt_status_logon_failure")
         || lower.contains("session setup failed")
     {
-        return Err(
-            t!("O servidor exige usuário e senha para listar as pastas compartilhadas.", "The server requires a username and password to list the shared folders.").to_string(),
-        );
+        return Err(t!(
+            "O servidor exige usuário e senha para listar as pastas compartilhadas.",
+            "The server requires a username and password to list the shared folders."
+        )
+        .to_string());
     }
     if lower.contains("nt_status_host_unreachable")
         || lower.contains("nt_status_connection_refused")
@@ -151,11 +173,13 @@ pub fn list_smb_shares(
         || lower.contains("connection to")
     {
         return Err(tf!(
-            "Não foi possível conectar ao computador \"{clean_host}\". Verifique se está ligado e com compartilhamento SMB ativo.", "Could not connect to the computer \"{clean_host}\". Check that it is on and has SMB sharing enabled."
+            "Não foi possível conectar ao computador \"{clean_host}\". Verifique se está ligado e com compartilhamento SMB ativo.",
+            "Could not connect to the computer \"{clean_host}\". Check that it is on and has SMB sharing enabled."
         ));
     }
     Err(tf!(
-        "Não foi possível listar pastas de \"{clean_host}\": {}", "Could not list the folders of \"{clean_host}\": {}",
+        "Não foi possível listar pastas de \"{clean_host}\": {}",
+        "Could not list the folders of \"{clean_host}\": {}",
         stderr.trim()
     ))
 }
@@ -316,7 +340,10 @@ fn format_gvfs_name(raw: &str) -> (String, String) {
             return (format!("{srv} ({proto})"), proto.to_string());
         }
     }
-    (tf!("{raw} (REDE)", "{raw} (NETWORK)"), t!("REDE", "NETWORK").to_string())
+    (
+        tf!("{raw} (REDE)", "{raw} (NETWORK)"),
+        t!("REDE", "NETWORK").to_string(),
+    )
 }
 
 pub fn connect_network_share(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
@@ -486,7 +513,8 @@ fn try_mount_kio_fuse(uri: &str) -> Result<PathBuf, String> {
                     return Ok(path);
                 }
                 return Err(tf!(
-                    "Caminho retornado pelo KIO-FUSE inacessível: {mounted}", "Path returned by KIO-FUSE is inaccessible: {mounted}"
+                    "Caminho retornado pelo KIO-FUSE inacessível: {mounted}",
+                    "Path returned by KIO-FUSE is inaccessible: {mounted}"
                 ));
             }
         } else {
@@ -515,7 +543,8 @@ fn try_mount_kio_fuse(uri: &str) -> Result<PathBuf, String> {
                     return Ok(path);
                 }
                 return Err(tf!(
-                    "Caminho retornado pelo KIO-FUSE inacessível: {mounted}", "Path returned by KIO-FUSE is inaccessible: {mounted}"
+                    "Caminho retornado pelo KIO-FUSE inacessível: {mounted}",
+                    "Path returned by KIO-FUSE is inaccessible: {mounted}"
                 ));
             }
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -525,7 +554,11 @@ fn try_mount_kio_fuse(uri: &str) -> Result<PathBuf, String> {
         }
     }
 
-    Err(t!("Serviço KIO-FUSE indisponível nesta sessão.", "KIO-FUSE service unavailable in this session.").to_string())
+    Err(t!(
+        "Serviço KIO-FUSE indisponível nesta sessão.",
+        "KIO-FUSE service unavailable in this session."
+    )
+    .to_string())
 }
 
 fn parse_gdbus_string_tuple(stdout: &str) -> Option<String> {
@@ -569,7 +602,11 @@ fn try_mount_gvfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
     }
 
     if !Path::new("/usr/share/gvfs/mounts").is_dir() {
-        return Err(t!("GVFS não está instalado neste sistema.", "GVFS is not installed on this system.").to_string());
+        return Err(t!(
+            "GVFS não está instalado neste sistema.",
+            "GVFS is not installed on this system."
+        )
+        .to_string());
     }
 
     let mut child = Command::new("gio")
@@ -578,7 +615,12 @@ fn try_mount_gvfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| tf!("Falha ao executar `gio mount`: {e}", "Failed to run `gio mount`: {e}"))?;
+        .map_err(|e| {
+            tf!(
+                "Falha ao executar `gio mount`: {e}",
+                "Failed to run `gio mount`: {e}"
+            )
+        })?;
 
     if let Some(mut stdin) = child.stdin.take() {
         if let Some(ref u) = req.username
@@ -594,9 +636,12 @@ fn try_mount_gvfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
         }
     }
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| tf!("Falha ao aguardar `gio mount`: {e}", "Failed to wait for `gio mount`: {e}"))?;
+    let output = child.wait_with_output().map_err(|e| {
+        tf!(
+            "Falha ao aguardar `gio mount`: {e}",
+            "Failed to wait for `gio mount`: {e}"
+        )
+    })?;
 
     if let Some(p) = resolve_gvfs_local_path(&uri) {
         return Ok(p);
@@ -604,7 +649,11 @@ fn try_mount_gvfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
 
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     Err(if stderr.is_empty() {
-        t!("Não foi possível montar via GVFS.", "Could not mount via GVFS.").to_string()
+        t!(
+            "Não foi possível montar via GVFS.",
+            "Could not mount via GVFS."
+        )
+        .to_string()
     } else {
         stderr
     })
@@ -653,36 +702,42 @@ fn mount_kernel_cifs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
         _cred_guard = None;
     }
 
-    let output = Command::new("pkexec")
-        .args(["mount", "-t", "cifs", &remote])
-        .arg(&mount_dir)
-        .args(["-o", &opts])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            tf!(
-                "Não foi possível iniciar `pkexec mount -t cifs`: {e}\nVerifique se `cifs-utils` e `polkit` estão instalados.", "Could not start `pkexec mount -t cifs`: {e}\nCheck that `cifs-utils` and `polkit` are installed."
-            )
-        })?;
+    mount_network_fs("cifs", &remote, mount_dir, Some(opts))
+}
 
-    if output.status.success() {
+fn mount_network_fs(
+    kind: &str,
+    remote: &str,
+    mount_dir: PathBuf,
+    options: Option<String>,
+) -> Result<PathBuf, String> {
+    let mut args = vec![
+        "mount".into(),
+        "-t".into(),
+        kind.into(),
+        remote.into(),
+        mount_dir.clone().into_os_string(),
+    ];
+    if let Some(opts) = options {
+        args.extend(["-o".into(), opts.into()]);
+    }
+    let output = run_pkexec_output(&args, None, &format!("mount -t {kind}"));
+    if output.as_ref().is_ok_and(|out| out.status.success()) {
         return Ok(mount_dir);
     }
-
     let _ = fs::remove_dir(&mount_dir);
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    let lower = stderr.to_ascii_lowercase();
-    if lower.contains("dismissed") || lower.contains("request dismissed") {
-        return Err(t!("Autenticação administrativa cancelada pelo usuário.", "Administrative authentication canceled by the user.").to_string());
-    }
-    if lower.contains("permission denied") || lower.contains("error(13)") {
-        return Err(
-            t!("Acesso negado pelo servidor SMB. Verifique usuário, senha e domínio/grupo de trabalho.", "Access denied by the SMB server. Check the username, password and domain/workgroup.")
-                .to_string(),
-        );
+    let output = output?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = stderr.trim();
+    if kind == "cifs"
+        && (stderr.to_ascii_lowercase().contains("permission denied")
+            || stderr.contains("error(13)"))
+    {
+        return Err(t!("Acesso negado pelo servidor SMB. Verifique usuário, senha e domínio/grupo de trabalho.", "Access denied by the SMB server. Check the username, password and domain/workgroup.").to_string());
     }
     Err(tf!(
-        "Não foi possível montar `{remote}` via CIFS.\n\nDetalhes: {stderr}", "Could not mount `{remote}` via CIFS.\n\nDetails: {stderr}"
+        "Não foi possível montar `{remote}` via {kind}.\n\nDetalhes: {stderr}",
+        "Could not mount `{remote}` via {kind}.\n\nDetails: {stderr}"
     ))
 }
 
@@ -690,9 +745,11 @@ fn connect_nfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
     let (host, port) = split_host_port(&req.host, req.port);
     let export_raw = req.share_or_path.trim();
     if export_raw.is_empty() {
-        return Err(
-            t!("Informe o caminho exportado pelo servidor NFS (ex.: /srv/compartilhado).", "Enter the path exported by the NFS server (e.g. /srv/shared).").to_string(),
-        );
+        return Err(t!(
+            "Informe o caminho exportado pelo servidor NFS (ex.: /srv/compartilhado).",
+            "Enter the path exported by the NFS server (e.g. /srv/shared)."
+        )
+        .to_string());
     }
     let export = if export_raw.starts_with('/') {
         export_raw.to_string()
@@ -718,22 +775,7 @@ fn connect_nfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
         return Ok(mount_dir);
     }
 
-    let mut cmd = Command::new("pkexec");
-    cmd.args(["mount", "-t", "nfs", &remote]).arg(&mount_dir);
-    if let Some(p) = port {
-        cmd.args(["-o", &format!("port={p}")]);
-    }
-    let output = cmd
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| tf!("Não foi possível executar `pkexec mount -t nfs`: {e}", "Could not run `pkexec mount -t nfs`: {e}"))?;
-
-    if output.status.success() {
-        return Ok(mount_dir);
-    }
-    let _ = fs::remove_dir(&mount_dir);
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    Err(tf!("Não foi possível montar NFS `{remote}`:\n{stderr}", "Could not mount NFS `{remote}`:\n{stderr}"))
+    mount_network_fs("nfs", &remote, mount_dir, port.map(|p| format!("port={p}")))
 }
 
 fn try_mount_sshfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
@@ -791,33 +833,39 @@ fn try_mount_sshfs(req: &NetworkConnectRequest) -> Result<PathBuf, String> {
         let _ = writeln!(stdin, "{pwd}");
     }
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| tf!("Falha ao aguardar `sshfs`: {e}", "Failed to wait for `sshfs`: {e}"))?;
+    let output = child.wait_with_output().map_err(|e| {
+        tf!(
+            "Falha ao aguardar `sshfs`: {e}",
+            "Failed to wait for `sshfs`: {e}"
+        )
+    })?;
 
     if output.status.success() {
         return Ok(mount_dir);
     }
     let _ = fs::remove_dir(&mount_dir);
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    Err(tf!("Falha ao montar SFTP `{remote}`:\n{stderr}", "Failed to mount SFTP `{remote}`:\n{stderr}"))
+    Err(tf!(
+        "Falha ao montar SFTP `{remote}`:\n{stderr}",
+        "Failed to mount SFTP `{remote}`:\n{stderr}"
+    ))
 }
 
 pub fn disconnect_network_share(share: &MountedNetworkShare) -> Result<(), String> {
     match share.unmount_kind {
         NetworkUnmountKind::KernelUmount => {
-            let output = Command::new("pkexec")
-                .arg("umount")
-                .arg(&share.mount_point)
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|e| tf!("Falha ao executar `pkexec umount`: {e}", "Failed to run `pkexec umount`: {e}"))?;
+            let output = run_pkexec_output(
+                &["umount".into(), share.mount_point.clone().into_os_string()],
+                None,
+                "umount",
+            )?;
             if output.status.success() {
                 let _ = fs::remove_dir(&share.mount_point);
                 Ok(())
             } else {
                 Err(tf!(
-                    "Não foi possível desmontar {}:\n{}", "Could not unmount {}:\n{}",
+                    "Não foi possível desmontar {}:\n{}",
+                    "Could not unmount {}:\n{}",
                     share.display_name,
                     String::from_utf8_lossy(&output.stderr).trim()
                 ))
@@ -836,7 +884,12 @@ pub fn disconnect_network_share(share: &MountedNetworkShare) -> Result<(), Strin
                         .stdin(Stdio::null())
                         .output()
                 })
-                .map_err(|e| tf!("Falha ao executar `fusermount3 -u`: {e}", "Failed to run `fusermount3 -u`: {e}"))?;
+                .map_err(|e| {
+                    tf!(
+                        "Falha ao executar `fusermount3 -u`: {e}",
+                        "Failed to run `fusermount3 -u`: {e}"
+                    )
+                })?;
             if output.status.success() {
                 let _ = fs::remove_dir(&share.mount_point);
                 Ok(())
@@ -850,7 +903,12 @@ pub fn disconnect_network_share(share: &MountedNetworkShare) -> Result<(), Strin
                 .arg(&share.mount_point)
                 .stdin(Stdio::null())
                 .output()
-                .map_err(|e| tf!("Falha ao executar `gio mount -u`: {e}", "Failed to run `gio mount -u`: {e}"))?;
+                .map_err(|e| {
+                    tf!(
+                        "Falha ao executar `gio mount -u`: {e}",
+                        "Failed to run `gio mount -u`: {e}"
+                    )
+                })?;
             if output.status.success() {
                 Ok(())
             } else {
@@ -889,7 +947,8 @@ fn user_mount_dir(prefix: &str, host: &str, share: &str) -> Result<PathBuf, Stri
     let dir = base.join(format!("{prefix}-{}-{}", safe(host), safe(share)));
     fs::create_dir_all(&dir).map_err(|e| {
         tf!(
-            "Não foi possível criar diretório de montagem {}: {e}", "Could not create the mount directory {}: {e}",
+            "Não foi possível criar diretório de montagem {}: {e}",
+            "Could not create the mount directory {}: {e}",
             dir.display()
         )
     })?;
@@ -985,7 +1044,12 @@ impl TempSecretFile {
             .write(true)
             .mode(0o600)
             .open(&path)
-            .map_err(|e| tf!("Não foi possível criar arquivo seguro de credenciais: {e}", "Could not create a secure credentials file: {e}"))?;
+            .map_err(|e| {
+                tf!(
+                    "Não foi possível criar arquivo seguro de credenciais: {e}",
+                    "Could not create a secure credentials file: {e}"
+                )
+            })?;
         writeln!(file, "username={username}")
             .and_then(|_| writeln!(file, "password={password}"))
             .and_then(|_| {
@@ -998,7 +1062,10 @@ impl TempSecretFile {
             .and_then(|_| file.sync_all())
             .map_err(|e| {
                 let _ = fs::remove_file(&path);
-                tf!("Falha ao gravar credenciais temporárias: {e}", "Failed to write temporary credentials: {e}")
+                tf!(
+                    "Falha ao gravar credenciais temporárias: {e}",
+                    "Failed to write temporary credentials: {e}"
+                )
             })?;
         Ok(Self { path })
     }

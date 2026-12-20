@@ -16,11 +16,9 @@ mod windows;
 #[cfg(windows)]
 use windows as os;
 
-pub use os::{
-    EGUI_CLIPBOARD_KEYS, clipboard_copy_paths, clipboard_read_files, install_desktop_integration,
-};
 #[cfg(windows)]
 pub use os::drag_out_of_window;
+pub use os::{clipboard_copy_paths, clipboard_read_files, install_desktop_integration};
 #[cfg(target_os = "linux")]
 pub use os::{create_kwin_rule, event_loop_hook, is_kde, kwin_rule_state, running_on_x11};
 
@@ -106,20 +104,52 @@ impl Default for NativeDialogs {
 }
 
 impl NativeDialogs {
-    pub fn pick_folder(&self, ctx: &eframe::egui::Context, title: &str, start: &Path, purpose: DialogPurpose) {
+    pub fn pick_folder(
+        &self,
+        ctx: &eframe::egui::Context,
+        title: &str,
+        start: &Path,
+        purpose: DialogPurpose,
+    ) {
         self.run(ctx, title, start, purpose, DialogKind::Folder);
     }
 
-    pub fn pick_file(&self, ctx: &eframe::egui::Context, title: &str, start: &Path, purpose: DialogPurpose) {
+    pub fn pick_file(
+        &self,
+        ctx: &eframe::egui::Context,
+        title: &str,
+        start: &Path,
+        purpose: DialogPurpose,
+    ) {
         self.run(ctx, title, start, purpose, DialogKind::OpenFile);
     }
 
-    pub fn save_file(&self, ctx: &eframe::egui::Context, title: &str, suggested: &Path, purpose: DialogPurpose) {
+    pub fn save_file(
+        &self,
+        ctx: &eframe::egui::Context,
+        title: &str,
+        suggested: &Path,
+        purpose: DialogPurpose,
+    ) {
         self.run(ctx, title, suggested, purpose, DialogKind::SaveFile);
     }
 
-    fn run(&self, ctx: &eframe::egui::Context, title: &str, start: &Path, purpose: DialogPurpose, kind: DialogKind) {
-        os::run_dialog(self.tx.clone(), ctx.clone(), title.to_string(), start.to_path_buf(), purpose, kind);
+    fn run(
+        &self,
+        ctx: &eframe::egui::Context,
+        title: &str,
+        start: &Path,
+        purpose: DialogPurpose,
+        kind: DialogKind,
+    ) {
+        os::run_dialog(
+            self.tx.clone(),
+            ctx.clone(),
+            title.to_string(),
+            start.to_path_buf(),
+            purpose,
+            kind,
+        );
     }
 
     pub fn poll(&self) -> Option<DialogOutcome> {

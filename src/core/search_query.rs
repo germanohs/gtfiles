@@ -1,10 +1,13 @@
-use crate::core::matcher::{
-    FileSearchMatcher, NeedleMatcher, SinglePattern, contains_case_insensitive,
-};
-use crate::core::models::{ContentMatchLine, ContentSearchSummary};
-use jiff::Timestamp;
-use jiff::civil::Date;
+mod dates;
+use dates::DateFilter;
+pub use dates::DateRange;
+mod preview;
+
+use crate::core::matcher::{FileSearchMatcher, NeedleMatcher, SinglePattern};
+use crate::core::models::ContentSearchSummary;
 use jiff::tz::TimeZone;
+use preview::{build_preview_for_lines, merge_spans};
+pub(crate) use preview::{count_line_breaks, preview_line, preview_range, suffix_start};
 use regex::{Regex, RegexBuilder};
 use std::time::SystemTime;
 use thiserror::Error;
@@ -42,69 +45,6 @@ pub enum ContentEncoding {
     AutoUtf8OrLatin1 = 3,
     Iso88591 = 4,
     Ibm850 = 5,
-}
-
-/// Optional inclusive local calendar day bounds (`De` ..= `Até`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DateRange {
-    pub after: Option<Date>,
-    pub before: Option<Date>,
-}
-
-impl DateRange {
-    pub fn new(after: Option<Date>, before: Option<Date>) -> Self {
-        Self { after, before }
-    }
-
-    pub fn has_criteria(&self) -> bool {
-        self.after.is_some() || self.before.is_some()
-    }
-
-    pub fn validate(&self, label: &str) -> Result<Self, SearchQueryError> {
-        if let (Some(a), Some(b)) = (self.after, self.before)
-            && a > b
-        {
-            return Err(SearchQueryError(tf!(
-                "O período de {label} é inválido: Depois de deve ser anterior ou igual a Antes de.",
-                "The {label} date range is invalid: the start date must be earlier than or equal to the end date."
-            )));
-        }
-        Ok(*self)
-    }
-
-    pub fn matches_date(&self, day: Date) -> bool {
-        if let Some(a) = self.after
-            && day < a
-        {
-            return false;
-        }
-        if let Some(b) = self.before
-            && day > b
-        {
-            return false;
-        }
-        true
-    }
-
-    pub fn matches_local(&self, dt: Option<Timestamp>) -> bool {
-        if !self.has_criteria() {
-            return true;
-        }
-        match dt {
-            Some(ts) => self.matches_date(TimeZone::system().to_datetime(ts).date()),
-            None => false,
-        }
-    }
-
-    pub fn matches_system_time(&self, st: Option<SystemTime>) -> bool {
-        if !self.has_criteria() {
-            return true;
-        }
-        match st.and_then(|t| Timestamp::try_from(t).ok()) {
-            Some(ts) => self.matches_date(TimeZone::system().to_datetime(ts).date()),
-            None => false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,10 +122,11 @@ enum ContentMatcher {
 pub struct CompiledSearchQuery {
     name: NameMatcher,
     content: ContentMatcher,
-    or_scan: Option<aho_corasick::AhoCorasick>,
-    modified: DateRange,
-    created: DateRange,
-    last_accessed: DateRange,
+    /// Aho-Corasick fast path for OR-of-plain-substrings: `(automaton, case_sensitive)`.
+    or_scan: Option<(aho_corasick::AhoCorasick, bool)>,
+    modified: DateFilter,
+    created: DateFilter,
+    last_accessed: DateFilter,
     whole_word: bool,
 }
 
@@ -253,32 +194,40 @@ impl CompiledSearchQuery {
             }
         };
 
-        // Case-sensitive ORs of plain substrings can be evaluated in one pass.
+        // ORs of plain substrings (case-sensitive or ASCII case-insensitive) can be evaluated in one pass.
         let or_scan = if let ContentMatcher::Boolean(BooleanExpr::Or(terms)) = &content
             && terms.len() >= 3
-            && request.match_case
             && !request.whole_word
         {
             terms
                 .iter()
                 .map(|term| match term {
-                    BooleanExpr::Term(TermMatcher::Substring(pattern)) => {
+                    BooleanExpr::Term(TermMatcher::Substring(pattern))
+                        if request.match_case || pattern.text.is_ascii() =>
+                    {
                         Some(pattern.text.as_str())
                     }
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()
-                .and_then(|words| aho_corasick::AhoCorasick::new(words).ok())
+                .and_then(|words| {
+                    aho_corasick::AhoCorasickBuilder::new()
+                        .ascii_case_insensitive(!request.match_case)
+                        .build(words)
+                        .ok()
+                        .map(|ac| (ac, request.match_case))
+                })
         } else {
             None
         };
+        let zone = std::cell::LazyCell::new(TimeZone::system);
         Ok(Self {
             or_scan,
             name,
             content,
-            modified,
-            created,
-            last_accessed,
+            modified: DateFilter::compile(modified, &zone),
+            created: DateFilter::compile(created, &zone),
+            last_accessed: DateFilter::compile(last_accessed, &zone),
             whole_word: request.whole_word,
         })
     }
@@ -322,18 +271,33 @@ impl CompiledSearchQuery {
         match &self.content {
             ContentMatcher::Always => true,
             ContentMatcher::Literal(pattern) => pattern.is_match(content),
-            ContentMatcher::Boolean(expr) => self
-                .or_scan
-                .as_ref()
-                .map_or_else(|| expr.is_match(content), |scan| scan.is_match(content)),
+            ContentMatcher::Boolean(expr) => {
+                if let Some((scan, case_sensitive)) = &self.or_scan {
+                    if scan.is_match(content) {
+                        return true;
+                    }
+                    if *case_sensitive || content.is_ascii() {
+                        return false;
+                    }
+                }
+                expr.is_match(content)
+            }
             ContentMatcher::Regex(re) => re.is_match(content),
         }
     }
 
     /// A expressão vale para o conteúdo completo, inclusive quando atravessa linhas.
     pub(crate) fn preview_if_matched(&self, text: &str) -> Option<ContentSearchSummary> {
+        self.preview_if_matched_with_limit(text, MAX_PREVIEW_LINES)
+    }
+
+    pub(crate) fn preview_if_matched_with_limit(
+        &self,
+        text: &str,
+        max_lines: usize,
+    ) -> Option<ContentSearchSummary> {
         if self.matches_content(text) {
-            self.extract_content_preview(text)
+            self.extract_preview(text, max_lines)
         } else {
             None
         }
@@ -342,13 +306,19 @@ impl CompiledSearchQuery {
     /// Extrai linhas correspondentes e intervalos de destaque para buscas Boolean/Regex
     /// (complementando o streaming linha-a-linha do modo Literal).
     pub fn extract_content_preview(&self, content: &str) -> Option<ContentSearchSummary> {
+        self.extract_preview(content, MAX_PREVIEW_LINES)
+    }
+
+    fn extract_preview(&self, content: &str, max_lines: usize) -> Option<ContentSearchSummary> {
         match &self.content {
             ContentMatcher::Always | ContentMatcher::Literal(_) => None,
             ContentMatcher::Regex(re) => Some(build_preview_for_lines(
                 content,
-                MAX_PREVIEW_LINES,
-                MAX_PREVIEW_CHARACTERS,
-                |line| {
+                max_lines,
+                |line, need_spans| {
+                    if !need_spans {
+                        return (re.is_match(line), Vec::new());
+                    }
                     let spans: Vec<(usize, usize)> =
                         re.find_iter(line).map(|m| (m.start(), m.end())).collect();
                     (!spans.is_empty(), spans)
@@ -359,9 +329,16 @@ impl CompiledSearchQuery {
                 expr.collect_positive_terms(&mut positive_terms);
                 Some(build_preview_for_lines(
                     content,
-                    MAX_PREVIEW_LINES,
-                    MAX_PREVIEW_CHARACTERS,
-                    |line| {
+                    max_lines,
+                    |line, need_spans| {
+                        if !need_spans {
+                            let any = if positive_terms.is_empty() {
+                                expr.is_match(line)
+                            } else {
+                                positive_terms.iter().any(|t| t.is_match(line))
+                            };
+                            return (any, Vec::new());
+                        }
                         let mut spans = Vec::new();
                         for term in &positive_terms {
                             term.append_matches(line, &mut spans);
@@ -384,17 +361,6 @@ impl CompiledSearchQuery {
         self.modified.matches_system_time(modified)
             && self.created.matches_system_time(created)
             && self.last_accessed.matches_system_time(last_accessed)
-    }
-
-    pub fn matches_local_dates(
-        &self,
-        modified: Option<Timestamp>,
-        created: Option<Timestamp>,
-        last_accessed: Option<Timestamp>,
-    ) -> bool {
-        self.modified.matches_local(modified)
-            && self.created.matches_local(created)
-            && self.last_accessed.matches_local(last_accessed)
     }
 }
 
@@ -450,16 +416,42 @@ impl LiteralPattern {
     fn is_match(&self, value: &str) -> bool {
         if self
             .matcher
-            .find_first_bounded(value, self.whole_word, false)
+            .find_first_bounded(value, 0, self.whole_word, false)
             .is_some()
         {
             return true;
         }
-        // Compatibilidade com a caixa Unicode da busca booleana em texto já decodificado.
-        !self.whole_word
-            && matches!(self.matcher, NeedleMatcher::AsciiInsensitive { .. })
-            && value.contains(['ı', 'ſ'])
-            && contains_case_insensitive(value, &self.text.to_ascii_uppercase())
+        self.fold_special_letters(value).is_some_and(|folded| {
+            self.matcher
+                .find_first_bounded(&folded, 0, false, false)
+                .is_some()
+        })
+    }
+
+    // A caixa Unicode da busca booleana também reconhece ı e ſ como I e S.
+    // Não percorra o texto outra vez se o termo não puder conter essas letras.
+    fn fold_special_letters(&self, value: &str) -> Option<String> {
+        if self.whole_word
+            || !matches!(self.matcher, NeedleMatcher::AsciiInsensitive { .. })
+            || !self
+                .text
+                .bytes()
+                .any(|b| matches!(b, b'i' | b'I' | b's' | b'S'))
+            || value.is_ascii()
+            || !value.contains(['ı', 'ſ'])
+        {
+            return None;
+        }
+        Some(
+            value
+                .chars()
+                .map(|ch| match ch {
+                    'ı' => 'i',
+                    'ſ' => 's',
+                    _ => ch,
+                })
+                .collect(),
+        )
     }
 }
 
@@ -479,9 +471,28 @@ impl TermMatcher {
 
     fn append_matches(&self, value: &str, spans: &mut Vec<(usize, usize)>) {
         if let Self::Substring(pattern) = self {
-            pattern
-                .matcher
-                .append_matches(value, pattern.whole_word, 0, spans);
+            let folded = pattern.fold_special_letters(value);
+            let first = spans.len();
+            pattern.matcher.append_matches(
+                folded.as_deref().unwrap_or(value),
+                pattern.whole_word,
+                0,
+                spans,
+            );
+            if folded.is_some() {
+                // Cada ı ou ſ normalizado encurtou o texto em um byte. Restaure os
+                // índices no original numa única passagem pelas ocorrências.
+                let mut changes = value.match_indices(['ı', 'ſ']).peekable();
+                let mut delta = 0;
+                for (start, end) in &mut spans[first..] {
+                    for offset in [start, end] {
+                        while changes.next_if(|&(i, _)| i < *offset + delta).is_some() {
+                            delta += 1;
+                        }
+                        *offset += delta;
+                    }
+                }
+            }
         }
     }
 }
@@ -817,140 +828,4 @@ pub fn has_word_boundaries(text: &str, start: usize, end: usize) -> bool {
         return false;
     }
     true
-}
-
-fn merge_spans(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
-    spans.retain(|&(s, e)| s < e);
-    if spans.len() < 2 {
-        return spans;
-    }
-    spans.sort_unstable();
-    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
-    for (s, e) in spans {
-        if let Some(last) = merged.last_mut()
-            && s <= last.1
-        {
-            last.1 = last.1.max(e);
-            continue;
-        }
-        merged.push((s, e));
-    }
-    merged
-}
-
-fn build_preview_for_lines<F>(
-    content: &str,
-    max_lines: usize,
-    max_chars: usize,
-    mut eval_line: F,
-) -> ContentSearchSummary
-where
-    F: FnMut(&str) -> (bool, Vec<(usize, usize)>),
-{
-    let mut matching_lines = 0u64;
-    let mut lines = Vec::new();
-    let mut preview_truncated = false;
-    let bytes = content.as_bytes();
-    let mut pos = 0usize;
-    let mut line_number = 1u64;
-
-    while pos < bytes.len() {
-        let (line_end, next_pos) = match memchr::memchr2(b'\r', b'\n', &bytes[pos..]) {
-            Some(rel) => {
-                let end = pos + rel;
-                let mut np = end + 1;
-                if bytes[end] == b'\r' && bytes.get(np) == Some(&b'\n') {
-                    np += 1;
-                }
-                (end, np)
-            }
-            None => (bytes.len(), bytes.len()),
-        };
-
-        let line = &content[pos..line_end];
-        let (matched, spans) = eval_line(line);
-        if matched {
-            matching_lines += 1;
-            if lines.len() < max_lines {
-                let (snippet, clipped, shifted_spans) =
-                    truncate_line_around_span(line, spans.first().copied(), &spans, max_chars);
-                preview_truncated |= clipped;
-                lines.push(ContentMatchLine {
-                    line_number,
-                    text: snippet,
-                    matches: shifted_spans,
-                });
-            } else {
-                preview_truncated = true;
-            }
-        }
-        line_number += 1;
-        pos = next_pos;
-    }
-
-    ContentSearchSummary {
-        matching_lines,
-        lines,
-        preview_truncated,
-    }
-}
-
-fn truncate_line_around_span(
-    line: &str,
-    anchor: Option<(usize, usize)>,
-    spans: &[(usize, usize)],
-    max_chars: usize,
-) -> (String, bool, Vec<(usize, usize)>) {
-    let total_chars = line.chars().count();
-    if total_chars <= max_chars {
-        return (line.to_string(), false, spans.to_vec());
-    }
-    let anchor_byte = anchor.map_or(0, |(s, _)| s.min(line.len()));
-    let anchor_char = line[..anchor_byte].chars().count();
-    let start_char = anchor_char.saturating_sub(PREVIEW_CONTEXT);
-    let has_lead = start_char > 0;
-    let body_cap = max_chars.saturating_sub(usize::from(has_lead) + 1);
-    let start_byte = line
-        .char_indices()
-        .nth(start_char)
-        .map_or(0, |(idx, _)| idx);
-    let end_char = (start_char + body_cap).min(total_chars);
-    let has_tail = end_char < total_chars;
-    let end_byte = if has_tail {
-        line.char_indices()
-            .nth(end_char)
-            .map_or(line.len(), |(idx, _)| idx)
-    } else {
-        line.len()
-    };
-
-    let mut text = String::with_capacity(end_byte - start_byte + 8);
-    let lead_bytes = if has_lead {
-        text.push('…');
-        '…'.len_utf8()
-    } else {
-        0
-    };
-    text.push_str(&line[start_byte..end_byte]);
-    if has_tail {
-        text.push('…');
-    }
-
-    let shifted = spans
-        .iter()
-        .filter_map(|&(s, e)| {
-            let cs = s.max(start_byte).min(end_byte);
-            let ce = e.max(start_byte).min(end_byte);
-            if ce > cs {
-                let ns = lead_bytes + (cs - start_byte);
-                let ne = lead_bytes + (ce - start_byte);
-                if text.is_char_boundary(ns) && text.is_char_boundary(ne) {
-                    return Some((ns, ne));
-                }
-            }
-            None
-        })
-        .collect();
-
-    (text, true, shifted)
 }

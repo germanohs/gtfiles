@@ -7,27 +7,20 @@ use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
 };
-use std::{fs, time::Instant};
+use std::{fs, sync::Arc, time::Instant};
 
 #[derive(Default)]
-pub struct Cache(VecDeque<(PathBuf, bool, Vec<ExplorerItem>)>);
+pub struct Cache(VecDeque<(PathBuf, bool, Arc<Vec<ExplorerItem>>)>);
 impl Cache {
-    pub fn remember<'a>(
-        &mut self,
-        path: &Path,
-        hidden: bool,
-        items: impl Into<std::borrow::Cow<'a, [ExplorerItem]>>,
-    ) {
-        let items = items.into();
+    pub fn remember(&mut self, path: &Path, hidden: bool, items: Arc<Vec<ExplorerItem>>) {
         self.0.retain(|(p, _, _)| p != path);
         if items.is_empty() || items.len() > 2048 {
             return;
         }
-        self.0
-            .push_front((path.to_owned(), hidden, items.into_owned()));
+        self.0.push_front((path.to_owned(), hidden, items));
         self.0.truncate(8);
     }
-    pub fn take(&mut self, path: &Path, hidden: bool) -> Option<Vec<ExplorerItem>> {
+    pub fn take(&mut self, path: &Path, hidden: bool) -> Option<Arc<Vec<ExplorerItem>>> {
         let i = self
             .0
             .iter()
@@ -179,7 +172,6 @@ pub(super) fn read_children(path: &Path, show_hidden: bool) -> std::io::Result<V
             tooltip: path.to_string_lossy().into_owned(),
             path: Some(path),
             name,
-            icon_name: "folder-symbolic".to_string(),
             loaded: false,
             is_placeholder: false,
             device_path: None,

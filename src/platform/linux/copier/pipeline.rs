@@ -1,41 +1,70 @@
 //! Um leitor adianta blocos enquanto o executor grava em ordem. A fila de
 //! buffers livres limita a memória e freia o leitor quando o destino demora.
 use super::{CancelToken, FALLBACK_BUF_SIZE, File, cancelled_error};
+use crate::platform::linux::copy_affinity;
 use crossbeam_channel::bounded;
 use std::io;
+use std::ops::Range;
 use std::os::unix::fs::FileExt;
 
 const BUFFERS: usize = 3;
+const BTRFS_BLOCK: usize = 2 << 20;
+pub(super) type Buffers = [Vec<u8>; BUFFERS];
+
+pub(super) enum Layout {
+    Standard,
+    Btrfs { probe_disk: bool },
+}
 
 /// Retorna `false` somente se o leitor não pôde iniciar. Nesse caso nenhum
 /// byte foi gravado e o chamador ainda pode fazer a cópia sequencial.
 pub(super) fn copy(
     src: &File,
     dst: &File,
-    start: u64,
-    end: u64,
+    Range { start, end }: Range<u64>,
+    layout: Layout,
+    buffers: &mut Buffers,
     cancel: &CancelToken,
-    report: &mut impl FnMut(u64) -> io::Result<()>,
+    report: &mut impl FnMut(u64, bool) -> io::Result<()>,
 ) -> io::Result<bool> {
     if cancel.is_cancelled() {
         return Err(cancelled_error());
     }
+    // O leitor herda a máscara e a guarda restaura a do executor.
+    let _affinity = if matches!(layout, Layout::Btrfs { .. }) {
+        copy_affinity::performance_cpus().and_then(|cpus| copy_affinity::prefer(&cpus, 2))
+    } else {
+        None
+    };
     std::thread::scope(|scope| {
         let (recycle, free) = bounded(BUFFERS);
         let (ready, blocks) = bounded(BUFFERS);
-        for _ in 0..BUFFERS {
-            recycle.send(vec![0; FALLBACK_BUF_SIZE]).unwrap();
+        // Só as fatias circulam entre as threads. Mesmo se houver erro,
+        // os buffers ficam com o executor para a próxima extensão.
+        // Dois blocos de 2 MiB mantêm uma leitura e uma gravação em andamento.
+        // O terceiro buffer fica livre nas transferências grandes para Btrfs.
+        let (count, size, probe_disk) = match layout {
+            Layout::Btrfs { probe_disk } => (2, BTRFS_BLOCK, probe_disk),
+            Layout::Standard => (BUFFERS, FALLBACK_BUF_SIZE, false),
+        };
+        for buf in &mut buffers[..count] {
+            buf.resize(size, 0);
+            recycle.send(buf.as_mut_slice()).unwrap();
         }
         let read = move || -> io::Result<()> {
             let mut pos = start;
             while pos < end {
-                let Ok(mut buf) = free.recv() else { break };
+                let Ok(buf) = free.recv() else { break };
                 if cancel.is_cancelled() {
                     return Err(cancelled_error());
                 }
                 let n = (end - pos).min(buf.len() as u64) as usize;
                 src.read_exact_at(&mut buf[..n], pos)?;
-                if ready.send((pos, buf, n)).is_err() {
+                // O leitor é novo. Só antecipe a gravação no modo padrão se a
+                // primeira leitura indicou acesso ao disco.
+                let cold_start =
+                    probe_disk && pos == start && crate::platform::fs_ops::thread_read_from_disk();
+                if ready.send((pos, buf, n, cold_start)).is_err() {
                     break;
                 }
                 pos += n as u64;
@@ -50,12 +79,12 @@ pub(super) fn copy(
         };
         // Ao sair por erro, os canais fecham antes de o escopo aguardar o
         // leitor. A publicação e o progresso continuam no executor da cópia.
-        for (offset, buf, n) in blocks {
+        for (offset, buf, n, cold_start) in blocks {
             if cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
             dst.write_all_at(&buf[..n], offset)?;
-            report(n as u64)?;
+            report(n as u64, cold_start)?;
             let _ = recycle.send(buf);
         }
         reader.join().expect("gt-copy-read")?;
@@ -66,6 +95,51 @@ pub(super) fn copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_btrfs_uses_two_buffers_and_preserves_non_aligned_boundaries() {
+        let src = tempfile::tempfile().unwrap();
+        let dst = tempfile::tempfile().unwrap();
+        let mut buffers = Buffers::default();
+        let start = 901;
+        let size = BTRFS_BLOCK * 3 + 17;
+        let end = start + size as u64;
+        let mut data = vec![0u8; size];
+        for (index, chunk) in data.chunks_mut(BTRFS_BLOCK).enumerate() {
+            chunk.fill(index as u8 + 1);
+        }
+        src.write_all_at(&data, start).unwrap();
+        dst.write_all_at(b"<", start - 1).unwrap();
+        dst.write_all_at(b">", end).unwrap();
+        let mut calls = Vec::new();
+        assert!(
+            copy(
+                &src,
+                &dst,
+                start..end,
+                Layout::Btrfs { probe_disk: false },
+                &mut buffers,
+                &CancelToken::new(),
+                &mut |bytes, cold_start| {
+                    assert!(!cold_start);
+                    calls.push(bytes);
+                    Ok(())
+                },
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            buffers.each_ref().map(Vec::len),
+            [BTRFS_BLOCK, BTRFS_BLOCK, 0]
+        );
+        let block = BTRFS_BLOCK as u64;
+        assert_eq!(calls, [block, block, block, 17]);
+        let mut actual = vec![0; size + 2];
+        dst.read_exact_at(&mut actual, start - 1).unwrap();
+        assert_eq!(actual[0], b'<');
+        assert_eq!(&actual[1..size + 1], data);
+        assert_eq!(actual[size + 1], b'>');
+    }
 
     #[test]
     fn writes_only_the_requested_extent_including_its_short_tail() {
@@ -80,10 +154,18 @@ mod tests {
         dst.write_all_at(b">", end).unwrap();
         let mut calls = vec![];
         assert!(
-            copy(&src, &dst, start, end, &CancelToken::new(), &mut |n| {
-                calls.push(n);
-                Ok(())
-            })
+            copy(
+                &src,
+                &dst,
+                start..end,
+                Layout::Standard,
+                &mut Buffers::default(),
+                &CancelToken::new(),
+                &mut |n, _| {
+                    calls.push(n);
+                    Ok(())
+                }
+            )
             .unwrap()
         );
         assert_eq!(calls, [FALLBACK_BUF_SIZE as u64, 31]);
@@ -92,6 +174,45 @@ mod tests {
         assert_eq!(actual[0], b'<');
         assert_eq!(&actual[1..size + 1], data);
         assert_eq!(actual[size + 1], b'>');
+    }
+
+    #[test]
+    fn buffers_survive_a_failed_extent_and_are_reused_without_stale_bytes() {
+        let src = tempfile::tempfile().unwrap();
+        let dst = tempfile::tempfile().unwrap();
+        let mut buffers = Buffers::default();
+        let token = CancelToken::new();
+        let size = FALLBACK_BUF_SIZE * BUFFERS + 37;
+        src.write_all_at(&vec![0xff; size], 0).unwrap();
+        copy(
+            &src,
+            &dst,
+            0..size as u64,
+            Layout::Standard,
+            &mut buffers,
+            &token,
+            &mut |_, _| Err(io::ErrorKind::Interrupted.into()),
+        )
+        .unwrap_err();
+        let pointers = buffers.each_ref().map(Vec::as_ptr);
+        let data = vec![0x55; size];
+        src.write_all_at(&data, 0).unwrap();
+        assert!(
+            copy(
+                &src,
+                &dst,
+                0..size as u64,
+                Layout::Standard,
+                &mut buffers,
+                &token,
+                &mut |_, _| Ok(())
+            )
+            .unwrap()
+        );
+        assert_eq!(buffers.each_ref().map(Vec::as_ptr), pointers);
+        let mut actual = vec![0; size];
+        dst.read_exact_at(&mut actual, 0).unwrap();
+        assert_eq!(actual, data);
     }
 
     #[test]
@@ -104,14 +225,22 @@ mod tests {
             let dst = tempfile::tempfile().unwrap();
             let token = CancelToken::new();
             let mut written = 0;
-            let result = copy(&src, &dst, 0, size, &token, &mut |delta| {
-                written += delta;
-                if fail {
-                    return Err(io::Error::from_raw_os_error(libc::ENOSPC));
-                }
-                token.cancel();
-                Ok(())
-            });
+            let result = copy(
+                &src,
+                &dst,
+                0..size,
+                Layout::Standard,
+                &mut Buffers::default(),
+                &token,
+                &mut |delta, _| {
+                    written += delta;
+                    if fail {
+                        return Err(io::Error::from_raw_os_error(libc::ENOSPC));
+                    }
+                    token.cancel();
+                    Ok(())
+                },
+            );
             let error = result.unwrap_err();
             if fail {
                 assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
@@ -130,10 +259,18 @@ mod tests {
         let block = FALLBACK_BUF_SIZE as u64;
         src.set_len(block + 10).unwrap();
         let mut written = 0;
-        let err = copy(&src, &dst, 0, 2 * block, &CancelToken::new(), &mut |n| {
-            written += n;
-            Ok(())
-        })
+        let err = copy(
+            &src,
+            &dst,
+            0..2 * block,
+            Layout::Standard,
+            &mut Buffers::default(),
+            &CancelToken::new(),
+            &mut |n, _| {
+                written += n;
+                Ok(())
+            },
+        )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
         assert_eq!(written, block);
@@ -147,7 +284,16 @@ mod tests {
         src.set_len(len).unwrap();
         let input = tempfile::NamedTempFile::new().unwrap();
         let dst = File::open(input.path()).unwrap();
-        let err = copy(&src, &dst, 0, len, &CancelToken::new(), &mut |_| panic!()).unwrap_err();
+        let err = copy(
+            &src,
+            &dst,
+            0..len,
+            Layout::Standard,
+            &mut Buffers::default(),
+            &CancelToken::new(),
+            &mut |_, _| panic!(),
+        )
+        .unwrap_err();
         assert_eq!(err.raw_os_error(), Some(libc::EBADF));
     }
 }

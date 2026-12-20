@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 0.0.16** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.16/docs/macOS.md#english).
+This manual covers **GT Files 0.0.17** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md#english).
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -29,7 +29,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [0.0.16 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.16). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [0.0.17 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 To build from source on Linux, install stable Rust, Clang, LLD and OpenGL development libraries. Run these commands in the source directory.
 
@@ -199,12 +199,16 @@ There are three presets:
 
 On Linux, **Write mode** applies to new copies and to the copy stage of moves between drives.
 
-- **Default (system cache)** keeps the existing behavior. Linux decides when to send data to the drive. The window may show completion while the system is still writing.
+- **Default (system cache)** uses the Linux cache and can report completion while the system is still writing. When copying a large file from another local volume to Btrfs, GT Files may ask Linux to start writing during the read without waiting for a final data sync.
 - **Continuous writing** starts writing during reads and waits for data to sync before publishing each eligible file. This can shorten the time until data reaches the drive while increasing the time shown in the window. If the sync fails, GT Files keeps the source and the file it would have replaced.
 
 Continuous writing applies to **files of 32 MiB or more** when both volumes use Btrfs, ext4, XFS or F2FS. Smaller files, block clones, renames, network shares and elevated operations keep their usual behavior. **Finishing writes…** means the last block has been delivered and files still need to be synced or published. See the [two-drive measurements in Portuguese](benchmark/io-2026-12-19.md).
 
-Thread settings are upper bounds. New jobs share resources with active operations. Btrfs copies use up to four workers on the same volume or eight across volumes. Deletion uses up to two.
+Thread settings are upper bounds. New jobs share resources with active operations. Btrfs copies use up to four workers on the same volume or eight across volumes. Large sets of small files from another local volume may use up to five. Deletion uses up to two.
+
+When copying a single file from another local volume to Btrfs with at least two worker slots available, GT Files can overlap reads and writes. For contiguous data ranges of at least 256 MiB, it uses two 2 MiB buffers and prefers performance cores during that stage. For ranges of at least 1 GiB, default mode can start writes early if the first block required disk access. See the [large file measurements in Portuguese](benchmark/arquivos-grandes-btrfs-2026-12-20.md).
+
+When copying **two files of at least 256 MiB each** from another local volume to Btrfs, GT Files can use a reader per file if four slots are available. For **three or more files**, it uses the existing copy workers. With at least three workers, default mode can start writes early for ranges of **at least 32 MiB** if the first three files in the queue each meet that threshold and the largest is at most twice the size of the smallest. In both cases, early writes in default mode depend on evidence of disk access during the first read. The time to sync the data may decrease even if the time shown in the window barely changes. See the [64 MiB and 32 MiB comparison](benchmark/limite-32-mib-btrfs-2026-12-20.md) and the [parallel copy measurements](benchmark/lotes-grandes-btrfs-2026-12-20.md), both in Portuguese.
 
 GT Files uses file count and size to estimate each worker's share of the copy. Files that account for a large share start first. As soon as a worker finishes a file, it picks up the next one, so a slow transfer keeps only one worker busy. The estimate only affects scheduling. Progress still counts actual file bytes.
 

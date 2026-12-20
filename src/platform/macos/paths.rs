@@ -1,12 +1,9 @@
 //! Caminhos por usuário e comparação de nomes em volumes do macOS.
 use crate::core::models::Place;
+use crate::platform::paths::home_dir;
 use objc2_foundation::{NSString, NSStringCompareOptions};
 use std::ffi::{CString, OsStr, OsString};
 use std::path::{Path, PathBuf};
-
-pub fn fallback_root() -> PathBuf {
-    PathBuf::from("/")
-}
 
 /// Impede que a operação recursiva atravesse a raiz de uma unidade montada.
 pub(crate) fn is_volume_root(path: &Path) -> bool {
@@ -29,12 +26,6 @@ pub(crate) fn is_volume_root(path: &Path) -> bool {
     })
 }
 
-pub fn home_dir() -> PathBuf {
-    std::env::home_dir()
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(fallback_root)
-}
-
 pub fn settings_path() -> PathBuf {
     home_dir().join("Library/Application Support/GTFiles/settings.json")
 }
@@ -46,43 +37,21 @@ pub fn error_log_path() -> PathBuf {
 pub fn default_places() -> Vec<Place> {
     let home = home_dir();
     [
-        (t!("Início", "Home"), home.clone(), "user-home-symbolic"),
-        (
-            t!("Mesa", "Desktop"),
-            home.join("Desktop"),
-            "user-desktop-symbolic",
-        ),
-        (
-            t!("Documentos", "Documents"),
-            home.join("Documents"),
-            "folder-documents-symbolic",
-        ),
-        (
-            "Downloads",
-            home.join("Downloads"),
-            "folder-download-symbolic",
-        ),
+        (t!("Início", "Home"), home.clone()),
+        (t!("Mesa", "Desktop"), home.join("Desktop")),
+        (t!("Documentos", "Documents"), home.join("Documents")),
+        ("Downloads", home.join("Downloads")),
         (
             t!("Aplicativos", "Applications"),
             PathBuf::from("/Applications"),
-            "applications-other-symbolic",
         ),
     ]
     .into_iter()
-    .map(|(name, path, icon)| Place {
+    .map(|(name, path)| Place {
         name: name.to_owned(),
         path,
-        icon_name: icon.to_owned(),
     })
     .collect()
-}
-
-pub fn uri_path(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
-pub fn path_from_uri(decoded: &str) -> PathBuf {
-    PathBuf::from(decoded)
 }
 
 /// A validação do destino recusa links. Só resolvemos os três aliases conhecidos

@@ -17,10 +17,53 @@ pub(crate) fn is_local_fs(path: &Path) -> bool {
     fs_type(path).is_some_and(|kind| kind == libc::TMPFS_MAGIC as u32 || disk_fs(kind))
 }
 
+/// A leitura antecipada só interessa quando é preciso transportar os dados.
+/// Subvolumes do mesmo Btrfs podem ter st_dev diferentes e aceitar reflink.
+pub(crate) fn between_local_volumes(src: &Path, dev: u64, dest: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Some(from), Some(to)) = (fs_type(src), fs_type(dest)) else {
+        return false;
+    };
+    disk_fs(from)
+        && disk_fs(to)
+        && !(from == to && from == libc::BTRFS_SUPER_MAGIC as u32)
+        && fs::metadata(dest).is_ok_and(|m| m.dev() != dev)
+}
+
+/// Indício de leitura em disco desde a criação deste executor.
+pub(crate) fn thread_read_from_disk() -> bool {
+    thread_input_blocks().is_some_and(|n| n > 0)
+}
+
+/// Contador acumulado. Um executor pode processar mais de um arquivo.
+pub(super) fn thread_input_blocks() -> Option<libc::c_long> {
+    // SAFETY: getrusage inicializa o registro no sucesso. A falha só dispensa a dica.
+    let mut usage = std::mem::MaybeUninit::uninit();
+    unsafe {
+        (libc::getrusage(libc::RUSAGE_THREAD, usage.as_mut_ptr()) == 0)
+            .then(|| usage.assume_init().ru_inblock)
+    }
+}
+
+pub(crate) fn hint_read_soon(file: &File, len: u64) {
+    // SAFETY: descritor aberto e comprimento limitado pelo lote de pequenos arquivos.
+    unsafe {
+        libc::posix_fadvise(file.as_raw_fd(), 0, len as _, libc::POSIX_FADV_WILLNEED);
+    }
+}
+
 /// Confere o arquivo já aberto. Uma subpasta pode estar em outra montagem.
-pub(super) fn is_local_disk(file: &File) -> bool {
+fn file_fs_type(file: &File) -> Option<u32> {
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-    (unsafe { libc::fstatfs(file.as_raw_fd(), &mut st) } == 0) && disk_fs(st.f_type as u32)
+    (unsafe { libc::fstatfs(file.as_raw_fd(), &mut st) } == 0).then_some(st.f_type as u32)
+}
+
+pub(super) fn is_local_disk(file: &File) -> bool {
+    file_fs_type(file).is_some_and(disk_fs)
+}
+
+pub(super) fn is_btrfs_file(file: &File) -> bool {
+    file_fs_type(file) == Some(libc::BTRFS_SUPER_MAGIC as u32)
 }
 
 fn disk_fs(kind: u32) -> bool {

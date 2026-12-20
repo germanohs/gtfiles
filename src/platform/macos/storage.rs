@@ -1,6 +1,6 @@
 //! Volumes apresentados no Finder. A tabela do kernel inclui também as
 //! montagens internas do APFS, que não devem aparecer na barra lateral.
-use crate::platform::{MountedVolume, StorageVolume};
+use crate::platform::StorageVolume;
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::ffi::OsStringExt;
@@ -93,17 +93,6 @@ pub fn storage_state_signature() -> u64 {
     hash.finish()
 }
 
-pub fn list_mounted_volumes() -> Vec<MountedVolume> {
-    mounts()
-        .into_iter()
-        .map(|m| MountedVolume {
-            name: m.name(),
-            mount_point: m.point,
-            fs_type: m.fs_type,
-        })
-        .collect()
-}
-
 pub fn list_storage_volumes() -> Vec<StorageVolume> {
     mounts()
         .into_iter()
@@ -124,7 +113,6 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
                 parent_disk: None,
                 is_removable: false,
                 is_encrypted: false,
-                icon_name: "drive-harddisk-symbolic".into(),
             }
         })
         .collect()
@@ -155,8 +143,6 @@ pub fn unlock_and_mount_luks(_device_path: &Path, _passphrase: &str) -> Result<P
 pub fn unmount_block_device(_device_path: &Path) -> Result<(), String> {
     Err(use_finder())
 }
-
-pub use eject_block_device as eject_drive;
 
 pub fn eject_block_device(_device_path: &Path, _parent_disk: Option<&Path>) -> Result<(), String> {
     Err(use_finder())

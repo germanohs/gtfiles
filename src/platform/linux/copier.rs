@@ -7,14 +7,17 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-pub use crate::platform::unix_copier::*;
+pub(crate) use crate::platform::unix_copier::*;
 
 mod pipeline;
 
-const CHUNK_SIZE: usize = 4 * 1024 * 1024; // 4 MiB chunks for copy_file_range
+const CHUNK_SIZE: usize = 4 * 1024 * 1024; // copy_file_range e sendfile
 const FALLBACK_BUF_SIZE: usize = 1024 * 1024; // 1 MiB reusable worker buffer
-const CONTINUOUS_MIN: u64 = 32 << 20;
-const WRITEBACK_STEP: u64 = 8 << 20;
+const SEQUENTIAL_MIN: u64 = 64 * 1024;
+const LARGE_TRANSFER: u64 = 32 << 20;
+const BTRFS_BATCH_MIN: u64 = 32 << 20;
+const PIPELINE_MIN: u64 = 256 << 20;
+const WRITEBACK_STEP: u64 = 2 << 20;
 const LARGE_FILE_THRESHOLD: u64 = 1024 * 1024 * 1024; // 1 GiB page-cache eviction hint
 
 // Linux FICLONE ioctl number (`_IOW(0x94, 9, int)` = 0x40049409)
@@ -22,11 +25,19 @@ const FICLONE: libc::c_ulong = 0x4004_9409;
 
 pub type NativeCopier = LinuxNativeCopier;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BtrfsBatch {
+    Off,
+    TwoReaders,
+    Sendfile,
+}
+
 /// Reusable Linux high-performance native file copier (one instance per worker thread).
 /// Combines:
 /// - `O_NOFOLLOW` + `flock(LOCK_SH)` source integrity guard
 /// - `FICLONE` CoW reflink (instant zero-copy on Btrfs / XFS / bcachefs when on same volume)
 /// - `copy_file_range(2)` in 4 MiB chunks (kernel-space copy, zero userspace bounce)
+/// - Overlapped reads or `sendfile(2)` between local filesystems
 /// - Sparse hole preservation (`SEEK_DATA` / `SEEK_HOLE`)
 /// - Optional early writeback and data sync for large local transfers
 /// - `posix_fadvise(POSIX_FADV_DONTNEED)` cache hint for >= 1 GiB files
@@ -34,9 +45,11 @@ pub type NativeCopier = LinuxNativeCopier;
 /// - New files written unnamed (`O_TMPFILE`) and named with `linkat` only when complete; the
 ///   classic path (other filesystems, replacing a file) uses a temporary name and `renameat2`
 pub struct LinuxNativeCopier {
-    buffer: Vec<u8>,
+    /// A cópia sequencial usa o primeiro. A leitura antecipada usa dois ou três.
+    buffers: pipeline::Buffers,
     /// Há uma vaga para adiantar a leitura de um arquivo isolado.
     pub parallel_ranges: bool,
+    batch: BtrfsBatch,
     /// Antecipa a gravação em disco e espera os dados antes de publicar o arquivo.
     pub continuous_write: bool,
     /// `false` once `O_TMPFILE` + `linkat` proved unavailable here (filesystem, kernel or no `/proc`).
@@ -47,8 +60,9 @@ pub struct LinuxNativeCopier {
 impl LinuxNativeCopier {
     pub fn new() -> Self {
         Self {
-            buffer: Vec::new(),
+            buffers: Default::default(),
             parallel_ranges: false,
+            batch: BtrfsBatch::Off,
             continuous_write: false,
             // `linkat` of an unnamed file: the direct form works for unprivileged processes only on
             // recent kernels; older ones need the `/proc/self/fd` form, so without `/proc` stay off.
@@ -59,6 +73,57 @@ impl LinuxNativeCopier {
 
     pub fn tmpfile_enabled(&self) -> bool {
         self.tmpfile
+    }
+
+    /// O orçamento já desconta outras operações. Cada leitor adicional ocupa uma vaga.
+    pub(crate) fn configure_parallelism(
+        &mut self,
+        mut sizes: impl ExactSizeIterator<Item = u64>,
+        workers: usize,
+        budget: usize,
+    ) {
+        self.parallel_ranges = sizes.len() == 1 && budget > 1;
+        // Bastam os três primeiros itens da fila. Uma transferência grande
+        // acompanhada de arquivos pequenos não deve ativar o ajuste de lote.
+        self.batch = match (sizes.len(), workers) {
+            (2, 2) if budget >= 4 && sizes.all(|n| n >= PIPELINE_MIN) => BtrfsBatch::TwoReaders,
+            (3.., 3..) if Self::balanced_batch(sizes) => BtrfsBatch::Sendfile,
+            _ => BtrfsBatch::Off,
+        };
+    }
+
+    fn balanced_batch(sizes: impl Iterator<Item = u64>) -> bool {
+        // Se um arquivo domina o lote, antecipar a escrita pode atrasar
+        // o executor que continua sozinho no fim da cópia.
+        let (smallest, largest) = sizes
+            .take(3)
+            .fold((u64::MAX, 0), |(min, max), n| (min.min(n), max.max(n)));
+        smallest >= BTRFS_BATCH_MIN && smallest >= largest.div_ceil(2)
+    }
+
+    fn read_layout(
+        &self,
+        dst: &File,
+        remaining: u64,
+        across_local_fs: bool,
+        continuous: bool,
+    ) -> Option<pipeline::Layout> {
+        let pair = self.batch == BtrfsBatch::TwoReaders;
+        if (self.parallel_ranges || pair)
+            && across_local_fs
+            && remaining >= PIPELINE_MIN
+            && super::fs_ops::is_btrfs_file(dst)
+        {
+            return Some(pipeline::Layout::Btrfs {
+                probe_disk: !continuous && (pair || remaining >= LARGE_FILE_THRESHOLD),
+            });
+        }
+        let min = if continuous || across_local_fs {
+            LARGE_TRANSFER
+        } else {
+            PIPELINE_MIN
+        };
+        (self.parallel_ranges && remaining >= min).then_some(pipeline::Layout::Standard)
     }
 
     /// Copy into an unnamed file (`O_TMPFILE`) inside `dir`; `publish_tmpfile` names it
@@ -129,13 +194,16 @@ impl LinuxNativeCopier {
             if copied_via_reflink {
                 on_written(length)?;
             } else {
-                super::fs_ops::hint_sequential_read(src_file);
+                // Arquivos pequenos cabem numa leitura, sem dica de leitura antecipada.
+                if length >= SEQUENTIAL_MIN {
+                    super::fs_ops::hint_sequential_read(src_file);
+                }
                 let continuous = self.continuous_write
-                    && length >= CONTINUOUS_MIN
+                    && length >= LARGE_TRANSFER
                     && super::fs_ops::is_local_disk(src_file)
                     && super::fs_ops::is_local_disk(dst_file);
                 // Check if the file is sparse (allocated blocks < logical length).
-                let is_sparse = length >= 64 * 1024
+                let is_sparse = length >= SEQUENTIAL_MIN
                     && src_file.metadata().is_ok_and(|m| m.blocks() * 512 < length);
 
                 if is_sparse {
@@ -210,7 +278,10 @@ impl LinuxNativeCopier {
         let mut submitted = range.start;
         let mut written = range.start;
         let mut early_write = continuous;
-        let mut report = |delta| {
+        let mut report = |delta, start_early| {
+            // A primeira leitura pode ativar a antecipação uma única vez.
+            // Uma recusa do kernel a desativa pelo restante desta extensão.
+            early_write |= start_early;
             on_written(delta)?;
             written += delta;
             if early_write && written - submitted >= WRITEBACK_STEP && written < range.end {
@@ -222,21 +293,33 @@ impl LinuxNativeCopier {
             }
             Ok(())
         };
+        let mut use_sendfile = false;
+        let mut input_before = None;
         while pos < range.end {
             if cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
             let remaining = range.end - pos;
             let len = remaining.min(CHUNK_SIZE as u64) as usize;
-            let mut from = pos as libc::loff_t;
-            let mut to = from;
-            // Os deslocamentos explícitos independem de SEEK_DATA e SEEK_HOLE.
-            let n = unsafe {
-                libc::copy_file_range(src.as_raw_fd(), &mut from, dst.as_raw_fd(), &mut to, len, 0)
+            let n = if use_sendfile {
+                // Os dois cursores foram posicionados ao trocar de método.
+                unsafe { libc::sendfile(dst_fd, src.as_raw_fd(), std::ptr::null_mut(), len) }
+            } else {
+                let mut from = pos as libc::loff_t;
+                let mut to = from;
+                // Os deslocamentos explícitos independem de SEEK_DATA e SEEK_HOLE.
+                unsafe {
+                    libc::copy_file_range(src.as_raw_fd(), &mut from, dst_fd, &mut to, len, 0)
+                }
             };
             if n > 0 {
                 pos += n as u64;
-                report(n as u64)?;
+                // Compare apenas a primeira leitura deste trecho. O mesmo executor
+                // pode ter acabado de copiar outro arquivo que estava fora do cache.
+                let cold_start = input_before.take().is_some_and(|before| {
+                    super::fs_ops::thread_input_blocks().is_some_and(|after| after > before)
+                });
+                report(n as u64, cold_start)?;
                 continue;
             }
             if n == 0 {
@@ -246,27 +329,65 @@ impl LinuxNativeCopier {
             match err.raw_os_error() {
                 Some(libc::EINTR) => continue,
                 Some(libc::EXDEV | libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => {}
+                Some(libc::EPERM) if use_sendfile => {}
                 _ => return Err(err),
             }
-            if self.parallel_ranges
-                && (remaining >= 256 << 20 || (continuous && remaining >= CONTINUOUS_MIN))
-                && pipeline::copy(src, dst, pos, range.end, cancel, &mut report)?
+            // EXDEV é a recusa do kernel. Comparar st_dev aqui também afetaria
+            // subvolumes Btrfs que aceitam a cópia nativa.
+            let across_local_fs = !use_sendfile
+                && err.raw_os_error() == Some(libc::EXDEV)
+                && remaining >= SEQUENTIAL_MIN
+                && (continuous
+                    || (super::fs_ops::is_local_disk(src) && super::fs_ops::is_local_disk(dst)));
+            if !use_sendfile
+                && let Some(layout) = self.read_layout(dst, remaining, across_local_fs, continuous)
+                && pipeline::copy(
+                    src,
+                    dst,
+                    pos..range.end,
+                    layout,
+                    &mut self.buffers,
+                    cancel,
+                    &mut report,
+                )?
             {
                 return Ok(());
             }
+            // Tanto sendfile quanto o caminho por buffer devem retomar no
+            // primeiro byte pendente, inclusive após uma transferência parcial.
             src.seek(SeekFrom::Start(pos))?;
             dst.seek(SeekFrom::Start(pos))?;
-            self.buffer.resize(FALLBACK_BUF_SIZE, 0);
+            if across_local_fs {
+                if !continuous
+                    && self.batch == BtrfsBatch::Sendfile
+                    && remaining >= BTRFS_BATCH_MIN
+                    && super::fs_ops::is_btrfs_file(dst)
+                {
+                    input_before = super::fs_ops::thread_input_blocks();
+                }
+                use_sendfile = true;
+                continue;
+            }
             return crate::platform::files::copy_buffered(
                 src,
                 dst,
                 remaining,
-                &mut self.buffer,
+                self.fallback_buffer(remaining),
                 cancel,
-                &mut report,
+                &mut |delta| report(delta, false),
             );
         }
         Ok(())
+    }
+
+    /// Cresce por potências de dois e conserva a alocação entre arquivos do lote.
+    fn fallback_buffer(&mut self, remaining: u64) -> &mut [u8] {
+        let buf = &mut self.buffers[0];
+        let required = remaining.min(FALLBACK_BUF_SIZE as u64) as usize;
+        if buf.len() < required {
+            buf.resize(required.next_power_of_two(), 0);
+        }
+        buf
     }
 
     fn copy_sparse<F>(
@@ -385,7 +506,11 @@ fn open_dir_at(dir_fd: libc::c_int, path: &Path, resolve: u64) -> io::Result<Opt
     if fd < 0 {
         let err = io::Error::last_os_error();
         // ENOSYS: kernel older than 5.6. EPERM: a seccomp profile (old containers) that refuses it.
-        return if matches!(err.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) { Ok(None) } else { Err(err) };
+        return if matches!(err.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) {
+            Ok(None)
+        } else {
+            Err(err)
+        };
     }
     Ok(Some(unsafe { File::from_raw_fd(fd as libc::c_int) }))
 }
@@ -398,7 +523,13 @@ fn open_dir_at(dir_fd: libc::c_int, path: &Path, resolve: u64) -> io::Result<Opt
 pub fn open_dir_beneath(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<Option<File>> {
     open_dir_beneath_raw(dir, roots).map_err(|err| {
         if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::EXDEV)) {
-            io::Error::new(io::ErrorKind::InvalidInput, t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."))
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                t!(
+                    "Link ou junção ignorado; não é percorrido.",
+                    "Link or junction skipped; it is not traversed."
+                ),
+            )
         } else {
             err
         }
@@ -409,13 +540,22 @@ fn open_dir_beneath_raw(dir: &Path, roots: &[std::path::PathBuf]) -> io::Result<
     use std::os::fd::FromRawFd;
     let open_plain = |path: &Path, nofollow: libc::c_int| -> io::Result<File> {
         let c = path_to_cstring(path)?;
-        let fd = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC | nofollow) };
+        let fd = unsafe {
+            libc::open(
+                c.as_ptr(),
+                libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC | nofollow,
+            )
+        };
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(unsafe { File::from_raw_fd(fd) })
     };
-    let Some(root) = roots.iter().filter(|r| dir.starts_with(r)).max_by_key(|r| r.as_os_str().len()) else {
+    let Some(root) = roots
+        .iter()
+        .filter(|r| dir.starts_with(r))
+        .max_by_key(|r| r.as_os_str().len())
+    else {
         // Parent of a file selected on its own: opened as today, by its path.
         return open_plain(dir, 0).map(Some);
     };
@@ -438,7 +578,13 @@ pub fn publish_tmpfile(file: &File, dir: &File, name: &std::ffi::OsStr) -> io::R
     // Direct form first: recent kernels accept it for a file this process opened itself; older ones
     // want a capability and answer ENOENT, and then the `/proc` form below does the same job.
     let rc = unsafe {
-        libc::linkat(file.as_raw_fd(), c"".as_ptr(), dir.as_raw_fd(), c_name.as_ptr(), libc::AT_EMPTY_PATH)
+        libc::linkat(
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            dir.as_raw_fd(),
+            c_name.as_ptr(),
+            libc::AT_EMPTY_PATH,
+        )
     };
     if rc == 0 {
         return Ok(());
@@ -500,13 +646,8 @@ fn copy_user_xattrs(src_fd: libc::c_int, dst_fd: libc::c_int) {
         return;
     }
     let mut names = vec![0u8; size as usize];
-    let actual = unsafe {
-        libc::flistxattr(
-            src_fd,
-            names.as_mut_ptr() as *mut libc::c_char,
-            names.len(),
-        )
-    };
+    let actual =
+        unsafe { libc::flistxattr(src_fd, names.as_mut_ptr() as *mut libc::c_char, names.len()) };
     if actual <= 0 {
         return;
     }
@@ -548,9 +689,151 @@ fn copy_user_xattrs(src_fd: libc::c_int, dst_fd: libc::c_int) {
 #[cfg(test)]
 mod range_tests {
     use super::*;
+    use std::os::unix::fs::FileExt;
+
+    #[test]
+    fn btrfs_pair_needs_two_spare_slots_and_two_large_files() {
+        let mut copier = LinuxNativeCopier::new();
+        let pair = [PIPELINE_MIN, PIPELINE_MIN];
+        for (workers, budget, expected) in [
+            (1, 1, BtrfsBatch::Off),
+            (2, 2, BtrfsBatch::Off),
+            (2, 3, BtrfsBatch::Off),
+            (2, 4, BtrfsBatch::TwoReaders),
+            (2, 8, BtrfsBatch::TwoReaders),
+        ] {
+            copier.configure_parallelism(pair.into_iter(), workers, budget);
+            assert_eq!(copier.batch, expected);
+            assert!(!copier.parallel_ranges);
+        }
+        let dst = tempfile::tempfile().unwrap();
+        assert!(
+            copier
+                .read_layout(&dst, PIPELINE_MIN, false, true)
+                .is_none()
+        );
+        assert!(
+            copier
+                .read_layout(&dst, PIPELINE_MIN - 1, true, true)
+                .is_none()
+        );
+        assert_eq!(
+            copier
+                .read_layout(&dst, PIPELINE_MIN, true, false)
+                .is_some(),
+            super::super::fs_ops::is_btrfs_file(&dst)
+        );
+        copier.configure_parallelism([PIPELINE_MIN, PIPELINE_MIN - 1].into_iter(), 2, 8);
+        assert_eq!(copier.batch, BtrfsBatch::Off);
+    }
+
+    #[test]
+    fn btrfs_batch_needs_three_parallel_large_transfers() {
+        let mut copier = LinuxNativeCopier::new();
+        let size = 32_u64 << 20;
+        for (third, workers, expected) in [
+            (size, 2, BtrfsBatch::Off),
+            (size - 1, 4, BtrfsBatch::Off),
+            (size, 3, BtrfsBatch::Sendfile),
+            (size, 4, BtrfsBatch::Sendfile),
+        ] {
+            copier.configure_parallelism([size, size, third, 0].into_iter(), workers, workers);
+            assert_eq!(copier.batch, expected);
+            assert!(!copier.parallel_ranges);
+        }
+        copier.configure_parallelism([2 * size, size, size].into_iter(), 3, 8);
+        assert_eq!(copier.batch, BtrfsBatch::Sendfile);
+        copier.configure_parallelism([2 * size + 1, size, size].into_iter(), 3, 8);
+        assert_eq!(copier.batch, BtrfsBatch::Off);
+        copier.configure_parallelism([PIPELINE_MIN].into_iter(), 1, 2);
+        assert!(copier.parallel_ranges);
+        assert_eq!(copier.batch, BtrfsBatch::Off);
+    }
+
+    // Em montagens diferentes o kernel pode responder EXDEV, exercitando
+    // sendfile sem exigir dois SSDs na máquina de testes.
+    fn extent_files() -> (File, File) {
+        let file = |dir: &str| {
+            tempfile::tempfile_in(dir)
+                .or_else(|_| tempfile::tempfile())
+                .unwrap()
+        };
+        (file("/var/tmp"), file("/dev/shm"))
+    }
+
+    #[test]
+    fn extent_resets_cursors_and_writes_only_the_requested_bytes() {
+        let (mut src, mut dst) = extent_files();
+        let start = 8195;
+        let data: Vec<_> = (0..CHUNK_SIZE + 123).map(|i| (i % 251) as u8).collect();
+        let end = start + data.len() as u64;
+        src.write_all_at(&data, start).unwrap();
+        dst.write_all_at(b"<", start - 1).unwrap();
+        dst.write_all_at(b">", end).unwrap();
+        src.seek(SeekFrom::End(0)).unwrap();
+        dst.seek(SeekFrom::End(0)).unwrap();
+        let mut written = 0;
+        LinuxNativeCopier::new()
+            .copy_extent(
+                &mut src,
+                &mut dst,
+                start..end,
+                true,
+                &CancelToken::new(),
+                &mut |n| {
+                    written += n;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(written, end - start);
+        assert_eq!(dst.metadata().unwrap().len(), end + 1);
+        let mut actual = vec![0; data.len() + 2];
+        dst.read_exact_at(&mut actual, start - 1).unwrap();
+        assert_eq!(actual[0], b'<');
+        assert_eq!(&actual[1..=data.len()], data);
+        assert_eq!(actual[data.len() + 1], b'>');
+    }
+
+    #[test]
+    fn extent_stops_on_cancellation_or_a_truncated_source() {
+        let len = CHUNK_SIZE as u64 + 29;
+        for cancel in [false, true] {
+            let (mut src, mut dst) = extent_files();
+            src.set_len(len).unwrap();
+            let token = CancelToken::new();
+            let mut written = 0;
+            let err = LinuxNativeCopier::new()
+                .copy_extent(&mut src, &mut dst, 0..len + 1, true, &token, &mut |n| {
+                    written += n;
+                    if cancel {
+                        token.cancel();
+                    }
+                    Ok(())
+                })
+                .unwrap_err();
+            if cancel {
+                assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+                assert!(written > 0 && written < len);
+            } else {
+                assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+                assert_eq!(written, len);
+            }
+            assert_eq!(dst.metadata().unwrap().len(), written);
+        }
+    }
+
+    #[test]
+    fn fallback_buffer_grows_only_when_needed_and_remains_bounded() {
+        let mut copier = LinuxNativeCopier::new();
+        assert_eq!(copier.fallback_buffer(4096).len(), 4096);
+        assert_eq!(copier.fallback_buffer(4097).len(), 8192);
+        assert_eq!(copier.fallback_buffer(1).len(), 8192);
+        assert_eq!(copier.fallback_buffer(u64::MAX).len(), FALLBACK_BUF_SIZE);
+    }
+
     #[test]
     fn sparse_copy_preserves_offsets_and_counts_holes_once() {
-        use std::os::unix::fs::FileExt;
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("esparso");
         let output = dir.path().join("copia");
@@ -588,13 +871,15 @@ mod range_tests {
         let f = File::open(&path).unwrap();
         let out = File::create(&dst).unwrap();
         let mut bytes = 0;
+        let mut buffers = pipeline::Buffers::default();
         pipeline::copy(
             &f,
             &out,
-            0,
-            data.len() as u64,
+            0..data.len() as u64,
+            pipeline::Layout::Standard,
+            &mut buffers,
             &CancelToken::new(),
-            &mut |n| {
+            &mut |n, _| {
                 bytes += n;
                 Ok(())
             },
@@ -604,6 +889,17 @@ mod range_tests {
         assert_eq!(fs::read(dst).unwrap(), data);
         let token = CancelToken::new();
         token.cancel();
-        assert!(pipeline::copy(&f, &out, 0, 10, &token, &mut |_| panic!()).is_err());
+        assert!(
+            pipeline::copy(
+                &f,
+                &out,
+                0..10,
+                pipeline::Layout::Standard,
+                &mut buffers,
+                &token,
+                &mut |_, _| panic!()
+            )
+            .is_err()
+        );
     }
 }

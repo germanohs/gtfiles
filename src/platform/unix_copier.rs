@@ -20,11 +20,20 @@ pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(path)
         .map_err(|err| match err.raw_os_error() {
-            Some(libc::ELOOP) => io::Error::new(io::ErrorKind::InvalidInput, t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed.")),
+            Some(libc::ELOOP) => io::Error::new(
+                io::ErrorKind::InvalidInput,
+                t!(
+                    "Link ou junção ignorado; não é percorrido.",
+                    "Link or junction skipped; it is not traversed."
+                ),
+            ),
             // With O_NONBLOCK a lease held by another process answers EWOULDBLOCK instead of waiting.
             Some(libc::EWOULDBLOCK) => io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                t!("O arquivo de origem está bloqueado por outro processo.", "The source file is locked by another process."),
+                t!(
+                    "O arquivo de origem está bloqueado por outro processo.",
+                    "The source file is locked by another process."
+                ),
             ),
             _ => err,
         })?;
@@ -35,7 +44,10 @@ pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<
         if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                t!("O arquivo de origem está bloqueado por outro processo.", "The source file is locked by another process."),
+                t!(
+                    "O arquivo de origem está bloqueado por outro processo.",
+                    "The source file is locked by another process."
+                ),
             ));
         }
         // Ignore ENOSYS / EOPNOTSUPP on filesystems without flock support.
@@ -56,7 +68,15 @@ pub(super) fn entry_name(name: &OsStr) -> io::Result<CString> {
 pub fn stat_at(dir: &File, name: &OsStr) -> io::Result<libc::stat> {
     let c_name = entry_name(name)?;
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstatat(dir.as_raw_fd(), c_name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+    if unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            c_name.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    } != 0
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(st)
@@ -64,8 +84,18 @@ pub fn stat_at(dir: &File, name: &OsStr) -> io::Result<libc::stat> {
 
 /// Removes the file `name` inside `dir` (never a folder, never through a link: `unlinkat` acts on the entry).
 pub fn unlink_at(dir: &File, name: &OsStr) -> io::Result<()> {
+    remove_at(dir, name, 0)
+}
+
+/// Remove apenas uma pasta vazia. O kernel recusa links mesmo se o nome mudar após a varredura.
+pub(crate) fn remove_directory_at(dir: &File, name: &OsStr) -> io::Result<()> {
+    remove_at(dir, name, libc::AT_REMOVEDIR)
+}
+
+fn remove_at(dir: &File, name: &OsStr, flags: libc::c_int) -> io::Result<()> {
     let c_name = entry_name(name)?;
-    if unsafe { libc::unlinkat(dir.as_raw_fd(), c_name.as_ptr(), 0) } != 0 {
+    // SAFETY: o descritor está aberto e a string C permanece válida durante a chamada.
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), c_name.as_ptr(), flags) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -79,7 +109,10 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
     if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
+            t!(
+                "Link ou junção ignorado; não é percorrido.",
+                "Link or junction skipped; it is not traversed."
+            ),
         ));
     }
     #[allow(clippy::unnecessary_cast)] // dev_t é i32 no macOS e u64 no Linux.
@@ -89,14 +122,18 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
         || st.st_mtime != expected.mtime_sec
         || st.st_mtime_nsec != expected.mtime_nsec
     {
-        return Err(io::Error::other(
-            t!("Arquivo alterado depois da varredura. Atualize a lista e tente novamente.", "File changed after the scan. Refresh the list and try again."),
-        ));
+        return Err(io::Error::other(t!(
+            "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
+            "File changed after the scan. Refresh the list and try again."
+        )));
     }
     if st.st_mode & 0o200 == 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            t!("O arquivo é somente leitura e foi preservado.", "The file is read-only and was preserved."),
+            t!(
+                "O arquivo é somente leitura e foi preservado.",
+                "The file is read-only and was preserved."
+            ),
         ));
     }
     unlink_at(dir, name)
@@ -136,6 +173,10 @@ pub fn set_fd_times(
 }
 
 pub fn path_to_cstring(path: &Path) -> io::Result<CString> {
-    CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, t!("Caminho contém byte nulo.", "Path contains a null byte.")))
+    CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("Caminho contém byte nulo.", "Path contains a null byte."),
+        )
+    })
 }

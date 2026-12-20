@@ -2,6 +2,26 @@
 
 [English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório 0.0.13](../RELEASE-0.0.13.md)
 
+[Limite de antecipação de gravação no Btrfs de 64 para 32 MiB](limite-32-mib-btrfs-2026-12-20.md) · [Medições por rodada](limite-32-mib-btrfs-2026-12-20.csv)
+
+[Limite de antecipação de gravação no Btrfs de 96 para 64 MiB](limite-64-mib-btrfs-2026-12-20.md) · [Medições por rodada](limite-64-mib-btrfs-2026-12-20.csv)
+
+[Novo teste dos 44,8% no Samsung com Btrfs](reteste-gravacao-btrfs-2026-12-20.md) · [Medições por rodada](reteste-gravacao-btrfs-2026-12-20.csv)
+
+[Cópia simultânea de arquivos grandes para o Samsung com Btrfs](lotes-grandes-btrfs-2026-12-20.md) · [Medições por rodada](lotes-grandes-btrfs-2026-12-20.csv)
+
+[Arquivos grandes do Kingston para o Samsung com Btrfs](arquivos-grandes-btrfs-2026-12-20.md) · [Medições por rodada](arquivos-grandes-btrfs-2026-12-20.csv)
+
+[Cópia do Kingston para o Samsung com Btrfs](copia-btrfs-2026-12-20.md) · [Medições por rodada](copia-btrfs-2026-12-20.csv)
+
+[Milhares de arquivos pequenos entre SSDs](arquivos-pequenos-ssd-2026-12-20.md) · [Medições por rodada](arquivos-pequenos-ssd-2026-12-20.csv)
+
+[Cópia entre SSDs NVMe nos dois sentidos](copia-ssd-2026-12-20.md) · [Medições por rodada](copia-ssd-2026-12-20.csv)
+
+[Cópia, Propriedades e Desfazer no Linux](copia-desfazer-2026-12-20.md) · [Medições da interface](copia-interface-2026-12-20.csv) · [Medições do motor](copia-motor-2026-12-20.csv)
+
+[Refatoração, busca e cópia em memória no Linux](refatoracao-2026-12-20.md) · [Medições por rodada](refatoracao-2026-12-20.csv)
+
 [Gravação contínua em dois SSDs no Linux](io-2026-12-19.md) · [Medições por rodada](io-2026-12-19.csv)
 
 [Distribuição da cópia por quantidade e tamanho dos arquivos](fila-copia-2026-12-19.md) · [Medições por rodada](fila-copia-2026-12-19.csv)

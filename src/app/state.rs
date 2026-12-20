@@ -1,22 +1,16 @@
 use crate::app::search_service::{FileSearchProgress, FileSearchResult};
 use crate::app::settings_store;
-use crate::core::search_results::ResultRows;
 use crate::core::matcher::FileSearchMatcher;
 use crate::core::models::{ExplorerItem, Place, SortColumn};
 use crate::core::network_models::MountedNetworkShare;
 use crate::core::operation_progress::{CancelToken, OperationProgress, OperationResult};
 use crate::core::search_query::SearchRequest;
+use crate::core::search_results::ResultRows;
 use crate::core::settings::{ExplorerSettings, OperationProfile};
 use crate::platform::StorageVolume;
 use jiff::Timestamp;
 use std::path::PathBuf;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CopyConflictDecision {
-    Cancel,
-    Rename,
-    Replace,
-}
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationKind {
@@ -89,12 +83,26 @@ pub struct TabState {
     pub sort_ascending: bool,
 }
 
+impl TabState {
+    fn new(id: u64, current_path: PathBuf, sort_column: SortColumn, sort_ascending: bool) -> Self {
+        Self {
+            id,
+            current_path,
+            sort_column,
+            sort_ascending,
+            back_stack: Vec::new(),
+            forward_stack: Vec::new(),
+            search_text: String::new(),
+            active_search_request: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct TreeNodeData {
     pub id: u64,
     pub path: Option<PathBuf>,
     pub name: String,
-    pub icon_name: String,
     pub tooltip: String,
     pub loaded: bool,
     pub is_placeholder: bool,
@@ -105,9 +113,36 @@ pub struct TreeNodeData {
     pub is_system_root: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    Copy,
+    Move,
+}
+
+/// A operação ainda não escreveu nada. A escolha do usuário decidirá como prosseguir.
+#[derive(Debug)]
+pub struct TransferConflict {
+    pub paths: Vec<PathBuf>,
+    pub target: PathBuf,
+    pub kind: Transfer,
+    pub as_root: bool,
+    pub conflicts: Vec<String>,
+}
+
+/// Raízes publicadas pelo motor, prontas para uma única ação de desfazer.
+#[derive(Debug)]
+pub enum TransferChange {
+    Copied(Vec<PathBuf>),
+    /// Pasta de origem → pares (caminho original, destino efetivo).
+    Moved(std::collections::BTreeMap<PathBuf, Vec<(PathBuf, PathBuf)>>),
+}
+
 /// Messages sent from background worker threads back to any UI main thread.
 pub enum UiEvent {
-    DirectoryPreview { version: u64, items: Vec<ExplorerItem> },
+    DirectoryPreview {
+        version: u64,
+        items: Vec<ExplorerItem>,
+    },
     DirectoryLoaded {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         watch: Option<super::directory::Watch>,
@@ -129,7 +164,7 @@ pub enum UiEvent {
         result_rows: ResultRows,
         items: Vec<ExplorerItem>,
         visible: Vec<usize>,
-        order: (SortColumn,bool),
+        order: (SortColumn, bool),
         version: u64,
         result: FileSearchResult,
         literal: bool,
@@ -138,9 +173,14 @@ pub enum UiEvent {
         version: u64,
         progress: OperationProgress,
     },
+    TransferBlocked {
+        id: u64,
+        reason: Result<TransferConflict, String>,
+    },
     OperationFinished {
         version: u64,
         result: OperationResult,
+        change: Option<TransferChange>,
     },
     ArchiveProgress {
         id: u64,
@@ -188,9 +228,20 @@ pub enum UiEvent {
         label: String,
         message: String,
     },
+    SidebarUnchanged,
+    SidebarRefreshed {
+        sig: u64,
+        storage_volumes: Vec<StorageVolume>,
+        mounted_network_shares: Vec<MountedNetworkShare>,
+        notify_hotplug: bool,
+    },
     DirectoryTreeExported {
         status: String,
         dialog_error: Option<String>,
+    },
+    SearchResultsExported {
+        status: String,
+        error: Option<String>,
     },
     RootOperationFinished {
         id: u64,
@@ -204,29 +255,21 @@ pub enum UiEvent {
 pub struct AppState {
     pub settings: ExplorerSettings,
     pub config_path: PathBuf,
-    pub current_path: PathBuf,
-    pub back_stack: Vec<PathBuf>,
-    pub forward_stack: Vec<PathBuf>,
     pub places: Vec<Place>,
     pub favorites: Vec<Place>,
     pub storage_volumes: Vec<StorageVolume>,
 
     /// Todos os itens carregados (pasta atual ou resultado de pesquisa).
-    pub all_items: Vec<ExplorerItem>,
+    pub all_items: Arc<Vec<ExplorerItem>>,
     /// Índices visíveis em `all_items`, já filtrados e ordenados (sem clonar itens).
-    pub visible: Vec<usize>,
+    pub visible: Arc<Vec<usize>>,
     pub result_rows: ResultRows,
     pub dir_count: usize,
     pub file_count: usize,
     pub visible_bytes: u64,
 
-    pub search_text: String,
-    pub simple_matcher: FileSearchMatcher,
-    pub active_search_request: Option<SearchRequest>,
     pub last_search_result: Option<FileSearchResult>,
     pub search_progress: Option<crate::app::search_service::FileSearchProgress>,
-    pub sort_column: SortColumn,
-    pub sort_ascending: bool,
 
     pub show_hidden: bool,
 
@@ -241,9 +284,9 @@ pub struct AppState {
     pub operations: Vec<OperationTask>,
     pub next_operation_id: u64,
 
-    pub tabs: Vec<TabState>,
-    pub active_tab_index: usize,
-    pub next_tab_id: u64,
+    tabs: Vec<TabState>,
+    active_tab_index: usize,
+    next_tab_id: u64,
 
     pub clipboard_paths: Vec<PathBuf>,
     pub status: String,
@@ -273,48 +316,25 @@ impl AppState {
             let p = PathBuf::from(fav);
             if seen_favs.insert(p.clone()) {
                 let name = crate::core::models::folder_display_name(&p);
-                favorites.push(Place {
-                    name,
-                    path: p,
-                    icon_name: "starred-symbolic".to_string(),
-                });
+                favorites.push(Place { name, path: p });
             }
         }
         crate::core::models::sort_places_ci(&mut favorites);
 
-        let initial_tab = TabState {
-            id: 1,
-            current_path: home.clone(),
-            back_stack: Vec::new(),
-            forward_stack: Vec::new(),
-            search_text: String::new(),
-            active_search_request: None,
-            sort_column: SortColumn::Name,
-            sort_ascending: true,
-        };
-
         Self {
             settings,
             config_path,
-            current_path: home,
-            back_stack: Vec::new(),
-            forward_stack: Vec::new(),
             places,
             favorites,
             storage_volumes: Vec::new(),
-            all_items: Vec::new(),
-            visible: Vec::new(),
+            all_items: Arc::default(),
+            visible: Arc::default(),
             result_rows: ResultRows::default(),
             dir_count: 0,
             file_count: 0,
             visible_bytes: 0,
-            search_text: String::new(),
-            simple_matcher: FileSearchMatcher::compile(None, false),
-            active_search_request: None,
             last_search_result: None,
             search_progress: None,
-            sort_column: SortColumn::Name,
-            sort_ascending: true,
             show_hidden: false,
             is_loading: false,
             is_searching: false,
@@ -325,7 +345,7 @@ impl AppState {
             close_after_cancel: false,
             operations: Vec::new(),
             next_operation_id: 1,
-            tabs: vec![initial_tab],
+            tabs: vec![TabState::new(1, home, SortColumn::Name, true)],
             active_tab_index: 0,
             next_tab_id: 2,
             clipboard_paths: Vec::new(),
@@ -391,63 +411,42 @@ impl AppState {
         }
     }
 
-    pub fn sync_active_tab_from_state(&mut self) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab_index) {
-            tab.current_path = self.current_path.clone();
-            tab.back_stack = self.back_stack.clone();
-            tab.forward_stack = self.forward_stack.clone();
-            tab.search_text = self.search_text.clone();
-            tab.active_search_request = self.active_search_request.clone();
-            tab.sort_column = self.sort_column;
-            tab.sort_ascending = self.sort_ascending;
-        }
+    // A lista sempre tem pelo menos uma aba. Só os métodos abaixo mudam a lista e seu índice.
+    pub fn tabs(&self) -> &[TabState] {
+        &self.tabs
     }
 
-    pub fn apply_active_tab_to_state(&mut self) {
-        if let Some(tab) = self.tabs.get(self.active_tab_index).cloned() {
-            self.current_path = tab.current_path;
-            self.back_stack = tab.back_stack;
-            self.forward_stack = tab.forward_stack;
-            self.search_text = tab.search_text;
-            self.simple_matcher = FileSearchMatcher::compile(
-                (!self.search_text.trim().is_empty()).then_some(self.search_text.as_str()),
-                false,
-            );
-            self.active_search_request = tab.active_search_request;
-            self.sort_column = tab.sort_column;
-            self.sort_ascending = tab.sort_ascending;
-        }
+    pub fn active_tab_index(&self) -> usize {
+        self.active_tab_index
+    }
+
+    pub fn active_tab(&self) -> &TabState {
+        &self.tabs[self.active_tab_index]
+    }
+
+    pub fn active_tab_mut(&mut self) -> &mut TabState {
+        &mut self.tabs[self.active_tab_index]
     }
 
     pub fn open_new_tab(&mut self, path: PathBuf) -> usize {
-        self.sync_active_tab_from_state();
-        let id = self.next_tab_id;
+        let current = self.active_tab();
+        let tab = TabState::new(
+            self.next_tab_id,
+            path,
+            current.sort_column,
+            current.sort_ascending,
+        );
         self.next_tab_id += 1;
-        let sort_column = self.sort_column;
-        let sort_ascending = self.sort_ascending;
-        self.tabs.push(TabState {
-            id,
-            current_path: path,
-            back_stack: Vec::new(),
-            forward_stack: Vec::new(),
-            search_text: String::new(),
-            active_search_request: None,
-            sort_column,
-            sort_ascending,
-        });
-        let idx = self.tabs.len() - 1;
-        self.active_tab_index = idx;
-        self.apply_active_tab_to_state();
-        idx
+        self.tabs.push(tab);
+        self.active_tab_index = self.tabs.len() - 1;
+        self.active_tab_index
     }
 
     pub fn switch_tab(&mut self, index: usize) -> bool {
         if index >= self.tabs.len() || index == self.active_tab_index {
             return false;
         }
-        self.sync_active_tab_from_state();
         self.active_tab_index = index;
-        self.apply_active_tab_to_state();
         true
     }
 
@@ -455,14 +454,12 @@ impl AppState {
         if self.tabs.len() <= 1 || index >= self.tabs.len() {
             return false;
         }
-        self.sync_active_tab_from_state();
         self.tabs.remove(index);
         if self.active_tab_index >= self.tabs.len() {
             self.active_tab_index = self.tabs.len() - 1;
         } else if index < self.active_tab_index {
             self.active_tab_index -= 1;
         }
-        self.apply_active_tab_to_state();
         true
     }
 
@@ -476,21 +473,9 @@ impl AppState {
     }
 
     pub fn is_favorite(&self) -> bool {
-        self.favorites.iter().any(|f| f.path == self.current_path)
-    }
-
-    pub fn can_start_archive(&self) -> bool {
-        true
-    }
-
-    pub fn parallel_summary(&self) -> String {
-        tf!(
-            "Cópia {}/{} · Exclusão {}/{}", "Copy {}/{} · Delete {}/{}",
-            self.settings.copy_scanners,
-            self.settings.copy_workers,
-            self.settings.delete_scanners,
-            self.settings.delete_workers
-        )
+        self.favorites
+            .iter()
+            .any(|f| f.path == self.active_tab().current_path)
     }
 
     pub fn save_settings(&mut self) {
@@ -525,14 +510,16 @@ impl AppState {
     }
 
     pub fn recompute_visible(&mut self) {
-        let filter = self.active_search_request.is_none()
+        let tab = self.active_tab();
+        let filter = (tab.active_search_request.is_none()
             && !self.settings.search_subfolders
-            && !self.search_text.trim().is_empty();
-        self.visible = Self::prepare_visible(
+            && !tab.search_text.trim().is_empty())
+        .then(|| FileSearchMatcher::compile(Some(&tab.search_text), false));
+        self.visible = Arc::new(Self::prepare_visible(
             &self.all_items,
-            filter.then_some(&self.simple_matcher),
-            (self.sort_column, self.sort_ascending),
-        );
+            filter.as_ref(),
+            (tab.sort_column, tab.sort_ascending),
+        ));
         self.update_counts();
     }
 
@@ -542,10 +529,11 @@ impl AppState {
         order: (SortColumn, bool),
         filter: Option<&str>,
     ) {
-        if (self.sort_column, self.sort_ascending) == order
-            && filter.is_none_or(|f| f == self.search_text)
+        let tab = self.active_tab();
+        if (tab.sort_column, tab.sort_ascending) == order
+            && filter.is_none_or(|f| f == tab.search_text)
         {
-            self.visible = visible;
+            self.visible = Arc::new(visible);
             self.update_counts();
         } else {
             self.recompute_visible();
@@ -555,7 +543,7 @@ impl AppState {
     pub(super) fn update_counts(&mut self) {
         let mut dirs = 0usize;
         let mut bytes = 0u64;
-        for &i in &self.visible {
+        for &i in self.visible.iter() {
             let it = &self.all_items[i];
             if it.is_directory {
                 dirs += 1;
@@ -599,7 +587,6 @@ mod tests {
     #[test]
     fn multitask_operation_helpers_manage_concurrent_tasks() {
         let mut st = AppState::new();
-        assert!(st.can_start_archive());
         assert!(!st.has_running_operations());
 
         let id1 = st.alloc_operation_id();
@@ -608,7 +595,8 @@ mod tests {
         assert_ne!(id1, id2);
         assert_ne!(id2, id3);
 
-        st.operations.push(dummy_task(id1, OperationKind::Copy, true));
+        st.operations
+            .push(dummy_task(id1, OperationKind::Copy, true));
         st.operations
             .push(dummy_task(id2, OperationKind::Copy, true));
         st.operations
@@ -644,26 +632,49 @@ mod tests {
         assert_eq!(st.tabs.len(), 1);
         assert_eq!(st.active_tab_index, 0);
 
-        st.current_path = PathBuf::from("/tmp/a");
-        st.back_stack.push(PathBuf::from("/tmp"));
+        st.active_tab_mut().current_path = PathBuf::from("/tmp/a");
+        st.active_tab_mut().back_stack.push(PathBuf::from("/tmp"));
         let idx1 = st.open_new_tab(PathBuf::from("/tmp/b"));
         assert_eq!(idx1, 1);
         assert_eq!(st.tabs.len(), 2);
-        assert_eq!(st.current_path, PathBuf::from("/tmp/b"));
-        assert!(st.back_stack.is_empty());
+        assert_eq!(st.active_tab().current_path, PathBuf::from("/tmp/b"));
+        assert!(st.active_tab().back_stack.is_empty());
 
         assert!(st.switch_tab(0));
-        assert_eq!(st.current_path, PathBuf::from("/tmp/a"));
-        assert_eq!(st.back_stack, vec![PathBuf::from("/tmp")]);
+        assert_eq!(st.active_tab().current_path, PathBuf::from("/tmp/a"));
+        assert_eq!(st.active_tab().back_stack, vec![PathBuf::from("/tmp")]);
 
         assert!(st.cycle_tab(1));
         assert_eq!(st.active_tab_index, 1);
-        assert_eq!(st.current_path, PathBuf::from("/tmp/b"));
+        assert_eq!(st.active_tab().current_path, PathBuf::from("/tmp/b"));
 
         assert!(st.close_tab(1));
         assert_eq!(st.tabs.len(), 1);
         assert_eq!(st.active_tab_index, 0);
-        assert_eq!(st.current_path, PathBuf::from("/tmp/a"));
+        assert_eq!(st.active_tab().current_path, PathBuf::from("/tmp/a"));
         assert!(!st.close_tab(0));
+    }
+
+    #[test]
+    fn tabs_keep_search_sort_and_history_when_an_earlier_tab_closes() {
+        let mut st = AppState::with_settings(Default::default());
+        let tab = st.active_tab_mut();
+        tab.search_text = "original".to_owned();
+        tab.sort_ascending = false;
+        tab.active_search_request = Some(SearchRequest::default());
+        st.open_new_tab("second".into());
+        assert!(st.active_tab().search_text.is_empty());
+        assert!(st.active_tab().active_search_request.is_none());
+        assert!(!st.active_tab().sort_ascending);
+        st.open_new_tab("third".into());
+        st.active_tab_mut().forward_stack.push("next".into());
+        assert!(st.close_tab(1));
+        assert_eq!(st.active_tab_index(), 1);
+        assert_eq!(st.active_tab().forward_stack, vec![PathBuf::from("next")]);
+        assert!(st.switch_tab(0));
+        assert_eq!(st.active_tab().search_text, "original");
+        assert!(st.active_tab().active_search_request.is_some());
+        assert!(st.active_tab().forward_stack.is_empty());
+        assert!(!st.switch_tab(2));
     }
 }

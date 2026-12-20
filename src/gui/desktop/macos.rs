@@ -12,9 +12,6 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-// O egui precisa entregar ⌘V mesmo quando só há URLs de arquivos, sem texto.
-pub const EGUI_CLIPBOARD_KEYS: bool = false;
-
 thread_local! {
     // O Finder escolhe copiar ou mover ao colar. O recorte é local ao GT Files e
     // só vale uma vez, enquanto ninguém tiver substituído a oferta no sistema.

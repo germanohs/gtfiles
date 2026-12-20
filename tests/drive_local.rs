@@ -2,7 +2,7 @@
 //! O subprocesso recebe HOME e caminhos de configuração temporários.
 #![cfg(target_os = "linux")]
 use gt_files::app::drive::{Frequency, Job, Kind, Login, Outcome, Progress, Schedule, execute};
-use gt_files::operation_progress::CancelToken;
+use gt_files::core::operation_progress::CancelToken;
 use std::{
     fs, os::unix::fs::PermissionsExt, path::Path, process::Command, sync::atomic::AtomicBool,
 };

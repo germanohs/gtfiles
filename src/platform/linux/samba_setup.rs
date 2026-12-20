@@ -2,6 +2,7 @@
 //! (pacote, smb.conf, pasta dos usershares, grupo, serviço) e resolve tudo de uma vez, com uma
 //! única autenticação de administrador. Também contorna o grupo recém-adicionado que ainda não
 //! vale na sessão atual, para não exigir novo login.
+use crate::platform::tools::has_command;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -105,14 +106,7 @@ elif have ufw && ufw status 2>/dev/null | grep -q '^Status: active'; then
 fi
 "#;
 
-fn has_bin(name: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .chain(["/usr/sbin", "/sbin", "/usr/bin"].into_iter().map(PathBuf::from))
-        .any(|d| d.join(name).is_file())
-}
-
-fn testparm_value(name: &str) -> Option<String> {
+pub(super) fn testparm_value(name: &str) -> Option<String> {
     let out = Command::new("testparm")
         .arg("-s")
         .arg(format!("--parameter-name={name}"))
@@ -126,7 +120,9 @@ fn testparm_value(name: &str) -> Option<String> {
 
 /// Pasta onde o Samba guarda os compartilhamentos de usuário (`usershare path` do smb.conf).
 pub fn usershare_dir() -> PathBuf {
-    testparm_value("usershare path").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(DEFAULT_USERSHARE_DIR))
+    testparm_value("usershare path")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_USERSHARE_DIR))
 }
 
 /// Grupos do processo atual (os que valem nesta sessão).
@@ -150,14 +146,24 @@ fn group_entry(user: &str, pick: impl Fn(&str, u32) -> bool) -> Option<(String, 
     text.lines().find_map(|l| {
         let f: Vec<&str> = l.split(':').collect();
         let gid: u32 = f.get(2)?.parse().ok()?;
-        pick(f[0], gid).then(|| (f[0].to_string(), gid, f.get(3).is_some_and(|m| m.split(',').any(|u| u.trim() == user))))
+        pick(f[0], gid).then(|| {
+            (
+                f[0].to_string(),
+                gid,
+                f.get(3)
+                    .is_some_and(|m| m.split(',').any(|u| u.trim() == user)),
+            )
+        })
     })
 }
 
 /// A pasta dos usershares está como o Samba exige? Devolve o gid do grupo dono.
 fn usershare_dir_gid(dir: &Path) -> Option<u32> {
     let m = std::fs::metadata(dir).ok()?;
-    (m.is_dir() && m.gid() != 0 && m.permissions().mode() & USERSHARE_DIR_MODE == USERSHARE_DIR_MODE).then(|| m.gid())
+    (m.is_dir()
+        && m.gid() != 0
+        && m.permissions().mode() & USERSHARE_DIR_MODE == USERSHARE_DIR_MODE)
+        .then(|| m.gid())
 }
 
 /// Grupo que o usuário já tem no sistema mas ainda não nesta sessão (foi adicionado depois do
@@ -171,7 +177,7 @@ fn pending_group(user: &str) -> Option<String> {
         return None;
     }
     let (name, _, member) = group_entry(user, |_, g| g == gid)?;
-    (member && has_bin("newgrp")).then_some(name)
+    (member && has_command("newgrp")).then_some(name)
 }
 
 /// Argumentos citados para o `sh` (aspas simples), preservando bytes que não são UTF-8.
@@ -197,7 +203,11 @@ fn sh_quote_args(args: &[&OsStr]) -> OsString {
 /// Executa `net usershare <args>`, pelo `newgrp` quando o grupo ainda não vale na sessão.
 pub(super) fn run_net_usershare(args: &[&OsStr]) -> std::io::Result<Output> {
     let Some(group) = pending_group(&super::samba::current_user()) else {
-        return Command::new("net").arg("usershare").args(args).stdin(Stdio::null()).output();
+        return Command::new("net")
+            .arg("usershare")
+            .args(args)
+            .stdin(Stdio::null())
+            .output();
     };
     let mut child = Command::new("newgrp")
         .arg(group)
@@ -215,45 +225,89 @@ pub(super) fn run_net_usershare(args: &[&OsStr]) -> std::io::Result<Output> {
 /// O usuário consegue criar compartilhamentos agora (pelo grupo da sessão ou via `newgrp`)?
 pub(super) fn can_create_shares() -> bool {
     let user = super::samba::current_user();
-    usershare_dir_gid(&usershare_dir()).is_some_and(|gid| session_gids().contains(&gid)) || pending_group(&user).is_some()
+    usershare_dir_gid(&usershare_dir()).is_some_and(|gid| session_gids().contains(&gid))
+        || pending_group(&user).is_some()
 }
 
-fn service_active() -> bool {
-    ["smb", "smbd"].iter().any(|s| {
-        Command::new("systemctl")
-            .args(["is-active", "--quiet", s])
-            .stdin(Stdio::null())
-            .status()
-            .is_ok_and(|st| st.success())
-    })
+pub(super) fn service_state(names: &[&str]) -> String {
+    let Ok(out) = Command::new("systemctl")
+        .arg("is-active")
+        .args(names)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return String::new();
+    };
+    let states = String::from_utf8_lossy(&out.stdout);
+    if states.lines().any(|s| s == "active") {
+        "active".to_owned()
+    } else {
+        states.lines().next().unwrap_or_default().to_owned()
+    }
+}
+
+pub(super) fn smb_state() -> String {
+    service_state(&["smb", "smbd"])
 }
 
 /// O que falta neste computador para compartilhar pastas; vazio quando está tudo pronto.
 /// Cada item é uma frase curta do que `run_setup` vai fazer.
 pub fn setup_problems() -> Vec<String> {
     let mut out = Vec::new();
-    if !(has_bin("net") && has_bin("smbd") && has_bin("testparm")) {
+    if !(has_command("net") && has_command("smbd") && has_command("testparm")) {
         out.push(t!("instalar o Samba", "install Samba").to_string());
-        out.push(t!("ativar os compartilhamentos de usuário e iniciar o serviço", "enable user shares and start the service").to_string());
+        out.push(
+            t!(
+                "ativar os compartilhamentos de usuário e iniciar o serviço",
+                "enable user shares and start the service"
+            )
+            .to_string(),
+        );
         return out;
     }
-    if testparm_value("usershare max shares").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) == 0 {
-        out.push(t!("ativar os compartilhamentos de usuário no smb.conf", "enable user shares in smb.conf").to_string());
+    if testparm_value("usershare max shares")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0)
+        == 0
+    {
+        out.push(
+            t!(
+                "ativar os compartilhamentos de usuário no smb.conf",
+                "enable user shares in smb.conf"
+            )
+            .to_string(),
+        );
     }
     let user = super::samba::current_user();
     let dir = usershare_dir();
     let member = match usershare_dir_gid(&dir) {
-        Some(gid) => session_gids().contains(&gid) || group_entry(&user, |_, g| g == gid).is_some_and(|g| g.2),
+        Some(gid) => {
+            session_gids().contains(&gid)
+                || group_entry(&user, |_, g| g == gid).is_some_and(|g| g.2)
+        }
         None => {
-            out.push(tf!("criar a pasta {}", "create the folder {}", dir.display()));
+            out.push(tf!(
+                "criar a pasta {}",
+                "create the folder {}",
+                dir.display()
+            ));
             group_entry(&user, |n, _| n == DEFAULT_GROUP).is_some_and(|g| g.2)
         }
     };
     if !member {
-        out.push(tf!("adicionar {user} ao grupo que pode compartilhar", "add {user} to the group allowed to share"));
+        out.push(tf!(
+            "adicionar {user} ao grupo que pode compartilhar",
+            "add {user} to the group allowed to share"
+        ));
     }
-    if !service_active() {
-        out.push(t!("iniciar o serviço de arquivos do Samba", "start the Samba file service").to_string());
+    if smb_state() != "active" {
+        out.push(
+            t!(
+                "iniciar o serviço de arquivos do Samba",
+                "start the Samba file service"
+            )
+            .to_string(),
+        );
     }
     out
 }
@@ -262,16 +316,37 @@ pub fn setup_problems() -> Vec<String> {
 /// administrador; também libera o Samba no firewall (firewalld ou ufw), se houver um ativo.
 pub fn run_setup() -> Result<(), String> {
     let user = super::samba::current_user();
-    let valid = !user.is_empty() && !user.starts_with('-') && user.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    let valid = !user.is_empty()
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
     if !valid {
-        return Err(tf!("Nome de usuário inesperado: “{user}”.", "Unexpected username: “{user}”."));
+        return Err(tf!(
+            "Nome de usuário inesperado: “{user}”.",
+            "Unexpected username: “{user}”."
+        ));
     }
     let no_pm = t!(
         "Gerenciador de pacotes não reconhecido: instale o pacote samba manualmente.",
         "Unrecognized package manager: install the samba package manually."
     );
-    let args: [OsString; 6] = ["sh".into(), "-c".into(), SETUP_SCRIPT.into(), "gt-samba-setup".into(), user.into(), no_pm.into()];
-    super::elevation::run_pkexec(&args, None, t!("preparar o compartilhamento de pastas", "set up folder sharing"))
+    let args: [OsString; 6] = [
+        "sh".into(),
+        "-c".into(),
+        SETUP_SCRIPT.into(),
+        "gt-samba-setup".into(),
+        user.into(),
+        no_pm.into(),
+    ];
+    super::elevation::run_pkexec(
+        &args,
+        None,
+        t!(
+            "preparar o compartilhamento de pastas",
+            "set up folder sharing"
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -281,12 +356,18 @@ mod tests {
     #[test]
     fn cita_argumentos_para_o_sh() {
         let args: [&OsStr; 3] = ["add".as_ref(), "Minha pasta".as_ref(), "it's".as_ref()];
-        assert_eq!(sh_quote_args(&args), OsString::from("'add' 'Minha pasta' 'it'\\''s'"));
+        assert_eq!(
+            sh_quote_args(&args),
+            OsString::from("'add' 'Minha pasta' 'it'\\''s'")
+        );
     }
 
     #[test]
     fn script_de_preparo_tem_sintaxe_valida() {
-        let ok = Command::new("sh").args(["-n", "-c", SETUP_SCRIPT]).status().is_ok_and(|s| s.success());
+        let ok = Command::new("sh")
+            .args(["-n", "-c", SETUP_SCRIPT])
+            .status()
+            .is_ok_and(|s| s.success());
         assert!(ok);
     }
 }

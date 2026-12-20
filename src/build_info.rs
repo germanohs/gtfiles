@@ -14,6 +14,8 @@ pub const RUSTC_VERSION: &str = env!("GT_RUSTC_VERSION");
 pub const BUILD_TARGET: &str = env!("GT_BUILD_TARGET");
 
 /// "v0.0.1 · 08/12/2026 08:30:00"
-pub fn version_line() -> String {
-    format!("v{APP_VERSION} · {BUILD_DATE}")
+pub const VERSION_LINE: &str = concat!("v", env!("GT_APP_VERSION"), " · ", env!("GT_BUILD_DATE"));
+
+pub fn version_line() -> &'static str {
+    VERSION_LINE
 }

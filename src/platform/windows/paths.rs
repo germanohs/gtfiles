@@ -1,10 +1,12 @@
-use crate::core::models::Place;
+use crate::platform::paths::home_dir;
 use std::env;
 use std::path::{Path, PathBuf};
 
 /// A raiz do disco do sistema (`C:\` em quase toda instalação).
 pub fn fallback_root() -> PathBuf {
-    let drive = env::var("SystemDrive").ok().filter(|d| d.len() == 2 && d.ends_with(':'));
+    let drive = env::var("SystemDrive")
+        .ok()
+        .filter(|d| d.len() == 2 && d.ends_with(':'));
     PathBuf::from(format!("{}\\", drive.as_deref().unwrap_or("C:")))
 }
 
@@ -16,35 +18,30 @@ pub fn path_within(path: &Path, parent: &Path) -> bool {
     if ps == pars {
         return true;
     }
-    let pars_sep = if pars.ends_with('\\') || pars.ends_with('/') { pars } else { format!("{pars}\\") };
+    let pars_sep = if pars.ends_with('\\') || pars.ends_with('/') {
+        pars
+    } else {
+        format!("{pars}\\")
+    };
     ps.starts_with(&pars_sep)
 }
 
 /// O caminho como vai em um endereço `file://`, antes de codificar: `C:\a` vira `/C:/a`.
 pub fn uri_path(path: &Path) -> String {
     let slashed = path.to_string_lossy().replace('\\', "/");
-    if slashed.starts_with('/') { slashed } else { format!("/{slashed}") }
+    if slashed.starts_with('/') {
+        slashed
+    } else {
+        format!("/{slashed}")
+    }
 }
 
 /// O caminho local de um endereço `file://` já decodificado: `/C:/a` vira `C:\a`.
 pub fn path_from_uri(decoded: &str) -> PathBuf {
     let bytes = decoded.as_bytes();
-    let has_drive = bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':';
+    let has_drive =
+        bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':';
     PathBuf::from(if has_drive { &decoded[1..] } else { decoded }.replace('/', "\\"))
-}
-
-pub fn home_dir() -> PathBuf {
-    env::var_os("USERPROFILE")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            let drive = env::var_os("HOMEDRIVE")?;
-            let path = env::var_os("HOMEPATH")?;
-            let mut full = PathBuf::from(drive);
-            full.push(path);
-            Some(full)
-        })
-        .unwrap_or_else(|| PathBuf::from("C:\\"))
 }
 
 pub fn settings_path() -> PathBuf {
@@ -63,14 +60,6 @@ pub fn error_log_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(home_dir);
     base.join("GTFiles").join("last-error.log")
-}
-
-pub fn default_places() -> Vec<Place> {
-    vec![Place {
-        name: t!("Início", "Home").to_string(),
-        path: home_dir(),
-        icon_name: "user-home-symbolic".to_string(),
-    }]
 }
 
 /// Como um nome de destino é guardado na lista de nomes já tomados por uma operação. O Windows

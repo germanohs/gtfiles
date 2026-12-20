@@ -1,12 +1,11 @@
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime};
 use std::cmp::Ordering;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-/// UI-agnostic semantic icon classification. Each UI frontend maps `IconKind`
-/// to its own icon theme (GTK4 symbolic names, SVG icons, etc.).
+/// UI-agnostic semantic icon classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IconKind {
     Folder,
@@ -18,58 +17,6 @@ pub enum IconKind {
     Pdf,
     Spreadsheet,
     Document,
-    Home,
-    Favorite,
-    HardDrive,
-    RemovableDrive,
-    EncryptedDrive,
-    NetworkServer,
-    NetworkShare,
-}
-
-impl IconKind {
-    pub fn gtk_icon_name(self) -> &'static str {
-        match self {
-            Self::Folder => "folder-symbolic",
-            Self::Image => "image-x-generic-symbolic",
-            Self::Video => "video-x-generic-symbolic",
-            Self::Audio => "audio-x-generic-symbolic",
-            Self::Archive => "package-x-generic-symbolic",
-            Self::Executable => "application-x-executable-symbolic",
-            Self::Pdf => "x-office-document-symbolic",
-            Self::Spreadsheet => "x-office-spreadsheet-symbolic",
-            Self::Document => "text-x-generic-symbolic",
-            Self::Home => "user-home-symbolic",
-            Self::Favorite => "starred-symbolic",
-            Self::HardDrive => "drive-harddisk-symbolic",
-            Self::RemovableDrive => "drive-removable-media-symbolic",
-            Self::EncryptedDrive => "changes-prevent-symbolic",
-            Self::NetworkServer => "network-server-symbolic",
-            Self::NetworkShare => "folder-remote-symbolic",
-        }
-    }
-
-    pub fn accent_hex(self) -> &'static str {
-        match self {
-            Self::Folder => "#B97A10",
-            Self::Pdf => "#D84B53",
-            Self::Spreadsheet => "#208466",
-            Self::Image => "#8757C8",
-            Self::Archive => "#AF7632",
-            _ => "#4777D0",
-        }
-    }
-
-    pub fn background_hex(self) -> &'static str {
-        match self {
-            Self::Folder => "#FFF3D6",
-            Self::Pdf => "#FDEDEE",
-            Self::Spreadsheet => "#E5F5EE",
-            Self::Image => "#F1EAFC",
-            Self::Archive => "#FAF0E1",
-            _ => "#ECF2FF",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +59,9 @@ impl ExplorerItem {
     pub fn from_metadata(full_path: PathBuf, name: String, lstat_meta: &Metadata) -> Self {
         let is_symlink = lstat_meta.file_type().is_symlink();
         let is_directory = if is_symlink {
-            fs::metadata(&full_path).map(|m| m.is_dir()).unwrap_or(false)
+            fs::metadata(&full_path)
+                .map(|m| m.is_dir())
+                .unwrap_or(false)
         } else {
             lstat_meta.is_dir()
         };
@@ -127,9 +76,18 @@ impl ExplorerItem {
             name,
             is_directory,
             is_symlink,
-            created: lstat_meta.created().ok().and_then(|t| Timestamp::try_from(t).ok()),
-            modified: lstat_meta.modified().ok().and_then(|t| Timestamp::try_from(t).ok()),
-            accessed: lstat_meta.accessed().ok().and_then(|t| Timestamp::try_from(t).ok()),
+            created: lstat_meta
+                .created()
+                .ok()
+                .and_then(|t| Timestamp::try_from(t).ok()),
+            modified: lstat_meta
+                .modified()
+                .ok()
+                .and_then(|t| Timestamp::try_from(t).ok()),
+            accessed: lstat_meta
+                .accessed()
+                .ok()
+                .and_then(|t| Timestamp::try_from(t).ok()),
             extension,
             size,
             content_matches: None,
@@ -177,29 +135,6 @@ impl ExplorerItem {
         }
     }
 
-    pub fn icon_name(&self) -> &'static str {
-        self.icon_kind().gtk_icon_name()
-    }
-
-    pub fn icon_color(&self) -> &'static str {
-        self.icon_kind().accent_hex()
-    }
-
-    pub fn icon_background(&self) -> &'static str {
-        self.icon_kind().background_hex()
-    }
-
-    pub fn badge_css_class(&self) -> &'static str {
-        match self.icon_kind() {
-            IconKind::Folder => "badge-folder",
-            IconKind::Pdf => "badge-pdf",
-            IconKind::Spreadsheet => "badge-sheet",
-            IconKind::Image => "badge-image",
-            IconKind::Archive => "badge-archive",
-            _ => "badge-file",
-        }
-    }
-
     pub fn size_display(&self) -> String {
         if self.is_directory {
             "—".to_string()
@@ -227,10 +162,6 @@ impl ExplorerItem {
         format_datetime_short(self.modified)
     }
 
-    pub fn created_short(&self) -> String {
-        format_datetime_short(self.created)
-    }
-
     pub fn modified_full(&self) -> String {
         format_datetime_full(self.modified)
     }
@@ -244,23 +175,9 @@ impl ExplorerItem {
 pub enum SortColumn {
     Name,
     Modified,
-    Created,
     Extension,
     Size,
     Location,
-}
-
-impl SortColumn {
-    pub fn label(self) -> &'static str {
-        match self {
-            SortColumn::Name => t!("Nome", "Name"),
-            SortColumn::Modified => t!("Modificado em", "Date modified"),
-            SortColumn::Created => t!("Criado em", "Date created"),
-            SortColumn::Extension => t!("Extensão", "Extension"),
-            SortColumn::Size => t!("Tamanho", "Size"),
-            SortColumn::Location => t!("Local", "Location"),
-        }
-    }
 }
 
 pub fn sort_items(items: &mut [ExplorerItem], column: SortColumn, ascending: bool) {
@@ -281,7 +198,6 @@ pub fn compare_items(
     let primary = match column {
         SortColumn::Name => compare_ci(&a.name, &b.name),
         SortColumn::Modified => a.modified.cmp(&b.modified),
-        SortColumn::Created => a.created.cmp(&b.created),
         SortColumn::Extension => compare_ci(&a.extension, &b.extension),
         SortColumn::Size => a.size.cmp(&b.size),
         SortColumn::Location => {
@@ -308,7 +224,12 @@ pub fn compare_items(
 
 /// Ordena um vetor de índices sobre `items` (sem mover/clonar os itens).
 /// Acima de 20 mil itens usa ordenação paralela (rayon, todos os núcleos).
-pub fn sort_indices(items: &[ExplorerItem], indices: &mut [usize], column: SortColumn, ascending: bool) {
+pub fn sort_indices(
+    items: &[ExplorerItem],
+    indices: &mut [usize],
+    column: SortColumn,
+    ascending: bool,
+) {
     let cmp = |x: &usize, y: &usize| compare_items(&items[*x], &items[*y], column, ascending);
     if indices.len() > 20_000 {
         use rayon::slice::ParallelSliceMut;
@@ -345,7 +266,6 @@ pub fn compare_ci(left: &str, right: &str) -> Ordering {
 pub struct Place {
     pub name: String,
     pub path: PathBuf,
-    pub icon_name: String,
 }
 
 pub fn sort_places_ci(places: &mut [Place]) {
@@ -389,78 +309,101 @@ pub fn folder_display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-pub fn format_integer(value: u64) -> String {
-    let s = value.to_string();
-    let bytes = s.as_bytes();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (idx, &b) in bytes.iter().enumerate() {
-        let remaining = bytes.len() - idx;
-        if idx > 0 && remaining.is_multiple_of(3) {
-            out.push(if crate::i18n::is_en() { ',' } else { '.' });
+pub(crate) fn push_grouped_u64(out: &mut String, mut value: u64) {
+    let sep = if crate::i18n::is_en() { b',' } else { b'.' };
+    let mut buf = [0u8; 26];
+    let mut pos = buf.len();
+    let mut digits = 0usize;
+    loop {
+        if digits > 0 && digits.is_multiple_of(3) {
+            pos -= 1;
+            buf[pos] = sep;
         }
-        out.push(b as char);
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        digits += 1;
+        if value == 0 {
+            break;
+        }
     }
+    // SAFETY: buf[pos..] contains only ASCII digits and ',' / '.'.
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[pos..]) });
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn fmt_rate(bps: f64) -> String {
+    if bps <= 0.0 {
+        return "—".into();
+    }
+    let mut rate = format_size(bps as u64);
+    rate.push_str("/s");
+    rate
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn fmt_eta(remaining: u64, bps: f64) -> String {
+    if bps < 1.0 || remaining == 0 {
+        return "—".into();
+    }
+    let secs = (remaining as f64 / bps) as u64;
+    if secs >= 3600 {
+        format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60)
+    } else if secs >= 60 {
+        format!("{}m{:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    }
+}
+
+pub fn format_integer(value: u64) -> String {
+    let mut out = String::with_capacity(26);
+    push_grouped_u64(&mut out, value);
     out
 }
 
 pub fn format_decimal(value: f64, decimals: usize) -> String {
-    let formatted = format!("{value:.decimals$}");
-    if let Some((int_part, frac_part)) = formatted.split_once('.') {
-        let negative = int_part.starts_with('-');
-        let digits = if negative { &int_part[1..] } else { int_part };
-        let grouped = digits
-            .parse::<u64>()
-            .map(format_integer)
-            .unwrap_or_else(|_| digits.to_string());
-        let sep = if crate::i18n::is_en() { '.' } else { ',' };
-        if negative {
-            format!("-{grouped}{sep}{frac_part}")
-        } else {
-            format!("{grouped}{sep}{frac_part}")
-        }
+    use std::fmt::Write;
+    let mut out = String::with_capacity(26);
+    let _ = write!(out, "{value:.decimals$}");
+    let (group, decimal) = if crate::i18n::is_en() {
+        (',', ".")
     } else {
-        formatted
-            .parse::<u64>()
-            .map(format_integer)
-            .unwrap_or(formatted)
+        ('.', ",")
+    };
+    let mut pos = out.len();
+    if let Some(dot) = out.find('.') {
+        out.replace_range(dot..=dot, decimal);
+        pos = dot;
     }
+    let sign = usize::from(out.starts_with('-'));
+    while pos > sign + 3 {
+        pos -= 3;
+        out.insert(pos, group);
+    }
+    out
 }
 
 pub fn format_size(size: u64) -> String {
-    format_bytes(size, 1024)
-}
-
-pub fn format_operation_bytes(bytes: u64) -> String {
-    format_bytes(bytes, 1000)
-}
-
-fn format_bytes(bytes: u64, base: u64) -> String {
-    let (unit, label, decimals) = if bytes < base {
-        return format!("{} B", format_integer(bytes));
-    } else if bytes < base.pow(2) {
-        (base, "KB", 1)
-    } else if bytes < base.pow(3) {
-        (base.pow(2), "MB", 1)
-    } else {
-        (base.pow(3), "GB", 2)
-    };
-    format!(
-        "{} {label}",
-        format_decimal(bytes as f64 / unit as f64, decimals)
-    )
-}
-
-pub fn format_duration(duration: Duration) -> String {
-    let total_secs = duration.as_secs();
-    let days = total_secs / 86_400;
-    let hours = (total_secs % 86_400) / 3_600;
-    let mins = (total_secs % 3_600) / 60;
-    let secs = total_secs % 60;
-    if days >= 1 {
-        format!("{days}d {hours:02}:{mins:02}:{secs:02}")
-    } else {
-        format!("{hours:02}:{mins:02}:{secs:02}")
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    const GB: u64 = 1024 * 1024 * 1024;
+    if size < KB {
+        let mut out = String::with_capacity(8);
+        push_grouped_u64(&mut out, size);
+        out.push_str(" B");
+        return out;
     }
+    let (unit, label, decimals) = if size < MB {
+        (KB, " KB", 1)
+    } else if size < GB {
+        (MB, " MB", 1)
+    } else {
+        (GB, " GB", 2)
+    };
+    let mut out = format_decimal(size as f64 / unit as f64, decimals);
+    out.push_str(label);
+    out
 }
 
 pub fn format_elapsed_precise(duration: Duration) -> String {
@@ -490,12 +433,6 @@ fn format_datetime(dt: Option<Timestamp>, format: &str) -> String {
             .to_string()
     })
     .unwrap_or_else(|| "—".to_string())
-}
-
-pub fn system_time_to_local(st: SystemTime) -> ZonedDateTime {
-    Timestamp::try_from(st)
-        .unwrap_or(Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(TimeZone::system())
 }
 
 #[cfg(test)]

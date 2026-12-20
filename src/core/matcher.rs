@@ -175,7 +175,10 @@ pub fn contains_case_insensitive(haystack: &str, upper_needle: &str) -> bool {
         if contains_ascii_case_insensitive(haystack.as_bytes(), upper_needle.as_bytes()) {
             return true;
         }
-        if !haystack.contains(['ı', 'ſ']) {
+        if haystack.is_ascii()
+            || !upper_needle.bytes().any(|b| matches!(b, b'I' | b'S'))
+            || !haystack.contains(['ı', 'ſ'])
+        {
             return false;
         }
     } else if haystack.is_ascii() {
@@ -187,30 +190,37 @@ pub fn contains_case_insensitive(haystack: &str, upper_needle: &str) -> bool {
 /// Procura `upper_needle` (ASCII, em maiúsculas e não vazio) em `h` ignorando a caixa só das
 /// letras ASCII. Vale para qualquer texto UTF-8: um byte ASCII nunca faz parte de outro caractere.
 pub fn contains_ascii_case_insensitive(h: &[u8], upper_needle: &[u8]) -> bool {
-    let n = upper_needle;
-    if n.len() > h.len() {
-        return false;
+    find_ascii_case_insensitive(h, upper_needle, 0, 0).is_some()
+}
+
+/// Em padrões compilados, a âncora é o byte menos comum, escolhido uma única vez.
+fn find_ascii_case_insensitive(
+    haystack: &[u8],
+    needle: &[u8],
+    anchor: usize,
+    from: usize,
+) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return Some((from, from));
     }
-    let Some(&first_upper) = n.first() else {
-        return true;
-    };
-    let first_lower = first_upper.to_ascii_lowercase();
-    let mut pos = 0;
-    let limit = h.len() - n.len();
+    let limit = haystack.len().checked_sub(needle.len())? + anchor;
+    let lower = needle[anchor].to_ascii_lowercase();
+    let upper = lower.to_ascii_uppercase();
+    let mut pos = from + anchor;
     while pos <= limit {
-        let rel = if first_upper == first_lower {
-            memchr::memchr(first_upper, &h[pos..=limit])
+        pos += if lower == upper {
+            memchr::memchr(lower, &haystack[pos..=limit])
         } else {
-            memchr::memchr2(first_upper, first_lower, &h[pos..=limit])
-        };
-        let Some(offset) = rel else { return false };
-        let start = pos + offset;
-        if h[start..start + n.len()].eq_ignore_ascii_case(n) {
-            return true;
+            memchr::memchr2(lower, upper, &haystack[pos..=limit])
+        }?;
+        let start = pos - anchor;
+        let end = start + needle.len();
+        if haystack[start..end].eq_ignore_ascii_case(needle) {
+            return Some((start, end));
         }
-        pos = start + 1;
+        pos += 1;
     }
-    false
+    None
 }
 
 /// Iterative backtracking wildcard match (no recursion, no exponential regex backtracking).
@@ -251,12 +261,7 @@ fn wildcard_match(value: &str, pattern: &[char], match_case: bool) -> bool {
 #[derive(Debug, Clone)]
 pub(crate) enum NeedleMatcher {
     CaseSensitive(Box<Finder<'static>>),
-    AsciiInsensitive {
-        needle: Vec<u8>,
-        rare_idx: usize,
-        rare_lower: u8,
-        rare_upper: u8,
-    },
+    AsciiInsensitive { needle: Vec<u8>, rare_idx: usize },
     UnicodeInsensitive(Regex),
 }
 
@@ -292,18 +297,14 @@ impl NeedleMatcher {
                 Finder::new(needle.as_bytes()).into_owned(),
             )))
         } else if needle.is_ascii() {
-            let lower = needle.as_bytes().to_ascii_lowercase();
-            let (rare_idx, &rare_lower) = lower
-                .iter()
+            let rare_idx = needle
+                .bytes()
                 .enumerate()
-                .min_by_key(|&(_, &b)| ascii_freq_rank(b))
-                .unwrap_or((0, &0));
-            let rare_upper = rare_lower.to_ascii_uppercase();
+                .min_by_key(|&(_, b)| ascii_freq_rank(b))
+                .map_or(0, |(i, _)| i);
             Ok(NeedleMatcher::AsciiInsensitive {
-                needle: lower,
+                needle: needle.as_bytes().to_owned(),
                 rare_idx,
-                rare_lower,
-                rare_upper,
             })
         } else {
             let re = RegexBuilder::new(&regex::escape(needle))
@@ -326,10 +327,10 @@ impl NeedleMatcher {
     pub(crate) fn find_first_bounded(
         &self,
         haystack: &str,
+        mut pos: usize,
         whole_word: bool,
         defer_unterminated_end: bool,
     ) -> Option<(usize, usize)> {
-        let mut pos = 0usize;
         loop {
             let (start, end) = match self {
                 NeedleMatcher::CaseSensitive(finder) => {
@@ -339,53 +340,8 @@ impl NeedleMatcher {
                     let s = pos + rel;
                     (s, s + n_len)
                 }
-                NeedleMatcher::AsciiInsensitive {
-                    needle,
-                    rare_idx,
-                    rare_lower,
-                    rare_upper,
-                } => {
-                    let h = haystack.as_bytes();
-                    if needle.is_empty() {
-                        return Some((0, 0));
-                    }
-                    if needle.len() > h.len() {
-                        return None;
-                    }
-                    let search_end = h.len() - needle.len() + *rare_idx;
-                    let mut p = pos.max(*rare_idx);
-                    let mut found = None;
-                    while p <= search_end {
-                        let rel = if *rare_lower == *rare_upper {
-                            memchr::memchr(*rare_lower, &h[p..=search_end])
-                        } else {
-                            memchr::memchr2(*rare_lower, *rare_upper, &h[p..=search_end])
-                        };
-                        let Some(off) = rel else { break };
-                        let hit_rare = p + off;
-                        let s = hit_rare - *rare_idx;
-                        let e = s + needle.len();
-                        if h[s..e].eq_ignore_ascii_case(needle)
-                            && haystack.is_char_boundary(s)
-                            && haystack.is_char_boundary(e)
-                        {
-                            found = Some((s, e, hit_rare + 1));
-                            break;
-                        }
-                        p = hit_rare + 1;
-                    }
-                    let (s, e, next_rare_pos) = found?;
-                    if whole_word
-                        && ((defer_unterminated_end && e == haystack.len())
-                            || !has_word_boundaries(haystack, s, e))
-                    {
-                        pos = next_rare_pos;
-                        if pos > search_end {
-                            return None;
-                        }
-                        continue;
-                    }
-                    return Some((s, e));
+                NeedleMatcher::AsciiInsensitive { needle, rare_idx } => {
+                    find_ascii_case_insensitive(haystack.as_bytes(), needle, *rare_idx, pos)?
                 }
                 NeedleMatcher::UnicodeInsensitive(re) => {
                     let m = re.find_at(haystack, pos)?;
@@ -423,19 +379,12 @@ impl NeedleMatcher {
         out: &mut Vec<(usize, usize)>,
     ) {
         while offset < haystack.len() {
-            let sub = &haystack[offset..];
-            let Some((rel_s, rel_e)) = self.find_first_bounded(sub, false, false) else {
+            let Some((start, end)) = self.find_first_bounded(haystack, offset, whole_word, false)
+            else {
                 break;
             };
-            let abs_s = offset + rel_s;
-            let abs_e = offset + rel_e;
-            if !whole_word || has_word_boundaries(haystack, abs_s, abs_e) {
-                out.push((abs_s, abs_e));
-                offset = abs_e.max(abs_s + 1);
-            } else {
-                let step = haystack[abs_s..].chars().next().map_or(1, char::len_utf8);
-                offset = abs_s + step;
-            }
+            out.push((start, end));
+            offset = end.max(start + 1);
         }
     }
 }

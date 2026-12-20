@@ -1,13 +1,13 @@
 //! Operações de sistema de arquivos comuns ao Linux e ao macOS.
-use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
+use crate::core::file_snapshot::FileSnapshot;
 use crate::core::models::format_size;
 use crate::core::paths::normalize_lexical;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSnapshot {
     let mode = meta.mode();
@@ -59,13 +59,30 @@ fn mode_string(mode: u32, dir: bool) -> String {
 pub fn extra_properties(meta: &fs::Metadata, is_directory: bool) -> Vec<(String, String)> {
     let mode = meta.mode();
     let mut rows = vec![
-        (t!("Permissões", "Permissions").to_string(), format!("{}  ({:o})", mode_string(mode, is_directory), mode & 0o7777)),
-        (t!("Dono (uid:gid)", "Owner (uid:gid)").to_string(), format!("{}:{}", meta.uid(), meta.gid())),
+        (
+            t!("Permissões", "Permissions").to_string(),
+            format!("{}  ({:o})", mode_string(mode, is_directory), mode & 0o7777),
+        ),
+        (
+            t!("Dono (uid:gid)", "Owner (uid:gid)").to_string(),
+            format!("{}:{}", meta.uid(), meta.gid()),
+        ),
     ];
     if !is_directory {
-        rows.push((t!("Em disco", "Size on disk").to_string(), format_size(meta.blocks() * 512)));
+        rows.push((
+            t!("Em disco", "Size on disk").to_string(),
+            format_size(meta.blocks() * 512),
+        ));
     }
-    rows.push(("Inode".to_string(), tf!("{} · dispositivo {}", "{} · device {}", meta.ino(), meta.dev())));
+    rows.push((
+        "Inode".to_string(),
+        tf!(
+            "{} · dispositivo {}",
+            "{} · device {}",
+            meta.ino(),
+            meta.dev()
+        ),
+    ));
     rows
 }
 
@@ -89,13 +106,7 @@ pub fn same_path(left: &Path, right: &Path) -> bool {
     false
 }
 
-pub fn atomic_replace(tmp_path: &Path, target_path: &Path) -> io::Result<()> {
-    fs::rename(tmp_path, target_path)
-}
-
-pub fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
-    meta.file_type().is_symlink()
-}
+pub use crate::platform::files::{atomic_replace, is_link_or_reparse, scan_dir_plain as scan_dir};
 
 pub fn file_mode(meta: &fs::Metadata) -> u32 {
     meta.permissions().mode()
@@ -132,7 +143,8 @@ static MAP_SLOTS: [MapSlot; crate::core::parallel::MAX_PARALLEL] = [const {
         len: AtomicUsize::new(0),
         faulted: AtomicBool::new(false),
     }
-}; crate::core::parallel::MAX_PARALLEL];
+};
+    crate::core::parallel::MAX_PARALLEL];
 static PAGE_SIZE: AtomicUsize = AtomicUsize::new(4096);
 static OLD_SIGBUS: OnceLock<libc::sigaction> = OnceLock::new();
 
@@ -145,7 +157,9 @@ impl MappedFile {
             return None;
         }
         let slot = MAP_SLOTS.iter().find(|s| {
-            s.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
+            s.busy
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
         })?;
         // SAFETY: mapeamento privado e só de leitura; o conteúdo é tratado como bytes que podem
         // mudar, e a falta de página por arquivo encolhido é absorvida pelo tratador de SIGBUS.
@@ -211,7 +225,8 @@ extern "C" fn on_sigbus(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut 
         let end = start.saturating_add(slot.len.load(Ordering::Acquire));
         // `start` relido depois de `len`: se a vaga trocou de mapeamento entre as duas leituras,
         // o intervalo não descreve nenhum dos dois.
-        if start == 0 || addr < start || addr >= end || slot.start.load(Ordering::Acquire) != start {
+        if start == 0 || addr < start || addr >= end || slot.start.load(Ordering::Acquire) != start
+        {
             continue;
         }
         let from = addr & !(page - 1);
@@ -253,32 +268,22 @@ extern "C" fn on_sigbus(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut 
     }
 }
 
-/// Espaço da partição que contém `path` (`statvfs`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DiskSpace {
-    /// Capacidade do sistema de arquivos.
-    pub total: u64,
-    /// Livre no total (inclui a reserva do root).
-    pub free: u64,
-    /// Livre para usuários comuns.
-    pub available: u64,
-}
-
-impl DiskSpace {
-    pub fn used(&self) -> u64 {
-        self.total.saturating_sub(self.free)
-    }
-}
+pub use crate::platform::types::DiskSpace;
 
 pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
     use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: `c` é uma string C válida e `st` é um buffer do tamanho certo.
     if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let frsize = if st.f_frsize > 0 { st.f_frsize as u64 } else { st.f_bsize as u64 };
+    let frsize = if st.f_frsize > 0 {
+        st.f_frsize as u64
+    } else {
+        st.f_bsize as u64
+    };
     Ok(DiskSpace {
         total: st.f_blocks as u64 * frsize,
         free: st.f_bfree as u64 * frsize,
@@ -294,30 +299,4 @@ pub fn check_exact_path(_path: &Path) -> io::Result<()> {
 /// Retrato de um item selecionado pelo usuário, com o identificador do arquivo.
 pub fn file_snapshot_with_id(path: &Path, meta: &fs::Metadata) -> FileSnapshot {
     file_snapshot_from_metadata(path, meta)
-}
-
-/// Lista nome, tipo e retrato de cada item, sem seguir links. `each` devolve `false` para parar.
-/// Um erro ao ler a própria pasta no meio da listagem chega a `each` como `Err`.
-pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry.map(|e| ScanEntry {
-            name: e.file_name(),
-            info: e.metadata().map(|meta| {
-                let kind = if is_link_or_reparse(&meta) {
-                    EntryKind::Link
-                } else if meta.is_dir() {
-                    EntryKind::Directory
-                } else if meta.is_file() {
-                    EntryKind::File
-                } else {
-                    EntryKind::Other
-                };
-                (kind, file_snapshot_from_metadata(dir, &meta))
-            }),
-        });
-        if !each(entry) {
-            break;
-        }
-    }
-    Ok(())
 }

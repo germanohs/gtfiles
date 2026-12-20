@@ -13,20 +13,12 @@ pub struct StorageVolume {
     pub is_system_root: bool,
     pub is_encrypted: bool,
     pub tooltip: String,
-    pub icon_name: String,
 }
 
 impl StorageVolume {
     pub fn is_mounted(&self) -> bool {
         self.mount_point.is_some()
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct MountedVolume {
-    pub name: String,
-    pub mount_point: PathBuf,
-    pub fs_type: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,4 +63,21 @@ pub struct PermissionIssue {
     /// Bits que faltam para "outros" (0o1 = entrar, 0o4 = ler).
     pub missing: u32,
     pub owned_by_me: bool,
+}
+
+/// Espaço da partição que contém `path`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskSpace {
+    /// Capacidade do sistema de arquivos.
+    pub total: u64,
+    /// Livre no total (inclui a reserva do root).
+    pub free: u64,
+    /// Livre para usuários comuns.
+    pub available: u64,
+}
+
+impl DiskSpace {
+    pub fn used(&self) -> u64 {
+        self.total.saturating_sub(self.free)
+    }
 }

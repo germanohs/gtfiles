@@ -2,11 +2,11 @@ use crate::core::file_snapshot::CopyConflictMode;
 use crate::platform::files::{deletion_paths, transfer_paths};
 use crate::platform::windows::fs_ops::to_wide_null;
 use serde::{Deserialize, Serialize};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
-use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
+use windows_sys::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 pub fn elevation_label() -> &'static str {
@@ -19,31 +19,6 @@ pub struct ElevatedJobSpec {
     pub sources: Vec<PathBuf>,
     pub dest_dir: Option<PathBuf>,
     pub replace: bool,
-}
-
-pub fn build_root_copy_args(
-    sources: &[PathBuf],
-    dest_dir: &Path,
-    conflict_mode: CopyConflictMode,
-) -> Result<Vec<OsString>, String> {
-    let (paths, dest) = transfer_paths(sources, dest_dir, false)?;
-    let mut args = vec!["--elevated-copy".into()];
-    if conflict_mode == CopyConflictMode::Replace {
-        args.push("--replace".into());
-    }
-    args.extend(["--dest".into(), dest.into_os_string()]);
-    args.extend(paths.into_iter().map(PathBuf::into_os_string));
-    Ok(args)
-}
-
-pub fn build_root_delete_args(paths: &[PathBuf]) -> Result<Vec<OsString>, String> {
-    let mut args = vec!["--elevated-delete".into()];
-    args.extend(
-        deletion_paths(paths)?
-            .into_iter()
-            .map(PathBuf::into_os_string),
-    );
-    Ok(args)
 }
 
 fn run_uac_helper(spec: &ElevatedJobSpec, op_label: &str) -> Result<(), String> {
@@ -85,7 +60,8 @@ fn run_uac_helper(spec: &ElevatedJobSpec, op_label: &str) -> Result<(), String> 
     if ok == 0 {
         let _ = fs::remove_file(&job_path);
         return Err(tf!(
-            "Autenticação de Administrador (UAC) cancelada ou recusada ao {op_label}.", "Administrator authentication (UAC) canceled or refused when trying to {op_label}."
+            "Autenticação de Administrador (UAC) cancelada ou recusada ao {op_label}.",
+            "Administrator authentication (UAC) canceled or refused when trying to {op_label}."
         ));
     }
 
@@ -101,7 +77,8 @@ fn run_uac_helper(spec: &ElevatedJobSpec, op_label: &str) -> Result<(), String> 
             let _ = fs::remove_file(&job_path);
             if code != 0 {
                 return Err(tf!(
-                    "Falha ao executar {op_label} como Administrador (código {code}).", "Failed to {op_label} as Administrator (code {code})."
+                    "Falha ao executar {op_label} como Administrador (código {code}).",
+                    "Failed to {op_label} as Administrator (code {code})."
                 ));
             }
         }
@@ -141,7 +118,11 @@ pub fn run_root_move(
     _dest_dir: &std::path::Path,
     _conflict_mode: crate::core::file_snapshot::CopyConflictMode,
 ) -> Result<(), String> {
-    Err(t!("Mover como administrador não está disponível nesta plataforma.", "Move as administrator is not available on this platform.").to_string())
+    Err(t!(
+        "Mover como administrador não está disponível nesta plataforma.",
+        "Move as administrator is not available on this platform."
+    )
+    .to_string())
 }
 
 /// Se o programa foi aberto como administrador para cumprir uma tarefa (`--elevated-job
@@ -155,9 +136,7 @@ pub fn run_elevated_job_if_asked() -> Option<i32> {
             let Ok(raw) = fs::read_to_string(&job_file) else {
                 return Some(2);
             };
-            let Ok(spec) =
-                serde_json::from_str::<ElevatedJobSpec>(&raw)
-            else {
+            let Ok(spec) = serde_json::from_str::<ElevatedJobSpec>(&raw) else {
                 return Some(3);
             };
             let cancel = crate::core::operation_progress::CancelToken::new();
@@ -192,7 +171,11 @@ pub fn run_elevated_job_if_asked() -> Option<i32> {
                 ),
                 _ => return Some(5),
             };
-            return Some(if res.errors.is_empty() && !res.cancelled { 0 } else { 1 });
+            return Some(if res.errors.is_empty() && !res.cancelled {
+                0
+            } else {
+                1
+            });
         }
     }
     None

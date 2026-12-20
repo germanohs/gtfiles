@@ -3,35 +3,39 @@
 //! os diálogos do próprio sistema para escolher pasta e salvar arquivo, o atalho no Menu Iniciar
 //! e o arrasto de arquivos para outros programas.
 use super::{ClipboardFiles, DialogKind, DialogOutcome, DialogPurpose};
-use ::windows::core::{Interface, Result as ComResult, HSTRING};
 use ::windows::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use ::windows::Win32::Graphics::Gdi::ScreenToClient;
 use ::windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDataObject, IPersistFile,
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree, CoUninitialize, IDataObject, IPersistFile, STGM_READ,
 };
-use ::windows::Win32::System::Ole::{IDropSource, DROPEFFECT};
+use ::windows::Win32::System::Ole::{DROPEFFECT, IDropSource};
 use ::windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use ::windows::Win32::UI::Shell::{
-    BHID_DataObject, DefSubclassProc, FileOpenDialog, FileSaveDialog, IFileDialog, ILCreateFromPathW, ILFree,
-    IShellItem, IShellLinkW, SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
-    SetWindowSubclass, ShellLink, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    BHID_DataObject, DefSubclassProc, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
+    FileOpenDialog, FileSaveDialog, IFileDialog, ILCreateFromPathW, ILFree, IShellItem,
+    IShellLinkW, SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
+    SIGDN_FILESYSPATH, SetWindowSubclass, ShellLink,
 };
 use ::windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE,
+    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_APP,
+    WM_LBUTTONUP, WM_MOUSEMOVE,
 };
-use std::ffi::{c_void, OsString};
+use ::windows::core::{HSTRING, Interface, Result as ComResult};
+use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
-use std::sync::{mpsc, Mutex};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
+use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
     SetClipboardData,
 };
-use windows_sys::Win32::Foundation::GlobalFree;
-use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+use windows_sys::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows_sys::Win32::UI::Shell::DragQueryFileW;
 
 const CF_HDROP: u32 = 15;
@@ -62,7 +66,10 @@ impl Drop for Clipboard {
 }
 
 fn drop_effect_format() -> u32 {
-    let name: Vec<u16> = "Preferred DropEffect".encode_utf16().chain(std::iter::once(0)).collect();
+    let name: Vec<u16> = "Preferred DropEffect"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     unsafe { RegisterClipboardFormatW(name.as_ptr()) }
 }
 
@@ -100,17 +107,17 @@ fn dropfiles_bytes(paths: &[PathBuf]) -> Vec<u8> {
     data
 }
 
-/// O egui só avisa do Ctrl+V quando há texto ou imagem, e arquivos copiados (`CF_HDROP`) não são
-/// nenhum dos dois: as teclas chegam cruas e `translate_clipboard_keys` as traduz.
-pub const EGUI_CLIPBOARD_KEYS: bool = false;
-
 /// Publica os caminhos na área de transferência do sistema, do jeito que o Explorador entende:
 /// "Recortar" no GT Files + "Colar" no Explorador MOVE. Retorna `false` se não deu.
 pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
     if paths.is_empty() {
         return false;
     }
-    let effect = if cut { DROPEFFECT_MOVE } else { DROPEFFECT_COPY | DROPEFFECT_LINK };
+    let effect = if cut {
+        DROPEFFECT_MOVE
+    } else {
+        DROPEFFECT_COPY | DROPEFFECT_LINK
+    };
     let Some(_clipboard) = Clipboard::open() else {
         return false;
     };
@@ -137,7 +144,11 @@ pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
 /// por engano). Detecta "Recortar" do Explorador pelo "Preferred DropEffect".
 pub fn clipboard_read_files() -> ClipboardFiles {
     let Some(_clipboard) = Clipboard::open() else {
-        return ClipboardFiles { paths: Vec::new(), cut: false, readable: false };
+        return ClipboardFiles {
+            paths: Vec::new(),
+            cut: false,
+            readable: false,
+        };
     };
     let mut paths = Vec::new();
     let mut cut = false;
@@ -162,7 +173,11 @@ pub fn clipboard_read_files() -> ClipboardFiles {
         }
     }
     paths.retain(|p| p.exists());
-    ClipboardFiles { paths, cut, readable: true }
+    ClipboardFiles {
+        paths,
+        cut,
+        readable: true,
+    }
 }
 
 /// COM ligado nesta thread; desliga ao sair do escopo.
@@ -170,7 +185,9 @@ struct Com;
 
 impl Com {
     fn init() -> Option<Self> {
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok().then_some(Self)
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+            .is_ok()
+            .then_some(Self)
     }
 }
 
@@ -184,7 +201,11 @@ impl Drop for Com {
 fn build_dialog(title: &str, start: &Path, kind: DialogKind) -> ComResult<IFileDialog> {
     unsafe {
         let save = kind == DialogKind::SaveFile;
-        let class = if save { &FileSaveDialog } else { &FileOpenDialog };
+        let class = if save {
+            &FileSaveDialog
+        } else {
+            &FileOpenDialog
+        };
         let dialog: IFileDialog = CoCreateInstance(class, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetTitle(&HSTRING::from(title))?;
         let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
@@ -197,7 +218,8 @@ fn build_dialog(title: &str, start: &Path, kind: DialogKind) -> ComResult<IFileD
         let folder = if save { start.parent() } else { Some(start) };
         // Pasta inicial que não existe mais: o diálogo abre onde o sistema preferir.
         if let Some(folder) = folder
-            && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(folder), None)
+            && let Ok(item) =
+                SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(folder), None)
         {
             dialog.SetFolder(&item)?;
         }
@@ -267,8 +289,13 @@ fn write_shortcut(link: &Path, exe: &Path) -> ComResult<()> {
         let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         let file: IPersistFile = shortcut.cast()?;
         let mut target = [0u16; 1024];
-        if file.Load(&HSTRING::from(link), STGM_READ).is_ok() && shortcut.GetPath(&mut target, null_mut(), 0).is_ok() {
-            let len = target.iter().position(|&unit| unit == 0).unwrap_or(target.len());
+        if file.Load(&HSTRING::from(link), STGM_READ).is_ok()
+            && shortcut.GetPath(&mut target, null_mut(), 0).is_ok()
+        {
+            let len = target
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(target.len());
             if Path::new(&OsString::from_wide(&target[..len])) == exe {
                 return Ok(());
             }
@@ -285,14 +312,19 @@ fn write_shortcut(link: &Path, exe: &Path) -> ComResult<()> {
 /// em segundo plano para não atrasar a abertura da janela.
 pub fn install_desktop_integration() {
     std::thread::spawn(|| {
-        let (Ok(exe), Some(appdata)) = (std::env::current_exe(), std::env::var_os("APPDATA")) else {
+        let (Ok(exe), Some(appdata)) = (std::env::current_exe(), std::env::var_os("APPDATA"))
+        else {
             return;
         };
         let path = exe.to_string_lossy();
-        if [r"\deps\", r"\examples\", r"\debug\"].iter().any(|dir| path.contains(dir)) {
+        if [r"\deps\", r"\examples\", r"\debug\"]
+            .iter()
+            .any(|dir| path.contains(dir))
+        {
             return;
         }
-        let link = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\GT Files.lnk");
+        let link =
+            PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\GT Files.lnk");
         if let Some(_com) = Com::init() {
             let _ = write_shortcut(&link, &exe);
         }
@@ -311,7 +343,9 @@ static DRAG_OUT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// no meio do desenho de um quadro, faria o Windows pedir outro quadro com este ainda aberto; por
 /// isso o pedido vai como mensagem para a própria janela e o arrasto começa quando ela chega.
 pub fn drag_out_of_window(paths: &[PathBuf]) -> bool {
-    let Some(window) = app_window() else { return false };
+    let Some(window) = app_window() else {
+        return false;
+    };
     // Instalar de novo o mesmo tratador só atualiza: não empilha.
     if !unsafe { SetWindowSubclass(window, Some(drag_out_proc), 1, 0) }.as_bool() {
         return false;
@@ -320,7 +354,14 @@ pub fn drag_out_of_window(paths: &[PathBuf]) -> bool {
     unsafe { PostMessageW(Some(window), WM_GT_DRAG_OUT, WPARAM(0), LPARAM(0)) }.is_ok()
 }
 
-unsafe extern "system" fn drag_out_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
+unsafe extern "system" fn drag_out_proc(
+    window: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
     if msg != WM_GT_DRAG_OUT {
         return unsafe { DefSubclassProc(window, msg, wparam, lparam) };
     }
@@ -342,14 +383,18 @@ unsafe extern "system" fn drag_out_proc(window: HWND, msg: u32, wparam: WPARAM, 
 /// Arrasta `paths` com o arrasto do próprio Windows e só volta quando o botão é solto. Quem
 /// recebe decide entre copiar, mover e criar atalho, como ao arrastar do Explorador.
 fn system_drag(window: HWND, paths: &[PathBuf]) -> ComResult<()> {
-    let ids: Vec<*mut ITEMIDLIST> =
-        paths.iter().map(|path| unsafe { ILCreateFromPathW(&HSTRING::from(path.as_os_str())) }).filter(|id| !id.is_null()).collect();
+    let ids: Vec<*mut ITEMIDLIST> = paths
+        .iter()
+        .map(|path| unsafe { ILCreateFromPathW(&HSTRING::from(path.as_os_str())) })
+        .filter(|id| !id.is_null())
+        .collect();
     let result = (|| unsafe {
         let list: Vec<*const ITEMIDLIST> = ids.iter().map(|id| id.cast_const()).collect();
         if list.is_empty() {
             return Ok(());
         }
-        let data: IDataObject = SHCreateShellItemArrayFromIDLists(&list)?.BindToHandler(None, &BHID_DataObject)?;
+        let data: IDataObject =
+            SHCreateShellItemArrayFromIDLists(&list)?.BindToHandler(None, &BHID_DataObject)?;
         let effects = DROPEFFECT(DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
         SHDoDragDrop(Some(window), &data, None::<&IDropSource>, effects).map(drop)
     })();
@@ -384,7 +429,14 @@ mod tests {
 
         let title = format!("GT Files teste {}", std::process::id());
         let (tx, rx) = mpsc::channel();
-        run_dialog(tx, eframe::egui::Context::default(), title.clone(), std::env::temp_dir(), DialogPurpose::CopyTo(Vec::new()), DialogKind::Folder);
+        run_dialog(
+            tx,
+            eframe::egui::Context::default(),
+            title.clone(),
+            std::env::temp_dir(),
+            DialogPurpose::CopyTo(Vec::new()),
+            DialogKind::Folder,
+        );
         let mut seen = false;
         for _ in 0..100 {
             std::thread::sleep(Duration::from_millis(100));
@@ -411,16 +463,28 @@ mod tests {
         let temp = std::env::temp_dir();
         let pick = build_dialog("Escolha a pasta", &temp, DialogKind::Folder).unwrap();
         unsafe {
-            assert!(pick.GetOptions().unwrap().contains(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM));
-            let folder = pick.GetFolder().unwrap().GetDisplayName(SIGDN_FILESYSPATH).unwrap();
-            assert_eq!(std::fs::canonicalize(OsString::from_wide(folder.as_wide())).unwrap(), std::fs::canonicalize(&temp).unwrap());
+            assert!(
+                pick.GetOptions()
+                    .unwrap()
+                    .contains(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+            );
+            let folder = pick
+                .GetFolder()
+                .unwrap()
+                .GetDisplayName(SIGDN_FILESYSPATH)
+                .unwrap();
+            assert_eq!(
+                std::fs::canonicalize(OsString::from_wide(folder.as_wide())).unwrap(),
+                std::fs::canonicalize(&temp).unwrap()
+            );
             CoTaskMemFree(Some(folder.0 as *const c_void));
 
             let open = build_dialog("Abrir", &temp, DialogKind::OpenFile).unwrap();
             assert!(open.GetOptions().unwrap().contains(FOS_FILEMUSTEXIST));
             assert!(!open.GetOptions().unwrap().contains(FOS_PICKFOLDERS));
 
-            let save = build_dialog("Salvar", &temp.join("lista.txt"), DialogKind::SaveFile).unwrap();
+            let save =
+                build_dialog("Salvar", &temp.join("lista.txt"), DialogKind::SaveFile).unwrap();
             let name = save.GetFileName().unwrap();
             assert_eq!(name.to_string().unwrap(), "lista.txt");
             CoTaskMemFree(Some(name.0 as *const c_void));
@@ -432,11 +496,22 @@ mod tests {
         let written = std::fs::metadata(&link).unwrap().modified().unwrap();
         std::thread::sleep(Duration::from_millis(30));
         write_shortcut(&link, &exe).unwrap();
-        assert_eq!(std::fs::metadata(&link).unwrap().modified().unwrap(), written);
+        assert_eq!(
+            std::fs::metadata(&link).unwrap().modified().unwrap(),
+            written
+        );
         write_shortcut(&link, &temp.join("outro.exe")).unwrap();
-        assert_ne!(std::fs::metadata(&link).unwrap().modified().unwrap(), written);
+        assert_ne!(
+            std::fs::metadata(&link).unwrap().modified().unwrap(),
+            written
+        );
         std::fs::remove_file(&link).unwrap();
         // Uma pasta inicial que não existe não impede o diálogo.
-        build_dialog("Escolha a pasta", Path::new(r"C:\gt-nao-existe\x"), DialogKind::Folder).unwrap();
+        build_dialog(
+            "Escolha a pasta",
+            Path::new(r"C:\gt-nao-existe\x"),
+            DialogKind::Folder,
+        )
+        .unwrap();
     }
 }

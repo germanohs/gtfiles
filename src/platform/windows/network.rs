@@ -2,8 +2,8 @@ use crate::core::network_models::{
     DiscoveredHost, MountedNetworkShare, NetworkConnectRequest, NetworkProtocol, NetworkShare,
     NetworkUnmountKind, parse_network_uri, split_host_port,
 };
+use crate::platform::tools::configure_background_command;
 use crate::platform::windows::fs_ops::to_wide_null;
-use crate::platform::windows::tools::configure_background_command;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -11,8 +11,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::NO_ERROR;
 use windows_sys::Win32::NetworkManagement::WNet::{
-    WNetAddConnection2W, WNetCancelConnection2W, WNetGetConnectionW, NETRESOURCEW,
-    RESOURCETYPE_DISK,
+    NETRESOURCEW, RESOURCETYPE_DISK, WNetAddConnection2W, WNetCancelConnection2W,
+    WNetGetConnectionW,
 };
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
@@ -66,21 +66,31 @@ pub fn list_smb_shares(
         split_host_port(host_only, None)
     };
     if clean_host.is_empty() {
-        return Err(t!("Informe o nome ou IP do computador na rede.", "Enter the name or IP of the computer on the network.").to_string());
+        return Err(t!(
+            "Informe o nome ou IP do computador na rede.",
+            "Enter the name or IP of the computer on the network."
+        )
+        .to_string());
     }
 
     let mut cmd = Command::new("net");
     cmd.args(["view", &format!("\\\\{clean_host}"), "/all"])
         .stdin(Stdio::null());
     configure_background_command(&mut cmd);
-    let output = cmd
-        .output()
-        .map_err(|e| tf!("Falha ao executar `net view`: {e}", "Failed to run `net view`: {e}"))?;
+    let output = cmd.output().map_err(|e| {
+        tf!(
+            "Falha ao executar `net view`: {e}",
+            "Failed to run `net view`: {e}"
+        )
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            tf!("Não foi possível listar compartilhamentos em \\\\{clean_host}.", "Could not list the shares on \\\\{clean_host}.")
+            tf!(
+                "Não foi possível listar compartilhamentos em \\\\{clean_host}.",
+                "Could not list the shares on \\\\{clean_host}."
+            )
         } else {
             stderr
         });
@@ -103,7 +113,9 @@ pub fn list_smb_shares(
             break;
         }
         let parts: Vec<&str> = trimmed.split_whitespace().collect();
-        if parts.len() >= 2 && (parts[1].eq_ignore_ascii_case("Disk") || parts[1].eq_ignore_ascii_case("Disco")) {
+        if parts.len() >= 2
+            && (parts[1].eq_ignore_ascii_case("Disk") || parts[1].eq_ignore_ascii_case("Disco"))
+        {
             let name = parts[0];
             if !name.ends_with('$') {
                 let comment = if parts.len() > 2 {
@@ -141,11 +153,7 @@ pub fn list_mounted_network_shares() -> Vec<MountedNetworkShare> {
         let mut remote_buf = [0u16; 512];
         let mut buf_len = remote_buf.len() as u32;
         let rc = unsafe {
-            WNetGetConnectionW(
-                local_name.as_ptr(),
-                remote_buf.as_mut_ptr(),
-                &mut buf_len,
-            )
+            WNetGetConnectionW(local_name.as_ptr(), remote_buf.as_mut_ptr(), &mut buf_len)
         };
         let remote = if rc == NO_ERROR {
             let len = remote_buf.iter().position(|&c| c == 0).unwrap_or(0);
@@ -177,16 +185,26 @@ pub fn connect_network_share(req: &NetworkConnectRequest) -> Result<PathBuf, Str
     req.validate_connection()?;
     if req.protocol != NetworkProtocol::Smb {
         return Err(tf!(
-            "No Windows, a montagem nativa de rede suporta compartilhamentos SMB/UNC (\\\\servidor\\pasta). Protocolo selecionado: {}.", "On Windows, native network mounting supports SMB/UNC shares (\\\\server\\folder). Selected protocol: {}.",
+            "No Windows, a montagem nativa de rede suporta compartilhamentos SMB/UNC (\\\\servidor\\pasta). Protocolo selecionado: {}.",
+            "On Windows, native network mounting supports SMB/UNC shares (\\\\server\\folder). Selected protocol: {}.",
             req.protocol.label()
         ));
     }
 
     let unc = req.build_windows_unc();
     let mut remote_w = to_wide_null(OsStr::new(&unc));
-    let mut user_full = req.username.as_deref().map(str::trim).unwrap_or("").to_string();
+    let mut user_full = req
+        .username
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
     if !user_full.is_empty()
-        && let Some(dom) = req.domain.as_deref().map(str::trim).filter(|d| !d.is_empty())
+        && let Some(dom) = req
+            .domain
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
     {
         user_full = format!("{dom}\\{user_full}");
     }
@@ -227,7 +245,8 @@ pub fn connect_network_share(req: &NetworkConnectRequest) -> Result<PathBuf, Str
     }
 
     Err(tf!(
-        "Falha ao conectar em `{unc}` via Windows SMB (código Win32 {rc}). Verifique credenciais e disponibilidade do servidor.", "Failed to connect to `{unc}` via Windows SMB (Win32 code {rc}). Check the credentials and the server availability."
+        "Falha ao conectar em `{unc}` via Windows SMB (código Win32 {rc}). Verifique credenciais e disponibilidade do servidor.",
+        "Failed to connect to `{unc}` via Windows SMB (Win32 code {rc}). Check the credentials and the server availability."
     ))
 }
 
@@ -248,7 +267,8 @@ pub fn disconnect_network_share(share: &MountedNetworkShare) -> Result<(), Strin
         Ok(())
     } else {
         Err(tf!(
-            "Não foi possível desconectar {} (código Win32 {rc}).", "Could not disconnect {} (Win32 code {rc}).",
+            "Não foi possível desconectar {} (código Win32 {rc}).",
+            "Could not disconnect {} (Win32 code {rc}).",
             share.display_name
         ))
     }

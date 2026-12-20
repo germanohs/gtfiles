@@ -1,48 +1,55 @@
-use flate2::write::DeflateEncoder;
 use flate2::Compression;
-use gt_files::archive::{CompressionFormat, CompressionOptions, SevenZipIntegration};
-use gt_files::binary_filter::{
-    count_disallowed_utf8_controls, has_binary_magic, is_known_binary_extension,
-    is_skippable_binary_extension, KNOWN_BINARY_EXTENSIONS,
+use flate2::write::DeflateEncoder;
+use gt_files::app::archive::{CompressionFormat, CompressionOptions, SevenZipIntegration};
+use gt_files::app::content_reader::{ContentReadError, TextContentReader, is_document_path};
+use gt_files::app::file_operations::{
+    CopyConflictMode, FileOperationService, PlannedFile, capture_destination_file,
+    copy_planned_file, detect_paste_conflicts, safe_rename,
 };
-use gt_files::content_reader::{is_document_path, ContentReadError, TextContentReader};
-use gt_files::file_operations::{
-    capture_destination_file, copy_planned_file, detect_paste_conflicts, safe_rename,
-    CopyConflictMode, FileOperationService, PlannedFile,
+use gt_files::app::find_text_worker::FindTextContentWorker;
+use gt_files::app::folder_stats::{FolderScanState, FolderStatisticsService};
+use gt_files::app::search_service::{
+    FileSearchService, export_directory_tree, export_search_results,
 };
-use gt_files::find_text_worker::FindTextContentWorker;
-use gt_files::folder_stats::{FolderScanState, FolderStatisticsService};
-use gt_files::linux_desktop::{expand_user_path, parse_uri_list, paths_to_uri_list};
-use gt_files::matcher::FileSearchMatcher;
-use gt_files::models::{sort_items, sort_places_ci, ExplorerItem, Place, SortColumn};
-use gt_files::native_copier::{FileSnapshot, NativeCopier};
-use gt_files::network::{
-    parse_avahi_output, parse_network_uri, parse_smbclient_shares, NetworkBookmark,
-    NetworkConnectRequest, NetworkProtocol,
+use gt_files::core::binary_filter::{
+    KNOWN_BINARY_EXTENSIONS, count_disallowed_utf8_controls, has_binary_magic,
+    is_known_binary_extension, is_skippable_binary_extension,
 };
-use gt_files::operation_progress::{
+use gt_files::core::file_snapshot::FileSnapshot;
+use gt_files::core::matcher::FileSearchMatcher;
+use gt_files::core::models::{ExplorerItem, Place, SortColumn, sort_items, sort_places_ci};
+use gt_files::core::network_models::{
+    NetworkBookmark, NetworkConnectRequest, NetworkProtocol, parse_network_uri,
+};
+use gt_files::core::operation_progress::{
     CancelToken, OperationMetrics, OperationPhase, OperationReporter,
 };
-use gt_files::search_query::{
+use gt_files::core::paths::{expand_user_path_with_home, parse_uri_list, paths_to_uri_list};
+use gt_files::core::search_query::{
     CompiledSearchQuery, ContentEncoding, ContentSearchMode, DateRange, FileNameSearchMode,
     SearchRequest,
 };
-use gt_files::search_service::{
-    export_directory_tree, export_search_results, FileSearchService,
+use gt_files::core::settings::{
+    DEFAULT_FILE_ROW_HEIGHT, ExplorerSettings, OperationProfile, ThemeMode,
 };
-use gt_files::settings::{ExplorerSettings, OperationProfile, ThemeMode, DEFAULT_FILE_ROW_HEIGHT};
-use gt_files::storage::{
-    list_storage_volumes, parse_lsblk_json, parse_udisks_mount_output, parse_udisks_unlock_output,
-    storage_state_signature,
+use gt_files::platform::copier::NativeCopier;
+#[cfg(target_os = "linux")]
+use gt_files::platform::linux::storage_parsers::{
+    parse_lsblk_json, parse_udisks_mount_output, parse_udisks_unlock_output,
 };
-use jiff::civil::Date;
+use gt_files::platform::storage::{list_storage_volumes, storage_state_signature};
+
+fn expand_user_path(raw: &str) -> PathBuf {
+    expand_user_path_with_home(raw, &gt_files::platform::paths::home_dir())
+}
 use jiff::Timestamp;
+use jiff::civil::Date;
 use rawzip::{CompressionMethod, ZipArchiveWriter};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Write;
 #[cfg(unix)]
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -222,16 +229,20 @@ fn test_compiled_search_query_boolean_regex_literal_and_dates() {
     assert!(!lit_unicode.matches_content("cafe\u{0301}"));
 
     // Reject multiline & >32768 char literal.
-    assert!(CompiledSearchQuery::compile(&SearchRequest {
-        contents_query: "a\nb".into(),
-        ..Default::default()
-    })
-    .is_err());
-    assert!(CompiledSearchQuery::compile(&SearchRequest {
-        contents_query: "a".repeat(32_769),
-        ..Default::default()
-    })
-    .is_err());
+    assert!(
+        CompiledSearchQuery::compile(&SearchRequest {
+            contents_query: "a\nb".into(),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    assert!(
+        CompiledSearchQuery::compile(&SearchRequest {
+            contents_query: "a".repeat(32_769),
+            ..Default::default()
+        })
+        .is_err()
+    );
 
     // Boolean precedence: NOT > AND (explicit & implicit) > OR, quotes, escapes, wildcards in names only.
     let q_prec = CompiledSearchQuery::compile(&SearchRequest {
@@ -298,12 +309,14 @@ fn test_compiled_search_query_boolean_regex_literal_and_dates() {
 
     // Excessive nesting rejected.
     let deep = format!("{}Nota{}", "(".repeat(65), ")".repeat(65));
-    assert!(CompiledSearchQuery::compile(&SearchRequest {
-        name_query: deep,
-        name_mode: FileNameSearchMode::Boolean,
-        ..Default::default()
-    })
-    .is_err());
+    assert!(
+        CompiledSearchQuery::compile(&SearchRequest {
+            name_query: deep,
+            name_mode: FileNameSearchMode::Boolean,
+            ..Default::default()
+        })
+        .is_err()
+    );
 
     // Rust linear-time regex handles pathological (a+)+$ instantly without ReDoS!
     let evil_re = CompiledSearchQuery::compile(&SearchRequest {
@@ -324,7 +337,11 @@ fn test_compiled_search_query_boolean_regex_literal_and_dates() {
     assert!(range.matches_date(d2));
     assert!(!range.matches_date(Date::constant(2024, 12, 31)));
     assert!(!range.matches_date(Date::constant(2026, 1, 1)));
-    assert!(DateRange::new(Some(d2), Some(d1)).validate("modificação").is_err());
+    assert!(
+        DateRange::new(Some(d2), Some(d1))
+            .validate("modificação")
+            .is_err()
+    );
 }
 
 #[test]
@@ -384,7 +401,11 @@ fn test_content_reader_encodings_ooxml_dtd_and_pdf() {
 
     // Unknown XML encoding fails explicitly
     let p_bad_xml = tmp.path().join("bad.xml");
-    fs::write(&p_bad_xml, "<?xml version='1.0' encoding='nao-existe'?><a/>").unwrap();
+    fs::write(
+        &p_bad_xml,
+        "<?xml version='1.0' encoding='nao-existe'?><a/>",
+    )
+    .unwrap();
     assert!(matches!(
         TextContentReader::read(&p_bad_xml, false, ContentEncoding::Automatic, &cancel),
         Err(ContentReadError::NotSupported(_))
@@ -395,13 +416,13 @@ fn test_content_reader_encodings_ooxml_dtd_and_pdf() {
     fs::write(&p_bin, [0u8, 1, 2, 0, 65, 66]).unwrap();
     assert!(matches!(
         TextContentReader::read(&p_bin, false, ContentEncoding::Automatic, &cancel),
-        Err(ContentReadError::NotSupported(_))
+        Err(ContentReadError::BinaryFile)
     ));
     let p_bad_u8 = tmp.path().join("bad-utf8.dat");
     fs::write(&p_bad_u8, [0xC3u8, 0x28]).unwrap();
     assert!(matches!(
         TextContentReader::read(&p_bad_u8, false, ContentEncoding::Automatic, &cancel),
-        Err(ContentReadError::NotSupported(_))
+        Err(ContentReadError::InvalidEncoding)
     ));
 
     // DOCX extraction + metadata/style exclusion + Strict OOXML + DTD rejection
@@ -417,8 +438,14 @@ fn test_content_reader_encodings_ooxml_dtd_and_pdf() {
                 "word/header1.xml",
                 "<w:hdr xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:p><w:r><w:t>Cabeçalho real</w:t></w:r></w:p></w:hdr>",
             ),
-            ("docProps/core.xml", "<properties><title>METADADO_NAO_PESQUISAR</title></properties>"),
-            ("word/styles.xml", "<w:styles xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:t>ESTILO_NAO_PESQUISAR</w:t></w:styles>"),
+            (
+                "docProps/core.xml",
+                "<properties><title>METADADO_NAO_PESQUISAR</title></properties>",
+            ),
+            (
+                "word/styles.xml",
+                "<w:styles xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:t>ESTILO_NAO_PESQUISAR</w:t></w:styles>",
+            ),
         ],
     );
     assert!(is_document_path(&p_docx));
@@ -445,7 +472,8 @@ fn test_content_reader_encodings_ooxml_dtd_and_pdf() {
             ),
         ],
     );
-    let excel = TextContentReader::read(&p_xlsx, true, ContentEncoding::Automatic, &cancel).unwrap();
+    let excel =
+        TextContentReader::read(&p_xlsx, true, ContentEncoding::Automatic, &cancel).unwrap();
     assert!(excel.contains("Fornecedor\tcontrato\t2026\tresultado"));
     assert!(!excel.contains("FONETICA"));
     assert!(!excel.contains("FORMULA"));
@@ -489,12 +517,18 @@ fn test_content_reader_encodings_ooxml_dtd_and_pdf() {
     ));
 
     // Real PDF extraction via pdftotext (opcional no Windows e no macOS)
-    if !cfg!(target_os = "linux") && std::process::Command::new("pdftotext").arg("-v").output().is_err() {
+    if !cfg!(target_os = "linux")
+        && std::process::Command::new("pdftotext")
+            .arg("-v")
+            .output()
+            .is_err()
+    {
         return;
     }
     let p_pdf = tmp.path().join("nota.pdf");
     create_minimal_pdf(&p_pdf, "GTSEARCHPDF2026 fornecedor");
-    let pdf_text = TextContentReader::read(&p_pdf, true, ContentEncoding::Automatic, &cancel).unwrap();
+    let pdf_text =
+        TextContentReader::read(&p_pdf, true, ContentEncoding::Automatic, &cancel).unwrap();
     assert!(pdf_text.contains("GTSEARCHPDF2026"));
 }
 
@@ -506,7 +540,8 @@ fn test_find_text_worker_streaming_boundaries_eof_and_previews() {
     // CR, LF, CRLF, no trailing newline
     let f = tmp.path().join("linhas.txt");
     fs::write(&f, "skip\rneedle-a\r\nneedle-b\nskip\nneedle-c").unwrap();
-    let mut worker = FindTextContentWorker::new("needle", true, ContentEncoding::Automatic).unwrap();
+    let mut worker =
+        FindTextContentWorker::new("needle", true, ContentEncoding::Automatic).unwrap();
     let sum = worker.search_file(&f, &cancel).unwrap();
     assert_eq!(sum.matching_lines, 3);
     assert_eq!(
@@ -514,7 +549,10 @@ fn test_find_text_worker_streaming_boundaries_eof_and_previews() {
         vec![2, 3, 5]
     );
     assert_eq!(
-        sum.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+        sum.lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>(),
         vec!["needle-a", "needle-b", "needle-c"]
     );
     assert!(!sum.preview_truncated);
@@ -522,14 +560,22 @@ fn test_find_text_worker_streaming_boundaries_eof_and_previews() {
     // Match crossing 64 KiB boundary + multi-byte UTF-8 crossing 64 KiB boundary
     let boundary = tmp.path().join("boundary.txt");
     fs::write(&boundary, format!("{}ABCDEFGHIJKLMN", "x".repeat(65_530))).unwrap();
-    let mut ov = FindTextContentWorker::new("ABCDEFGHIJKLMN", true, ContentEncoding::Automatic).unwrap();
+    let mut ov =
+        FindTextContentWorker::new("ABCDEFGHIJKLMN", true, ContentEncoding::Automatic).unwrap();
     let res = ov.search_file(&boundary, &cancel).unwrap();
     assert_eq!(res.matching_lines, 1);
     assert!(res.lines[0].text.contains("ABCDEFGHIJKLMN"));
 
     fs::write(&boundary, format!("{}áneedle", "x".repeat(65_535))).unwrap();
-    let mut ov_u8 = FindTextContentWorker::new("xáneedle", true, ContentEncoding::Automatic).unwrap();
-    assert_eq!(ov_u8.search_file(&boundary, &cancel).unwrap().matching_lines, 1);
+    let mut ov_u8 =
+        FindTextContentWorker::new("xáneedle", true, ContentEncoding::Automatic).unwrap();
+    assert_eq!(
+        ov_u8
+            .search_file(&boundary, &cancel)
+            .unwrap()
+            .matching_lines,
+        1
+    );
 
     // Invalid UTF-8 / NUL at EOF invalidates earlier matches
     let bad_eof = tmp.path().join("bad-eof.txt");
@@ -594,11 +640,27 @@ fn test_file_search_service_end_to_end() {
     let nested = root.join("nested");
     fs::create_dir_all(&nested).unwrap();
 
-    fs::write(root.join("NF-2025.xml"), "<nota>NF-123456 fornecedor ativo</nota>").unwrap();
-    fs::write(root.join("cancelada.xml"), "<nota>NF-123456 fornecedor cancelada</nota>").unwrap();
+    fs::write(
+        root.join("NF-2025.xml"),
+        "<nota>NF-123456 fornecedor ativo</nota>",
+    )
+    .unwrap();
+    fs::write(
+        root.join("cancelada.xml"),
+        "<nota>NF-123456 fornecedor cancelada</nota>",
+    )
+    .unwrap();
     fs::write(root.join("outro.txt"), "NF-123456 fornecedor ativo").unwrap();
-    fs::write(nested.join("NF-2026.xml"), "<nota>NF-654321 fornecedor ativo</nota>").unwrap();
-    fs::write(root.join(".oculto.xml"), "<nota>NF-123456 fornecedor ativo</nota>").unwrap();
+    fs::write(
+        nested.join("NF-2026.xml"),
+        "<nota>NF-654321 fornecedor ativo</nota>",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".oculto.xml"),
+        "<nota>NF-123456 fornecedor ativo</nota>",
+    )
+    .unwrap();
 
     // Circular symlink must be skipped safely!
     symlink(root, root.join("loop-link")).unwrap();
@@ -686,21 +748,23 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
         CancelToken::new(),
         1,
         CopyConflictMode::Rename,
-        Some(move |p: gt_files::operation_progress::OperationProgress| {
-            if matches!(p.phase, OperationPhase::Scanning) {
-                assert!(
-                    fs::read_dir(&dst_check).unwrap().next().is_none(),
-                    "No destination writes during Scanning!"
-                );
-            }
-            if p.phase == OperationPhase::Preparing {
-                assert_eq!(p.total_files, 60);
-                prep_clone.store(true, Ordering::SeqCst);
-            }
-            if p.phase == OperationPhase::Copying {
-                assert!(prep_clone.load(Ordering::SeqCst));
-            }
-        }),
+        Some(
+            move |p: gt_files::core::operation_progress::OperationProgress| {
+                if matches!(p.phase, OperationPhase::Scanning) {
+                    assert!(
+                        fs::read_dir(&dst_check).unwrap().next().is_none(),
+                        "No destination writes during Scanning!"
+                    );
+                }
+                if p.phase == OperationPhase::Preparing {
+                    assert_eq!(p.total_files, 60);
+                    prep_clone.store(true, Ordering::SeqCst);
+                }
+                if p.phase == OperationPhase::Copying {
+                    assert!(prep_clone.load(Ordering::SeqCst));
+                }
+            },
+        ),
     );
 
     assert!(!res.cancelled);
@@ -714,7 +778,10 @@ fn test_file_operations_two_stage_barrier_sha256_conflicts_and_delete() {
     for d in 0..6 {
         for f in 0..10 {
             let rel = format!("pasta-{d}/subpasta/arquivo-{f}.txt");
-            assert_eq!(sha256_file(&src.join(&rel)), sha256_file(&copied_root.join(&rel)));
+            assert_eq!(
+                sha256_file(&src.join(&rel)),
+                sha256_file(&copied_root.join(&rel))
+            );
         }
     }
 
@@ -973,12 +1040,20 @@ fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
 
     let target = dst.join("copia.bin");
     let mut seen_during_copy = usize::MAX;
-    copy_planned_file(&plan(target.clone()), &mut copier, &CancelToken::new(), &mut |_| {
-        // No Linux o arquivo nasce sem nome. No Windows o nome aparece, mas ninguém abre o arquivo
-        // antes de ele ficar pronto.
-        seen_during_copy = fs::read_dir(&dst).unwrap().filter(|e| File::open(e.as_ref().unwrap().path()).is_ok()).count();
-        Ok(())
-    })
+    copy_planned_file(
+        &plan(target.clone()),
+        &mut copier,
+        &CancelToken::new(),
+        &mut |_| {
+            // No Linux o arquivo nasce sem nome. No Windows o nome aparece, mas ninguém abre o arquivo
+            // antes de ele ficar pronto.
+            seen_during_copy = fs::read_dir(&dst)
+                .unwrap()
+                .filter(|e| File::open(e.as_ref().unwrap().path()).is_ok())
+                .count();
+            Ok(())
+        },
+    )
     .unwrap();
     assert_eq!(seen_during_copy, 0, "nada visível na pasta durante a cópia");
     assert_eq!(fs::read(&target).unwrap(), fs::read(&src).unwrap());
@@ -993,21 +1068,38 @@ fn test_copy_new_file_appears_only_complete_and_never_overwrites() {
     if cfg!(windows) {
         fs::write(&late, "intruso").unwrap();
     }
-    let err = copy_planned_file(&plan(late.clone()), &mut copier, &CancelToken::new(), &mut |_| {
-        if cfg!(unix) {
-            fs::write(&late, "intruso").unwrap();
-        }
-        Ok(())
-    });
+    let err = copy_planned_file(
+        &plan(late.clone()),
+        &mut copier,
+        &CancelToken::new(),
+        &mut |_| {
+            if cfg!(unix) {
+                fs::write(&late, "intruso").unwrap();
+            }
+            Ok(())
+        },
+    );
     assert!(err.is_err());
     assert_eq!(fs::read_to_string(&late).unwrap(), "intruso");
-    assert_eq!(fs::read_dir(&dst).unwrap().count(), 2, "sem sobra de temporário");
+    assert_eq!(
+        fs::read_dir(&dst).unwrap().count(),
+        2,
+        "sem sobra de temporário"
+    );
 
     let outside = tmp.path().join("fora");
     fs::create_dir_all(&outside).unwrap();
     let link = tmp.path().join("atalho");
     symlink(&outside, &link).unwrap();
-    assert!(copy_planned_file(&plan(link.join("x.bin")), &mut copier, &CancelToken::new(), &mut |_| Ok(())).is_err());
+    assert!(
+        copy_planned_file(
+            &plan(link.join("x.bin")),
+            &mut copier,
+            &CancelToken::new(),
+            &mut |_| Ok(())
+        )
+        .is_err()
+    );
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
 
@@ -1029,7 +1121,12 @@ fn test_delete_keeps_swapped_file_and_does_not_follow_swapped_folder() {
     let same_size_and_date = |from: &Path, to: &Path| {
         let mtime = fs::metadata(from).unwrap().modified().unwrap();
         fs::write(to, "xxxx").unwrap();
-        File::options().write(true).open(to).unwrap().set_modified(mtime).unwrap();
+        File::options()
+            .write(true)
+            .open(to)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
     };
     let res = FileOperationService::delete(
         std::slice::from_ref(&root),
@@ -1037,20 +1134,30 @@ fn test_delete_keeps_swapped_file_and_does_not_follow_swapped_folder() {
         1,
         CancelToken::new(),
         1,
-        Some(move |p: gt_files::operation_progress::OperationProgress| {
-            if p.phase == OperationPhase::Deleting && !swapped.swap(true, Ordering::SeqCst) {
-                let a = root2.join("a.txt");
-                fs::rename(&a, root2.join("a.old")).unwrap();
-                same_size_and_date(&root2.join("a.old"), &a);
-                same_size_and_date(&root2.join("sub/c.txt"), &outside2.join("c.txt"));
-                fs::rename(root2.join("sub"), root2.join("sub.real")).unwrap();
-                symlink(&outside2, root2.join("sub")).unwrap();
-            }
-        }),
+        Some(
+            move |p: gt_files::core::operation_progress::OperationProgress| {
+                if p.phase == OperationPhase::Deleting && !swapped.swap(true, Ordering::SeqCst) {
+                    let a = root2.join("a.txt");
+                    fs::rename(&a, root2.join("a.old")).unwrap();
+                    same_size_and_date(&root2.join("a.old"), &a);
+                    same_size_and_date(&root2.join("sub/c.txt"), &outside2.join("c.txt"));
+                    fs::rename(root2.join("sub"), root2.join("sub.real")).unwrap();
+                    symlink(&outside2, root2.join("sub")).unwrap();
+                }
+            },
+        ),
     );
     assert!(!root.join("b.txt").exists());
-    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "xxxx", "o arquivo novo ficou");
-    assert_eq!(fs::read_to_string(outside.join("c.txt")).unwrap(), "xxxx", "nada do outro lado do link");
+    assert_eq!(
+        fs::read_to_string(root.join("a.txt")).unwrap(),
+        "xxxx",
+        "o arquivo novo ficou"
+    );
+    assert_eq!(
+        fs::read_to_string(outside.join("c.txt")).unwrap(),
+        "xxxx",
+        "nada do outro lado do link"
+    );
     assert!(root.join("sub.real/c.txt").exists());
     assert!(res.errors.len() >= 2, "{:?}", res.errors);
 }
@@ -1078,16 +1185,27 @@ fn test_replace_keeps_swapped_destination_file() {
         CancelToken::new(),
         1,
         CopyConflictMode::Replace,
-        Some(move |p: gt_files::operation_progress::OperationProgress| {
-            if p.phase == OperationPhase::Copying && !swapped.swap(true, Ordering::SeqCst) {
-                let mtime = fs::metadata(&target2).unwrap().modified().unwrap();
-                fs::rename(&target2, target2.with_extension("old")).unwrap();
-                fs::write(&target2, "xxxx").unwrap();
-                File::options().write(true).open(&target2).unwrap().set_modified(mtime).unwrap();
-            }
-        }),
+        Some(
+            move |p: gt_files::core::operation_progress::OperationProgress| {
+                if p.phase == OperationPhase::Copying && !swapped.swap(true, Ordering::SeqCst) {
+                    let mtime = fs::metadata(&target2).unwrap().modified().unwrap();
+                    fs::rename(&target2, target2.with_extension("old")).unwrap();
+                    fs::write(&target2, "xxxx").unwrap();
+                    File::options()
+                        .write(true)
+                        .open(&target2)
+                        .unwrap()
+                        .set_modified(mtime)
+                        .unwrap();
+                }
+            },
+        ),
     );
-    assert_eq!(fs::read_to_string(&target).unwrap(), "xxxx", "o arquivo novo ficou");
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "xxxx",
+        "o arquivo novo ficou"
+    );
     assert_eq!(res.errors.len(), 1, "{:?}", res.errors);
 }
 
@@ -1113,17 +1231,26 @@ fn test_move_merge_keeps_file_created_during_copy() {
         CancelToken::new(),
         1,
         CopyConflictMode::Replace,
-        Some(move |p: gt_files::operation_progress::OperationProgress| {
-            if p.phase == OperationPhase::Copying && !late2.exists() {
-                fs::write(&late2, "novo").unwrap();
-            }
-        }),
+        Some(
+            move |p: gt_files::core::operation_progress::OperationProgress| {
+                if p.phase == OperationPhase::Copying && !late2.exists() {
+                    fs::write(&late2, "novo").unwrap();
+                }
+            },
+        ),
     );
     // A pasta de origem não sai (o arquivo novo está nela) e isso é avisado.
     assert_eq!(res.errors.len(), 1, "{:?}", res.errors);
-    assert!(res.errors[0].contains(&*Path::new("origem").join("pacote").to_string_lossy()), "{:?}", res.errors);
+    assert!(
+        res.errors[0].contains(&*Path::new("origem").join("pacote").to_string_lossy()),
+        "{:?}",
+        res.errors
+    );
     for i in 0..20 {
-        assert_eq!(fs::read_to_string(dst.join(format!("pacote/f{i}.txt"))).unwrap(), format!("dado {i}"));
+        assert_eq!(
+            fs::read_to_string(dst.join(format!("pacote/f{i}.txt"))).unwrap(),
+            format!("dado {i}")
+        );
         assert!(!src.join(format!("f{i}.txt")).exists());
     }
     assert_eq!(fs::read_to_string(&late).unwrap(), "novo");
@@ -1148,13 +1275,8 @@ fn test_folder_statistics_service_workers_and_circular_symlink() {
 
     let expected_bytes: u64 = 10 * (0..10u64).map(|f| f * 17).sum::<u64>() + 123;
     for workers in [1, 8, 32] {
-        let stats = FolderStatisticsService::scan::<fn(_)>(
-            &root,
-            workers,
-            CancelToken::new(),
-            1,
-            None,
-        );
+        let stats =
+            FolderStatisticsService::scan::<fn(_)>(&root, workers, CancelToken::new(), 1, None);
         assert_eq!(stats.state, FolderScanState::Completed);
         assert_eq!(stats.files, 101);
         assert_eq!(stats.folders, 21); // 10 d-* + 10 nested + 1 empty
@@ -1165,13 +1287,8 @@ fn test_folder_statistics_service_workers_and_circular_symlink() {
     }
 
     // Direct symlink root not traversed
-    let link_stats = FolderStatisticsService::scan::<fn(_)>(
-        &root.join("loop"),
-        4,
-        CancelToken::new(),
-        1,
-        None,
-    );
+    let link_stats =
+        FolderStatisticsService::scan::<fn(_)>(&root.join("loop"), 4, CancelToken::new(), 1, None);
     assert_eq!(link_stats.skipped_links, 1);
     assert_eq!(link_stats.files, 0);
 }
@@ -1185,7 +1302,11 @@ fn test_seven_zip_real_compress_and_extract() {
     let root = tmp.path().join("arquivos & acentuação");
     let src_dir = root.join("Pasta ação");
     fs::create_dir_all(src_dir.join("vazia")).unwrap();
-    fs::write(src_dir.join("relatório.txt"), "Conteúdo íntegro com acentos!").unwrap();
+    fs::write(
+        src_dir.join("relatório.txt"),
+        "Conteúdo íntegro com acentos!",
+    )
+    .unwrap();
     let special1 = root.join("@lista.txt");
     let special2 = root.join("-nomes.txt");
     fs::write(&special1, "arroba").unwrap();
@@ -1217,18 +1338,18 @@ fn test_seven_zip_real_compress_and_extract() {
         assert_eq!(code, 0);
     }
     assert!(archive_path.is_file());
-    assert!(!list_file.exists(), "Temp selection list must be cleaned up!");
+    assert!(
+        !list_file.exists(),
+        "Temp selection list must be cleaned up!"
+    );
 
     // Extract to named folder
-    let extract_job = SevenZipIntegration::prepare_extraction(
-        &archive_path,
-        true,
-        Some(exe),
-        None,
-    )
-    .unwrap();
+    let extract_job =
+        SevenZipIntegration::prepare_extraction(&archive_path, true, Some(exe), None).unwrap();
     assert_eq!(
-        extract_job.run::<fn(u8)>(&CancelToken::new(), None).unwrap(),
+        extract_job
+            .run::<fn(u8)>(&CancelToken::new(), None)
+            .unwrap(),
         0
     );
     assert_eq!(
@@ -1253,10 +1374,9 @@ fn test_seven_zip_real_compress_and_extract() {
 #[test]
 fn test_settings_migration_metrics_and_linux_helpers() {
     // v0 -> v1 -> v2 migration
-    let mut old: ExplorerSettings = serde_json::from_str(
-        r#"{"Scanners":2,"Workers":4,"Favorites":["/home/user/Projetos"]}"#,
-    )
-    .unwrap();
+    let mut old: ExplorerSettings =
+        serde_json::from_str(r#"{"Scanners":2,"Workers":4,"Favorites":["/home/user/Projetos"]}"#)
+            .unwrap();
     old.normalize();
     assert_eq!(old.operation_profile_version, 2);
     assert_eq!(old.copy_scanners, 32);
@@ -1315,6 +1435,10 @@ fn test_settings_migration_metrics_and_linux_helpers() {
     v1.copy_workers = 4;
     v1.delete_workers = 16;
     v1.save_to(&cfg).unwrap();
+    let stored: serde_json::Value = serde_json::from_slice(&fs::read(&cfg).unwrap()).unwrap();
+    for obsolete in ["Scanners", "Workers", "SearchSubfolders"] {
+        assert!(stored.get(obsolete).is_none(), "{obsolete}");
+    }
     let reloaded = ExplorerSettings::load_from(&cfg);
     assert!(reloaded.search_subfolders);
     assert_eq!(reloaded.copy_workers, 4);
@@ -1399,6 +1523,7 @@ fn test_settings_migration_metrics_and_linux_helpers() {
     assert!(!items[1].is_directory);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn test_storage_lsblk_usb_secondary_disks_luks_and_udisks_parsers() {
     // Realistic multi-disk Linux lsblk JSON:
@@ -1485,14 +1610,24 @@ fn test_storage_lsblk_usb_secondary_disks_luks_and_udisks_parsers() {
     let labels: Vec<&str> = vols.iter().map(|v| v.short_label.as_str()).collect();
     assert_eq!(
         labels,
-        vec!["win2025", "vmlinux", "bkKC3000", "Ventoy", "VentoyDados", "CofreUSB"]
+        vec![
+            "win2025",
+            "vmlinux",
+            "bkKC3000",
+            "Ventoy",
+            "VentoyDados",
+            "CofreUSB"
+        ]
     );
 
     // Secondary internal disk partitions
     let win2025 = vols.iter().find(|v| v.short_label == "win2025").unwrap();
     assert!(win2025.is_mounted());
     assert!(!win2025.is_removable);
-    assert_eq!(win2025.parent_disk.as_deref(), Some(Path::new("/dev/nvme0n1")));
+    assert_eq!(
+        win2025.parent_disk.as_deref(),
+        Some(Path::new("/dev/nvme0n1"))
+    );
 
     let vmlinux = vols.iter().find(|v| v.short_label == "vmlinux").unwrap();
     assert!(!vmlinux.is_mounted());
@@ -1504,8 +1639,10 @@ fn test_storage_lsblk_usb_secondary_disks_luks_and_udisks_parsers() {
     let ventoy = vols.iter().find(|v| v.short_label == "Ventoy").unwrap();
     assert!(ventoy.is_removable);
     assert!(!ventoy.is_mounted());
-    assert_eq!(ventoy.parent_disk.as_deref(), Some(Path::new("/dev/nvme2n1")));
-    assert_eq!(ventoy.icon_name, "drive-removable-media-symbolic");
+    assert_eq!(
+        ventoy.parent_disk.as_deref(),
+        Some(Path::new("/dev/nvme2n1"))
+    );
 
     // LUKS encrypted USB partition
     let luks = vols.iter().find(|v| v.short_label == "CofreUSB").unwrap();
@@ -1513,7 +1650,6 @@ fn test_storage_lsblk_usb_secondary_disks_luks_and_udisks_parsers() {
     assert!(luks.is_removable);
     assert!(!luks.is_mounted());
     assert!(luks.display_name.contains("(LUKS)"));
-    assert_eq!(luks.icon_name, "drive-harddisk-encrypted-symbolic");
 
     // UDisks2 output parsers (English, localized Portuguese, spaces in mountpoint)
     assert_eq!(
@@ -1528,8 +1664,10 @@ fn test_storage_lsblk_usb_secondary_disks_luks_and_udisks_parsers() {
         parse_udisks_unlock_output("Unlocked /dev/sda1 as /dev/dm-0.\n"),
         Some(PathBuf::from("/dev/dm-0"))
     );
+}
 
-    // Live smoke check on current Linux machine (read-only)
+#[test]
+fn storage_lists_system_root() {
     let live = list_storage_volumes();
     assert!(!live.is_empty());
     assert!(live[0].is_system_root);
@@ -1540,10 +1678,11 @@ fn test_storage_lsblk_usb_secondary_disks_luks_and_udisks_parsers() {
 
 #[test]
 fn test_network_uri_discovery_smb_parsers_and_bookmark_persistence() {
-    use gt_files::network::{
-        disconnect_network_share, mounted_share_matches_bookmark, split_host_port,
-        validate_credential_value, MountedNetworkShare, NetworkUnmountKind,
+    use gt_files::core::network_models::{
+        MountedNetworkShare, NetworkUnmountKind, mounted_share_matches_bookmark, split_host_port,
+        validate_credential_value,
     };
+    use gt_files::platform::network::disconnect_network_share;
 
     // IPv6 host bracket formatting, host:port splitting & display_label
     let ipv6_req = NetworkConnectRequest {
@@ -1586,7 +1725,10 @@ fn test_network_uri_discovery_smb_parsers_and_bookmark_persistence() {
     let ipv6_port = parse_network_uri("sftp://admin@[fd00::10]:2222/srv").unwrap();
     assert_eq!(ipv6_port.host, "fd00::10");
     assert_eq!(ipv6_port.port, Some(2222));
-    assert_eq!(ipv6_port.build_uri(false), "sftp://admin@[fd00::10]:2222/srv");
+    assert_eq!(
+        ipv6_port.build_uri(false),
+        "sftp://admin@[fd00::10]:2222/srv"
+    );
 
     // Windows UNC paths
     let unc = parse_network_uri(r"\\192.168.1.10\Documentos\2026").unwrap();
@@ -1639,39 +1781,6 @@ fn test_network_uri_discovery_smb_parsers_and_bookmark_persistence() {
     // Credential newline injection rejected
     assert!(validate_credential_value("usuário", "admin").is_ok());
     assert!(validate_credential_value("senha", "abc\ndomain=evil").is_err());
-
-    // Avahi mDNS parser: merges protocols per host, prefers IPv4 over IPv6, skips loopback & fe80
-    let avahi_raw = "\
-+;eth0;IPv4;NAS;_smb._tcp;local
-=;eth0;IPv6;Servidor\\032Escritorio;_smb._tcp;local;nas.local;fe80::1;445;
-=;eth0;IPv4;Servidor\\032Escritorio;_smb._tcp;local;nas.local;192.168.1.20;445;
-=;eth0;IPv4;Servidor\\032Escritorio;_sftp-ssh._tcp;local;nas.local;192.168.1.20;22;
-=;lo;IPv4;Local;_smb._tcp;local;localhost;127.0.0.1;445;
-=;eth0;IPv4;Impressora;_ipp._tcp;local;hp.local;192.168.1.30;631;
-";
-    let hosts = parse_avahi_output(avahi_raw);
-    assert_eq!(hosts.len(), 1);
-    assert_eq!(hosts[0].display_name, "Servidor Escritorio");
-    assert_eq!(hosts[0].hostname, "nas.local");
-    assert_eq!(hosts[0].address, "192.168.1.20");
-    assert_eq!(
-        hosts[0].protocols,
-        vec![NetworkProtocol::Smb, NetworkProtocol::Sftp]
-    );
-
-    // smbclient -g -L parser: filters IPC$/ADMIN$/hidden $ shares
-    let smb_raw = "\
-Disk|Documentos|Arquivos da equipe
-Disk|Backup|Backups diarios
-Disk|ADMIN$|Remote Admin
-IPC|IPC$|Remote IPC
-Printer|HP_Laser|Impressora
-";
-    let shares = parse_smbclient_shares(smb_raw, "192.168.1.20");
-    assert_eq!(shares.len(), 2);
-    assert_eq!(shares[0].name, "Documentos");
-    assert_eq!(shares[0].comment, "Arquivos da equipe");
-    assert_eq!(shares[1].name, "Backup");
 
     // Settings persistence: upsert (create + update), alphabetical sort, legacy JSON compat, and delete
     let tmp = TempDir::new().unwrap();
@@ -1736,7 +1845,10 @@ Printer|HP_Laser|Impressora
         protocol_label: "SMB".to_string(),
         unmount_kind: NetworkUnmountKind::SessionManaged,
     };
-    assert!(mounted_share_matches_bookmark(&mounted, &reloaded.network_bookmarks[1]));
+    assert!(mounted_share_matches_bookmark(
+        &mounted,
+        &reloaded.network_bookmarks[1]
+    ));
     assert!(disconnect_network_share(&mounted).is_ok());
 
     // Delete connection and persist deletion in settings.json
@@ -1767,37 +1879,30 @@ fn test_sort_places_ci_alphabetical_case_insensitive() {
         Place {
             name: "zeta".to_string(),
             path: PathBuf::from("/tmp/zeta"),
-            icon_name: "starred-symbolic".to_string(),
         },
         Place {
             name: "Alpha".to_string(),
             path: PathBuf::from("/tmp/Alpha"),
-            icon_name: "starred-symbolic".to_string(),
         },
         Place {
             name: "projetos".to_string(),
             path: PathBuf::from("/b/projetos"),
-            icon_name: "starred-symbolic".to_string(),
         },
         Place {
             name: "Documentos".to_string(),
             path: PathBuf::from("/tmp/Documentos"),
-            icon_name: "starred-symbolic".to_string(),
         },
         Place {
             name: "arquivos".to_string(),
             path: PathBuf::from("/tmp/arquivos"),
-            icon_name: "starred-symbolic".to_string(),
         },
         Place {
             name: "beta".to_string(),
             path: PathBuf::from("/tmp/beta"),
-            icon_name: "starred-symbolic".to_string(),
         },
         Place {
             name: "Projetos".to_string(),
             path: PathBuf::from("/a/Projetos"),
-            icon_name: "starred-symbolic".to_string(),
         },
     ];
 
@@ -1836,9 +1941,18 @@ fn test_binary_filter_three_layers_and_document_exceptions() {
     assert!(!is_known_binary_extension(Path::new("Makefile")));
 
     // Quando search_documents=true, DOCX/XLSX/PPTX/PDF NÃO são ignorados na Camada 1!
-    assert!(is_skippable_binary_extension(Path::new("contrato.docx"), false));
-    assert!(!is_skippable_binary_extension(Path::new("contrato.docx"), true));
-    assert!(!is_skippable_binary_extension(Path::new("relatorio.pdf"), true));
+    assert!(is_skippable_binary_extension(
+        Path::new("contrato.docx"),
+        false
+    ));
+    assert!(!is_skippable_binary_extension(
+        Path::new("contrato.docx"),
+        true
+    ));
+    assert!(!is_skippable_binary_extension(
+        Path::new("relatorio.pdf"),
+        true
+    ));
     assert!(is_skippable_binary_extension(Path::new("foto.png"), true));
 
     // Camada 2: magic bytes combinados, SEM bloquear BOM UTF-16/UTF-32
@@ -1891,14 +2005,12 @@ fn test_merged_find_text_unicode_highlights_whole_word_and_latin1_fallback() {
     let p_word = tmp.path().join("whole_word.txt");
     fs::write(
         &p_word,
-        format!(
-            "anotação sem acerto\n{}nota",
-            "x".repeat(65_530)
-        ),
+        format!("anotação sem acerto\n{}nota", "x".repeat(65_530)),
     )
     .unwrap();
     let mut w_exact =
-        FindTextContentWorker::with_options("nota", false, true, ContentEncoding::Automatic).unwrap();
+        FindTextContentWorker::with_options("nota", false, true, ContentEncoding::Automatic)
+            .unwrap();
     let r_exact = w_exact.search_file(&p_word, &cancel).unwrap();
     assert_eq!(r_exact.matching_lines, 0);
 
@@ -1922,13 +2034,18 @@ fn test_merged_find_text_unicode_highlights_whole_word_and_latin1_fallback() {
     assert!(w_strict.search_file(&p_latin, &cancel).is_err());
 
     let mut w_flex =
-        FindTextContentWorker::new("notificação", false, ContentEncoding::AutoUtf8OrLatin1).unwrap();
+        FindTextContentWorker::new("notificação", false, ContentEncoding::AutoUtf8OrLatin1)
+            .unwrap();
     let flex_res = w_flex.search_file(&p_latin, &cancel).unwrap();
     assert_eq!(flex_res.matching_lines, 1);
     assert_eq!(flex_res.lines[0].line_number, 2);
 
     let p_bin_nul = tmp.path().join("nul_bin.txt");
-    fs::write(&p_bin_nul, "texto antes\x00texto depois notificação".as_bytes()).unwrap();
+    fs::write(
+        &p_bin_nul,
+        "texto antes\x00texto depois notificação".as_bytes(),
+    )
+    .unwrap();
     assert!(w_flex.search_file(&p_bin_nul, &cancel).is_err());
 }
 
@@ -1937,10 +2054,18 @@ fn test_search_service_binary_skip_previews_for_regex_boolean_and_export() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
 
-    fs::write(root.join("nota.txt"), "Linha 1: NF-123456\nLinha 2: aprovada NF-654321\n").unwrap();
+    fs::write(
+        root.join("nota.txt"),
+        "Linha 1: NF-123456\nLinha 2: aprovada NF-654321\n",
+    )
+    .unwrap();
     fs::write(root.join("imagem.png"), b"\x89PNG\r\n\x1a\nNF-123456\x00").unwrap();
     fs::write(root.join("lib.so"), b"\x7fELFNF-123456\x00").unwrap();
-    fs::write(root.join("desconhecido.rawtext"), b"dados\x00\x01\x02NF-123456").unwrap();
+    fs::write(
+        root.join("desconhecido.rawtext"),
+        b"dados\x00\x01\x02NF-123456",
+    )
+    .unwrap();
 
     let p_docx = root.join("contrato.docx");
     create_zip_package(
@@ -2037,7 +2162,8 @@ fn test_iso88591_and_ibm850_encodings_in_reader_and_search() {
     let p_iso = tmp.path().join("latin1.txt");
     let iso_bytes = b"Relat\xf3rio de a\xe7\xe3o e caf\xe9\n";
     fs::write(&p_iso, iso_bytes).unwrap();
-    let iso_text = TextContentReader::read(&p_iso, false, ContentEncoding::Iso88591, &cancel).unwrap();
+    let iso_text =
+        TextContentReader::read(&p_iso, false, ContentEncoding::Iso88591, &cancel).unwrap();
     assert_eq!(iso_text, "Relatório de ação e café\n");
 
     let mut w_iso = FindTextContentWorker::new("ação", false, ContentEncoding::Iso88591).unwrap();
@@ -2050,19 +2176,31 @@ fn test_iso88591_and_ibm850_encodings_in_reader_and_search() {
     let p_ibm = tmp.path().join("dos_oem.txt");
     let ibm_bytes = b"Relat\xa2rio de a\x87\xc6o e caf\x82 - \x80\xc7O \xc4\n";
     fs::write(&p_ibm, ibm_bytes).unwrap();
-    let ibm_text = TextContentReader::read(&p_ibm, false, ContentEncoding::Ibm850, &cancel).unwrap();
+    let ibm_text =
+        TextContentReader::read(&p_ibm, false, ContentEncoding::Ibm850, &cancel).unwrap();
     assert_eq!(ibm_text, "Relatório de ação e café - ÇÃO ─\n");
 
     let mut w_ibm = FindTextContentWorker::new("café", false, ContentEncoding::Ibm850).unwrap();
     let r_ibm = w_ibm.search_file(&p_ibm, &cancel).unwrap();
     assert_eq!(r_ibm.matching_lines, 1);
-    assert_eq!(&r_ibm.lines[0].text[r_ibm.lines[0].matches[0].0..r_ibm.lines[0].matches[0].1], "café");
+    assert_eq!(
+        &r_ibm.lines[0].text[r_ibm.lines[0].matches[0].0..r_ibm.lines[0].matches[0].1],
+        "café"
+    );
 
     // Declaração XML `encoding="ibm850"` detectada automaticamente em `ContentEncoding::Automatic`
     let p_xml = tmp.path().join("dos.xml");
-    fs::write(&p_xml, b"<?xml version=\"1.0\" encoding=\"ibm850\"?><nota>a\x87\xc6o</nota>").unwrap();
-    let xml_text = TextContentReader::read(&p_xml, false, ContentEncoding::Automatic, &cancel).unwrap();
-    assert_eq!(xml_text, "<?xml version=\"1.0\" encoding=\"ibm850\"?><nota>ação</nota>");
+    fs::write(
+        &p_xml,
+        b"<?xml version=\"1.0\" encoding=\"ibm850\"?><nota>a\x87\xc6o</nota>",
+    )
+    .unwrap();
+    let xml_text =
+        TextContentReader::read(&p_xml, false, ContentEncoding::Automatic, &cancel).unwrap();
+    assert_eq!(
+        xml_text,
+        "<?xml version=\"1.0\" encoding=\"ibm850\"?><nota>ação</nota>"
+    );
 
     // FileSearchService completo em IBM850
     let svc_res = FileSearchService::search::<fn(_)>(
@@ -2127,9 +2265,7 @@ fn test_export_directory_tree_recursive_sorted_and_symlink_safe() {
     let pos_doc = text
         .find(&format!("[ARQUIVO] {}", alpha_sub.join("doc.md").display()))
         .unwrap();
-    let pos_beta = text
-        .find(&format!("[PASTA]   {}", beta.display()))
-        .unwrap();
+    let pos_beta = text.find(&format!("[PASTA]   {}", beta.display())).unwrap();
     let pos_vazia = text
         .find(&format!("[PASTA]   {}", vazia.display()))
         .unwrap();
@@ -2153,9 +2289,9 @@ fn test_export_directory_tree_recursive_sorted_and_symlink_safe() {
 
 #[test]
 fn test_search_elapsed_time_and_ui_agnostic_result_rows() {
-    use gt_files::models::{format_elapsed_precise, ContentMatchLine, ContentSearchSummary};
-    use gt_files::search_results::{
-        build_ftf_line_segments, flatten_search_result_rows, SearchResultRow, MAX_DISPLAY_BYTES,
+    use gt_files::core::models::{ContentMatchLine, ContentSearchSummary, format_elapsed_precise};
+    use gt_files::core::search_results::{
+        MAX_DISPLAY_BYTES, ResultRow, ResultRows, visit_ftf_line_segments,
     };
     use std::time::Duration;
 
@@ -2185,10 +2321,12 @@ fn test_search_elapsed_time_and_ui_agnostic_result_rows() {
             ..Default::default()
         },
         CancelToken::new(),
-        Some(move |p: gt_files::search_service::FileSearchProgress| {
-            let _ = p.elapsed;
-            ps.store(true, Ordering::Relaxed);
-        }),
+        Some(
+            move |p: gt_files::app::search_service::FileSearchProgress| {
+                let _ = p.elapsed;
+                ps.store(true, Ordering::Relaxed);
+            },
+        ),
     )
     .unwrap();
     assert!(progress_seen.load(Ordering::Relaxed));
@@ -2198,54 +2336,60 @@ fn test_search_elapsed_time_and_ui_agnostic_result_rows() {
     let text = "Ação & <AÇÃO> 🚀";
     let start_a = text.find("Ação").unwrap();
     let start_b = text.find("AÇÃO").unwrap();
-    let segs = build_ftf_line_segments(
+    let mut segs: Vec<(String, bool)> = Vec::new();
+    visit_ftf_line_segments(
         42,
         text,
-        &[(start_a, start_a + "Ação".len()), (start_b, start_b + "AÇÃO".len())],
+        &[
+            (start_a, start_a + "Ação".len()),
+            (start_b, start_b + "AÇÃO".len()),
+        ],
+        |s, hl| segs.push((s.to_owned(), hl)),
     );
-    assert_eq!(segs[0].text, "    Linha 42: ");
-    assert!(segs.iter().any(|s| s.highlighted && s.text == "AÇÃO"));
-    assert!(segs.iter().any(|s| s.highlighted && s.text == "Ação"));
+    assert_eq!(segs[0].0, "    Linha 42: ");
+    assert!(segs.iter().any(|(s, hl)| *hl && s == "AÇÃO"));
+    assert!(segs.iter().any(|(s, hl)| *hl && s == "Ação"));
 
     let prefix = "áéíóú".repeat(600);
     let suffix = "çãõ".repeat(600);
     let long_text = format!("{prefix}ALVO{suffix}");
     assert!(long_text.len() > MAX_DISPLAY_BYTES);
     let m_pos = long_text.find("ALVO").unwrap();
-    let long_segs = build_ftf_line_segments(7, &long_text, &[(m_pos, m_pos + 4)]);
-    assert!(long_segs.iter().any(|s| s.highlighted && s.text == "ALVO"));
-    let joined: String = long_segs.iter().map(|s| s.text.as_str()).collect();
+    let mut long_segs: Vec<(String, bool)> = Vec::new();
+    visit_ftf_line_segments(7, &long_text, &[(m_pos, m_pos + 4)], |s, hl| {
+        long_segs.push((s.to_owned(), hl))
+    });
+    assert!(long_segs.iter().any(|(s, hl)| *hl && s == "ALVO"));
+    let joined: String = long_segs.iter().map(|(s, _)| s.as_str()).collect();
     assert!(joined.contains("Linha 7: …"));
     assert!(joined.ends_with('…'));
 
-    let rows = flatten_search_result_rows(&[
-        (
-            p1.clone(),
-            Some(ContentSearchSummary {
-                matching_lines: 2,
-                lines: vec![
-                    ContentMatchLine {
-                        line_number: 1,
-                        text: "u1".into(),
-                        matches: vec![],
-                    },
-                    ContentMatchLine {
-                        line_number: 2,
-                        text: "u2".into(),
-                        matches: vec![],
-                    },
-                ],
-                preview_truncated: false,
-            }),
-        ),
-        (p2.clone(), None),
-    ]);
-    assert!(matches!(&rows[0], SearchResultRow::FileHeader { full_path, .. } if full_path == &p1));
-    assert!(matches!(&rows[1], SearchResultRow::MatchLine { line_number: 1, .. }));
-    assert!(matches!(&rows[2], SearchResultRow::MatchLine { line_number: 2, .. }));
-    assert!(matches!(&rows[3], SearchResultRow::Blank));
-    assert!(matches!(&rows[4], SearchResultRow::FileHeader { full_path, .. } if full_path == &p2));
-
+    let mut it1 = ExplorerItem::from_path(&p1).unwrap();
+    it1.content_matches = Some(ContentSearchSummary {
+        matching_lines: 2,
+        lines: vec![
+            ContentMatchLine {
+                line_number: 1,
+                text: "u1".into(),
+                matches: vec![],
+            },
+            ContentMatchLine {
+                line_number: 2,
+                text: "u2".into(),
+                matches: vec![],
+            },
+        ],
+        preview_truncated: false,
+    });
+    let it2 = ExplorerItem::from_path(&p2).unwrap();
+    let items = [it1, it2];
+    let rows = ResultRows::build(&items, &[0, 1]);
+    let view: Vec<_> = rows.window(&items, 0..rows.len()).collect();
+    assert!(matches!(view[0], ResultRow::Header(it) if it.full_path == p1));
+    assert!(matches!(view[1], ResultRow::Line(l) if l.line_number == 1));
+    assert!(matches!(view[2], ResultRow::Line(l) if l.line_number == 2));
+    assert!(matches!(view[3], ResultRow::Blank));
+    assert!(matches!(view[4], ResultRow::Header(it) if it.full_path == p2));
 }
 
 #[test]
@@ -2303,7 +2447,7 @@ fn empty_paths_never_select_the_working_directory() {
 #[cfg(target_os = "linux")]
 #[test]
 fn test_root_copy_and_delete_arg_builders_and_safety_guards() {
-    use gt_files::file_operations::{build_root_copy_args, build_root_delete_args};
+    use gt_files::app::file_operations::{build_root_copy_args, build_root_delete_args};
     use gt_files::platform::elevation::build_root_move_args;
 
     let tmp = TempDir::new().unwrap();
@@ -2403,7 +2547,7 @@ fn window_geometry_persists_in_settings() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_preserves_application_bundles_and_volume_roots() {
-    use gt_files::file_operations::is_filesystem_root;
+    use gt_files::app::file_operations::is_filesystem_root;
     for path in ["/", "/Volumes", "/Volumes/Backup", "/volumes/Externo/./"] {
         assert!(is_filesystem_root(Path::new(path)));
     }
@@ -2418,21 +2562,36 @@ fn macos_preserves_application_bundles_and_volume_roots() {
     fs::write(contents.join("dados"), "preservar").unwrap();
     symlink("dados", contents.join("atalho")).unwrap();
     let copy = FileOperationService::copy::<fn(_)>(
-        std::slice::from_ref(&src), &dst, 1, 1, CancelToken::new(), 1, CopyConflictMode::Rename, None,
+        std::slice::from_ref(&src),
+        &dst,
+        1,
+        1,
+        CancelToken::new(),
+        1,
+        CopyConflictMode::Rename,
+        None,
     );
     assert!(!copy.errors.is_empty());
     assert!(!dst.join("testes/Editor.app").exists());
     let delete = FileOperationService::delete::<fn(_)>(
-        std::slice::from_ref(&app), 1, 1, CancelToken::new(), 1, None,
+        std::slice::from_ref(&app),
+        1,
+        1,
+        CancelToken::new(),
+        1,
+        None,
     );
     assert!(!delete.errors.is_empty());
-    assert_eq!(fs::read_to_string(contents.join("atalho")).unwrap(), "preservar");
+    assert_eq!(
+        fs::read_to_string(contents.join("atalho")).unwrap(),
+        "preservar"
+    );
     assert!(contents.join("Info.plist").is_file());
 }
 
 #[test]
 fn cancellation_after_inventory_never_starts_copy_or_delete() {
-    use gt_files::operation_progress::OperationProgress;
+    use gt_files::core::operation_progress::OperationProgress;
     let tmp = TempDir::new().unwrap();
     let folder = tmp.path().join("data");
     let dest = tmp.path().join("dst");
@@ -2557,7 +2716,7 @@ fn invalid_destination_after_inventory_stops_before_copy() {
         1,
         CopyConflictMode::Replace,
         Some(
-            move |progress: gt_files::operation_progress::OperationProgress| {
+            move |progress: gt_files::core::operation_progress::OperationProgress| {
                 if progress.phase == OperationPhase::Preparing
                     && !changed.swap(true, Ordering::SeqCst)
                 {
@@ -2572,4 +2731,71 @@ fn invalid_destination_after_inventory_stops_before_copy() {
     assert_eq!(result.processed, 0);
     assert_eq!(fs::read_to_string(source).unwrap(), "dados");
     assert_eq!(fs::read_to_string(dest).unwrap(), "preservar");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_network_discovery_parsers() {
+    use gt_files::platform::linux::network_parsers::{parse_avahi_output, parse_smbclient_shares};
+    // Avahi mDNS parser: merges protocols per host, prefers IPv4 over IPv6, skips loopback & fe80
+    let avahi_raw = "\
++;eth0;IPv4;NAS;_smb._tcp;local
+=;eth0;IPv6;Servidor\\032Escritorio;_smb._tcp;local;nas.local;fe80::1;445;
+=;eth0;IPv4;Servidor\\032Escritorio;_smb._tcp;local;nas.local;192.168.1.20;445;
+=;eth0;IPv4;Servidor\\032Escritorio;_sftp-ssh._tcp;local;nas.local;192.168.1.20;22;
+=;lo;IPv4;Local;_smb._tcp;local;localhost;127.0.0.1;445;
+=;eth0;IPv4;Impressora;_ipp._tcp;local;hp.local;192.168.1.30;631;
+";
+    let hosts = parse_avahi_output(avahi_raw);
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].display_name, "Servidor Escritorio");
+    assert_eq!(hosts[0].hostname, "nas.local");
+    assert_eq!(hosts[0].address, "192.168.1.20");
+    assert_eq!(
+        hosts[0].protocols,
+        vec![NetworkProtocol::Smb, NetworkProtocol::Sftp]
+    );
+
+    // smbclient -g -L parser: filters IPC$/ADMIN$/hidden $ shares
+    let smb_raw = "\
+Disk|Documentos|Arquivos da equipe
+Disk|Backup|Backups diarios
+Disk|ADMIN$|Remote Admin
+IPC|IPC$|Remote IPC
+Printer|HP_Laser|Impressora
+";
+    let shares = parse_smbclient_shares(smb_raw, "192.168.1.20");
+    assert_eq!(shares.len(), 2);
+    assert_eq!(shares[0].name, "Documentos");
+    assert_eq!(shares[0].comment, "Arquivos da equipe");
+    assert_eq!(shares[1].name, "Backup");
+}
+
+#[test]
+fn archive_name_cannot_be_a_path_or_special_component() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("input");
+    fs::write(&source, "test").unwrap();
+    for name in [
+        ".",
+        "..",
+        " ../output ",
+        r"..\output",
+        r"sub\file",
+        "foo\0bar",
+    ] {
+        let options = CompressionOptions {
+            archive_name: Some(name.into()),
+            ..Default::default()
+        };
+        let result = SevenZipIntegration::prepare_compression(
+            std::slice::from_ref(&source),
+            Some("7z".into()),
+            &options,
+        );
+        assert!(
+            matches!(result,Err(err) if err.kind()==std::io::ErrorKind::InvalidInput),
+            "{name:?}"
+        );
+    }
 }

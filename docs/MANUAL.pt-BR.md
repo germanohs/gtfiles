@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 0.0.16** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.16/docs/macOS.md).
+Este manual cobre o **GT Files 0.0.17** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md).
 
 ## Sumário
 
@@ -27,7 +27,7 @@ Este manual cobre o **GT Files 0.0.16** no Windows e no Linux (Wayland e X11). P
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 0.0.16](https://github.com/germanohs/gtfiles/releases/tag/v0.0.16) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 0.0.17](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Na raiz do código-fonte, execute os comandos abaixo.
 
@@ -197,12 +197,16 @@ Há três perfis prontos:
 
 No Linux, **Modo de gravação** vale para as próximas cópias e para a etapa de cópia ao mover arquivos entre discos.
 
-- **Padrão (cache do sistema)** mantém a política atual. O Linux decide quando enviar os dados ao disco. A janela pode indicar conclusão enquanto o sistema ainda grava.
+- **Padrão (cache do sistema)** usa o cache do Linux e pode indicar conclusão enquanto o sistema ainda grava. Ao copiar um arquivo grande de outro volume local para Btrfs, o GT Files pode pedir que o Linux comece a gravar durante a leitura, sem esperar pela sincronização final.
 - **Gravação contínua** inicia a gravação durante a leitura e espera pela sincronização dos dados antes de publicar cada arquivo elegível. Isso pode reduzir o tempo até os dados chegarem ao disco e aumentar o tempo exibido na janela. Se a sincronização falhar, o GT Files conserva a origem e o arquivo que seria substituído.
 
 O modo contínuo atua a partir de **32 MiB por arquivo** quando ambos os volumes usam Btrfs, ext4, XFS ou F2FS. Arquivos menores, cópias por clonagem de blocos, renomeações, pastas de rede e operações com elevação de privilégios seguem o caminho habitual. **Finalizando a gravação…** indica que o último bloco foi entregue e ainda há arquivos a sincronizar ou publicar. Consulte os [testes com dois SSDs](benchmark/io-2026-12-19.md).
 
-Os valores configurados são limites. Novos trabalhos dividem os recursos com operações já em curso. No Btrfs, a cópia usa até quatro workers no mesmo volume ou oito entre volumes. A exclusão usa até dois.
+Os valores configurados são limites. Novos trabalhos dividem os recursos com operações já em curso. No Btrfs, a cópia usa até quatro executores no mesmo volume ou oito entre volumes. Muitos arquivos pequenos de outro volume local podem usar até cinco. A exclusão usa até dois.
+
+Ao copiar um único arquivo de outro volume local para Btrfs com pelo menos duas vagas disponíveis, o GT Files pode ler e gravar simultaneamente. A partir de 256 MiB contíguos, usa dois blocos de 2 MiB e dá preferência aos núcleos de desempenho durante essa etapa. A partir de 1 GiB contíguo, o modo padrão pode antecipar a gravação se o primeiro bloco exigiu acesso ao disco. Veja as [medições com arquivos grandes](benchmark/arquivos-grandes-btrfs-2026-12-20.md).
+
+Ao copiar **dois arquivos de pelo menos 256 MiB cada** para Btrfs a partir de outro volume local, o GT Files pode usar um leitor auxiliar por arquivo se houver quatro vagas. Para **três ou mais arquivos**, mantém os executores da fila. Com pelo menos três executores, o modo padrão pode antecipar a gravação de trechos de **32 MiB ou mais** se os três primeiros arquivos da fila tiverem pelo menos esse tamanho e o maior deles tiver até o dobro do menor. Nos dois casos, a antecipação no modo padrão depende de indício de leitura em disco no primeiro bloco. O tempo até sincronizar pode diminuir mesmo quando o tempo exibido na janela varia pouco. Veja a [comparação entre 64 e 32 MiB](benchmark/limite-32-mib-btrfs-2026-12-20.md) e os [testes de cópia simultânea](benchmark/lotes-grandes-btrfs-2026-12-20.md).
 
 O GT Files usa a quantidade e os tamanhos dos arquivos para calcular quanto trabalho cabe a cada executor. Os arquivos que mais pesam no lote entram primeiro. Quando termina um arquivo, o executor pega o próximo da fila. Assim, os demais podem continuar mesmo que uma transferência demore. A estimativa serve apenas para organizar a fila. A barra de progresso continua contando os bytes reais dos arquivos.
 

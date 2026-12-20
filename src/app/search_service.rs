@@ -1,10 +1,11 @@
+pub use super::export::{DirectoryTreeExportStats, export_directory_tree, export_search_results};
 use crate::app::content_reader::{
     ContentReadError, TextContentReader, is_binary_skip_error, is_document_path,
 };
 use crate::app::find_text_worker::FindTextContentWorker;
 use crate::core::binary_filter::is_skippable_binary_extension;
 use crate::core::matcher::FileSearchMatcher;
-use crate::core::models::{ContentSearchSummary, ExplorerItem, compare_ci};
+use crate::core::models::{ContentSearchSummary, ExplorerItem};
 use crate::core::operation_progress::{CancelToken, PeriodicReporter};
 use crate::core::parallel::{IoJob, ScanErrors, WalkDecision, recommended_io_threads, walk_roots};
 use crate::core::paths::absolute_path;
@@ -13,8 +14,6 @@ use crate::core::search_query::{
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
 use jiff::Timestamp;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -157,21 +156,31 @@ impl SearchCounters {
 struct Batch {
     unreported: u64,
     files: Vec<FileSearchMatch>,
+    queued: Vec<ReadJob>,
     bytes: u64,
     since: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    scratch: super::trigram::Scratch,
+}
+
+/// A fila é limitada por quantidade e bytes. Em acertos durante a criação do índice,
+/// o leitor recebe os próprios bytes já lidos pelo scanner.
+struct ReadJob {
+    file: FileSearchMatch,
+    data: Option<Box<[u8]>>,
 }
 impl Batch {
-    fn push(&mut self, candidate: FileSearchMatch, limit: usize) -> Option<Vec<FileSearchMatch>> {
+    fn push(&mut self, candidate: ReadJob, limit: usize) -> Option<Vec<ReadJob>> {
         let age = self.since.get_or_insert_with(Instant::now).elapsed();
-        self.bytes = self.bytes.saturating_add(candidate.length);
-        self.files.push(candidate);
-        if self.files.len() >= limit
+        self.bytes = self.bytes.saturating_add(candidate.file.length);
+        self.queued.push(candidate);
+        if self.queued.len() >= limit
             || self.bytes >= CANDIDATE_BATCH_BYTES
             || age >= Duration::from_millis(25)
         {
             self.bytes = 0;
             self.since = None;
-            return Some(std::mem::take(&mut self.files));
+            return Some(std::mem::take(&mut self.queued));
         }
         None
     }
@@ -309,7 +318,7 @@ impl FileSearchService {
         };
         #[cfg(target_os = "linux")]
         let index = if request.use_index && query.is_literal_content() {
-            super::trigram::Index::open(&root, query.literal_content(), walk_threads)
+            super::trigram::Index::open(&root, query.literal_content())
         } else {
             None
         };
@@ -419,7 +428,7 @@ impl SearchRun<'_> {
         })
     }
 
-    fn read_batches(&self, rx: Receiver<Candidates>, stream_regex: bool) -> Candidates {
+    fn read_batches(&self, rx: Receiver<Vec<ReadJob>>, stream_regex: bool) -> Candidates {
         let options = self.request;
         // Cada leitor de regex possui seu cache de execução. A busca literal
         // compartilha a consulta e usa um único conjunto de buffers por leitor.
@@ -440,13 +449,19 @@ impl SearchRun<'_> {
             if self.report_progress
                 && let Some(first) = batch.first()
             {
-                self.counters.set_current(&first.full_path);
+                self.counters.set_current(&first.file.full_path);
             }
-            for mut file in batch {
+            for ReadJob { mut file, data } in batch {
                 if self.cancel.is_cancelled() {
                     return hits;
                 }
-                let result = self.read_file(&file, query, literal.as_mut(), regex_buffer.as_mut());
+                let result = self.read_file(
+                    &file,
+                    data.as_deref(),
+                    query,
+                    literal.as_mut(),
+                    regex_buffer.as_mut(),
+                );
                 match result {
                     Ok(Some(summary)) => {
                         if self.counters.claim(Some(&summary), self.cancel).is_none() {
@@ -479,6 +494,7 @@ impl SearchRun<'_> {
     fn read_file(
         &self,
         file: &FileSearchMatch,
+        data: Option<&[u8]>,
         query: &CompiledSearchQuery,
         literal: Option<&mut FindTextContentWorker>,
         regex_buffer: Option<&mut Vec<u8>>,
@@ -488,7 +504,9 @@ impl SearchRun<'_> {
         let read =
             || TextContentReader::read(path, self.request.search_documents, encoding, self.cancel);
         if let Some(worker) = literal {
-            let summary = if is_document_path(path) {
+            let summary = if let Some(bytes) = data {
+                worker.search_bytes(bytes, self.cancel)?
+            } else if is_document_path(path) {
                 worker.search_text(&read()?, self.cancel)?
             } else {
                 worker.search_file(path, self.cancel)?
@@ -513,7 +531,7 @@ impl SearchRun<'_> {
         &self,
         root: PathBuf,
         threads: usize,
-        queue: Option<(&Sender<Candidates>, usize)>,
+        queue: Option<(&Sender<Vec<ReadJob>>, usize)>,
     ) -> Vec<Candidates> {
         let (request, counters, query) = (self.request, self.counters, self.query);
         let batches = walk_roots(
@@ -586,12 +604,20 @@ impl SearchRun<'_> {
                     return WalkDecision::Skip;
                 }
                 #[cfg(target_os = "linux")]
-                if let Some(idx) = self.index
+                let data = if let Some(idx) = self.index
                     && !is_document_path(&entry_path)
-                    && !idx.possible(&entry_path, &meta, we.worker_id)
                 {
-                    return WalkDecision::Skip;
-                }
+                    use super::trigram::Probe;
+                    match idx.probe(&entry_path, &meta, &mut batch.scratch) {
+                        Probe::Skip => return WalkDecision::Skip,
+                        Probe::Read => None,
+                        Probe::Buffered(bytes) => Some(bytes),
+                    }
+                } else {
+                    None
+                };
+                #[cfg(not(target_os = "linux"))]
+                let data = None;
                 let candidate = FileSearchMatch {
                     full_path: entry_path,
                     // Most literal candidates never match. Materialize their
@@ -614,7 +640,13 @@ impl SearchRun<'_> {
                     } else {
                         CANDIDATE_BATCH_FILES
                     };
-                    if let Some(files) = batch.push(candidate, limit) {
+                    if let Some(files) = batch.push(
+                        ReadJob {
+                            file: candidate,
+                            data,
+                        },
+                        limit,
+                    ) {
                         let _ = tx.send(files);
                     }
                 } else if let Some(previous) = counters.claim(None, self.cancel) {
@@ -629,197 +661,31 @@ impl SearchRun<'_> {
         );
         let mut hits = Vec::new();
         for batch in batches {
+            #[cfg(target_os = "linux")]
+            if let Some(idx) = self.index {
+                let mut scratch = batch.scratch;
+                idx.submit(&mut scratch);
+            }
             counters
                 .examined
                 .fetch_add(batch.unreported, Ordering::Relaxed);
+            if let Some((tx, _)) = queue
+                && !batch.queued.is_empty()
+            {
+                let _ = tx.send(batch.queued);
+            }
             if !batch.files.is_empty() {
-                if let Some((tx, _)) = queue {
-                    let _ = tx.send(batch.files);
-                } else {
-                    hits.push(batch.files);
-                }
+                hits.push(batch.files);
             }
         }
         hits
     }
 }
 
-/// Exporta resultados de pesquisa para arquivo texto (herdado do `FindTextInFilesRust2`):
-/// `include_lines = true` escreve arquivo + linhas correspondentes numeradas;
-/// `include_lines = false` escreve somente a lista de caminhos encontrados.
-pub fn export_search_results(
-    path: &Path,
-    items: &[ExplorerItem],
-    include_lines: bool,
-) -> std::io::Result<()> {
-    let file = File::create(path)?;
-    let mut writer = BufWriter::new(file);
-    for item in items {
-        writeln!(writer, "{}", item.full_path.display())?;
-        if include_lines && let Some(ref summary) = item.content_matches {
-            for line in &summary.lines {
-                writeln!(
-                    writer,
-                    "{}",
-                    tf!(
-                        "\tLinha {}: {}",
-                        "\tLine {}: {}",
-                        line.line_number,
-                        line.text
-                    )
-                )?;
-            }
-            if !summary.lines.is_empty() {
-                writeln!(writer)?;
-            }
-        }
-    }
-    writer.flush()
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DirectoryTreeExportStats {
-    pub folders: u64,
-    pub files: u64,
-    pub symlinks: u64,
-    pub errors: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TreeEntryKind {
-    Folder,
-    File,
-    Symlink,
-}
-
-fn collect_directory_tree_entries(
-    dir: &Path,
-    include_hidden: bool,
-    entries: &mut Vec<(TreeEntryKind, PathBuf)>,
-    stats: &mut DirectoryTreeExportStats,
-) {
-    let Ok(read_dir) = fs::read_dir(dir) else {
-        stats.errors += 1;
-        return;
-    };
-
-    let mut non_dirs: Vec<(String, TreeEntryKind, PathBuf)> = Vec::new();
-    let mut dirs: Vec<(String, PathBuf)> = Vec::new();
-
-    for entry_res in read_dir {
-        let Ok(entry) = entry_res else {
-            stats.errors += 1;
-            continue;
-        };
-        let Ok(ft) = entry.file_type() else {
-            stats.errors += 1;
-            continue;
-        };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !include_hidden && name.starts_with('.') {
-            continue;
-        }
-        #[cfg(any(target_os = "macos", windows))]
-        if !include_hidden && crate::platform::fs_ops::is_hidden_dir_entry(&entry) {
-            continue;
-        }
-        let path = entry.path();
-        if ft.is_symlink() {
-            non_dirs.push((name, TreeEntryKind::Symlink, path));
-        } else if ft.is_dir() {
-            dirs.push((name, path));
-        } else {
-            non_dirs.push((name, TreeEntryKind::File, path));
-        }
-    }
-
-    non_dirs.sort_by(|a, b| compare_ci(&a.0, &b.0));
-    dirs.sort_by(|a, b| compare_ci(&a.0, &b.0));
-
-    for (_, kind, path) in non_dirs {
-        match kind {
-            TreeEntryKind::File => stats.files += 1,
-            TreeEntryKind::Symlink => stats.symlinks += 1,
-            TreeEntryKind::Folder => {}
-        }
-        entries.push((kind, path));
-    }
-
-    for (_, path) in dirs {
-        stats.folders += 1;
-        entries.push((TreeEntryKind::Folder, path.clone()));
-        collect_directory_tree_entries(&path, include_hidden, entries, stats);
-    }
-}
-
-/// Exporta em texto UTF-8 uma listagem recursiva ordenada (pastas e arquivos) de `root`
-/// e todas as suas subpastas, sem seguir links simbólicos.
-pub fn export_directory_tree(
-    root: &Path,
-    output_path: &Path,
-    include_hidden: bool,
-) -> std::io::Result<DirectoryTreeExportStats> {
-    if !root.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            tf!(
-                "Pasta inválida ou inexistente: {}",
-                "Invalid or missing folder: {}",
-                root.display()
-            ),
-        ));
-    }
-
-    let mut entries = Vec::new();
-    let mut stats = DirectoryTreeExportStats::default();
-    collect_directory_tree_entries(root, include_hidden, &mut entries, &mut stats);
-
-    let file = File::create(output_path)?;
-    let mut writer = BufWriter::new(file);
-
-    writeln!(writer, "{}", tf!("Pasta: {}", "Folder: {}", root.display()))?;
-    let mut summary = tf!(
-        "Total: {} pasta(s) · {} arquivo(s)",
-        "Total: {} folder(s) · {} file(s)",
-        stats.folders,
-        stats.files
-    );
-    if stats.symlinks > 0 {
-        summary.push_str(&tf!(
-            " · {} link(s) simbólico(s)",
-            " · {} symbolic link(s)",
-            stats.symlinks
-        ));
-    }
-    if stats.errors > 0 {
-        summary.push_str(&tf!(
-            " · {} erro(s) de leitura",
-            " · {} read error(s)",
-            stats.errors
-        ));
-    }
-    writeln!(writer, "{summary}")?;
-    writeln!(
-        writer,
-        "--------------------------------------------------------------------------------"
-    )?;
-
-    for (kind, path) in &entries {
-        let tag = match kind {
-            TreeEntryKind::Folder => t!("[PASTA]  ", "[FOLDER] "),
-            TreeEntryKind::File => t!("[ARQUIVO]", "[FILE]   "),
-            TreeEntryKind::Symlink => "[LINK]   ",
-        };
-        writeln!(writer, "{tag} {}", path.display())?;
-    }
-
-    writer.flush()?;
-    Ok(stats)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn reaching_the_limit_releases_content_readers_and_scanners() {

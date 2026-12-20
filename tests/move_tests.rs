@@ -1,10 +1,23 @@
-use gt_files::file_operations::{CopyConflictMode, FileOperationService};
-use gt_files::operation_progress::CancelToken;
+use gt_files::app::file_operations::{CopyConflictMode, FileOperationService};
+use gt_files::core::operation_progress::CancelToken;
 use std::fs;
 use tempfile::TempDir;
 
-fn mv(paths: &[std::path::PathBuf], dest: &std::path::Path, mode: CopyConflictMode) -> gt_files::operation_progress::OperationResult {
-    FileOperationService::move_items(paths, dest, 4, 4, CancelToken::new(), 1, mode, None::<fn(_)>)
+fn mv(
+    paths: &[std::path::PathBuf],
+    dest: &std::path::Path,
+    mode: CopyConflictMode,
+) -> gt_files::core::operation_progress::OperationResult {
+    FileOperationService::move_items(
+        paths,
+        dest,
+        4,
+        4,
+        CancelToken::new(),
+        1,
+        mode,
+        None::<fn(_)>,
+    )
 }
 
 #[test]
@@ -17,11 +30,18 @@ fn move_same_filesystem_is_rename_and_keeps_content() {
     let dest = tmp.path().join("destino");
     fs::create_dir(&dest).unwrap();
 
-    let res = mv(&[src.clone(), tmp.path().join("solto.txt")], &dest, CopyConflictMode::Rename);
+    let res = mv(
+        &[src.clone(), tmp.path().join("solto.txt")],
+        &dest,
+        CopyConflictMode::Rename,
+    );
     assert!(res.errors.is_empty(), "{:?}", res.errors);
     assert!(!src.exists());
     assert!(!tmp.path().join("solto.txt").exists());
-    assert_eq!(fs::read(dest.join("origem/sub/a.txt")).unwrap(), b"conteudo");
+    assert_eq!(
+        fs::read(dest.join("origem/sub/a.txt")).unwrap(),
+        b"conteudo"
+    );
     assert!(dest.join("solto.txt").exists());
 }
 
@@ -32,10 +52,18 @@ fn move_conflict_rename_keeps_both() {
     fs::create_dir(&dest).unwrap();
     fs::write(dest.join("nota.txt"), b"antigo").unwrap();
     fs::write(tmp.path().join("nota.txt"), b"novo").unwrap();
-    let res = mv(&[tmp.path().join("nota.txt")], &dest, CopyConflictMode::Rename);
+    let res = mv(
+        &[tmp.path().join("nota.txt")],
+        &dest,
+        CopyConflictMode::Rename,
+    );
     assert!(res.errors.is_empty(), "{:?}", res.errors);
     assert_eq!(fs::read(dest.join("nota.txt")).unwrap(), b"antigo");
-    let names: Vec<_> = fs::read_dir(&dest).unwrap().flatten().map(|e| e.file_name()).collect();
+    let names: Vec<_> = fs::read_dir(&dest)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
     assert_eq!(names.len(), 2);
 }
 
@@ -84,7 +112,11 @@ fn move_into_itself_or_same_folder_is_refused() {
 #[test]
 fn move_replace_keeps_both_same_named_items() {
     let tmp = TempDir::new().unwrap();
-    let (a, b, dest) = (tmp.path().join("a"), tmp.path().join("b"), tmp.path().join("destino"));
+    let (a, b, dest) = (
+        tmp.path().join("a"),
+        tmp.path().join("b"),
+        tmp.path().join("destino"),
+    );
     for dir in [&a, &b, &dest] {
         fs::create_dir(dir).unwrap();
     }
@@ -93,7 +125,11 @@ fn move_replace_keeps_both_same_named_items() {
     fs::write(a.join("y.txt"), b"novo").unwrap();
     fs::write(dest.join("y.txt"), b"antigo").unwrap();
 
-    let res = mv(&[a.join("x.txt"), b.join("x.txt"), a.join("y.txt")], &dest, CopyConflictMode::Replace);
+    let res = mv(
+        &[a.join("x.txt"), b.join("x.txt"), a.join("y.txt")],
+        &dest,
+        CopyConflictMode::Replace,
+    );
     assert!(res.errors.is_empty(), "{:?}", res.errors);
     assert_eq!(fs::read(dest.join("x.txt")).unwrap(), b"de a");
     assert_eq!(fs::read(dest.join("x (2).txt")).unwrap(), b"de b");
@@ -103,7 +139,7 @@ fn move_replace_keeps_both_same_named_items() {
 
 #[test]
 fn move_mixed_sizes_cancels_before_publication_then_completes_the_inventory() {
-    use gt_files::operation_progress::{OperationPhase, OperationProgress};
+    use gt_files::core::operation_progress::{OperationPhase, OperationProgress};
 
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("in");

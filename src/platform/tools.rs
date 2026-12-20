@@ -33,64 +33,61 @@ pub fn configure_background_command(cmd: &mut Command) {
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
-#[cfg(windows)]
-pub fn find_7zip_executable() -> io::Result<PathBuf> {
-    let candidates = ["7z.exe", "7za.exe"];
-    let mut search_dirs: Vec<PathBuf> = env::var_os("PATH")
-        .map(|p| env::split_paths(&p).collect())
-        .unwrap_or_default();
-
-    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-        if let Some(pf) = env::var_os(var) {
-            let dir = PathBuf::from(pf).join("7-Zip");
-            if !search_dirs.contains(&dir) {
-                search_dirs.push(dir);
-            }
-        }
-    }
-
-    for name in candidates {
-        for dir in &search_dirs {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-    }
-
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        t!(
-            "7-Zip não encontrado. Instale o 7-Zip para Windows (7z.exe) e tente novamente.",
-            "7-Zip not found. Install 7-Zip for Windows (7z.exe) and try again."
-        ),
-    ))
+#[cfg(target_os = "linux")]
+pub(crate) fn has_command(name: &str) -> bool {
+    find_executable(&[name]).is_some()
 }
 
-#[cfg(unix)]
-fn find_executable(candidates: &[&str]) -> Option<PathBuf> {
-    // O Finder costuma iniciar o aplicativo sem os prefixos Homebrew no PATH.
-    #[cfg(target_os = "macos")]
-    let fallback = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
-    #[cfg(not(target_os = "macos"))]
-    let fallback = ["/usr/bin", "/usr/local/bin", "/bin"];
+/// Só usa diretórios absolutos. A ordem dos candidatos tem precedência sobre o PATH.
+pub(super) fn find_executable(candidates: &[&str]) -> Option<PathBuf> {
     let paths = env::var_os("PATH").unwrap_or_default();
-    let dirs = env::split_paths(&paths)
+    let mut dirs: Vec<_> = env::split_paths(&paths)
         .filter(|p| p.is_absolute())
-        .chain(fallback.map(PathBuf::from))
-        .collect::<Vec<_>>();
-    for name in candidates {
-        for dir in &dirs {
-            let file = dir.join(name);
-            if file
-                .metadata()
-                .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
-            {
-                return Some(file);
-            }
-        }
+        .collect();
+    #[cfg(target_os = "macos")]
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    #[cfg(target_os = "linux")]
+    dirs.extend(["/usr/bin", "/usr/local/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
+    #[cfg(windows)]
+    if candidates.contains(&"7z.exe") {
+        dirs.extend(
+            ["ProgramFiles", "ProgramFiles(x86)"]
+                .into_iter()
+                .filter_map(env::var_os)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join("7-Zip")),
+        );
     }
-    None
+    candidates
+        .iter()
+        .flat_map(|name| dirs.iter().map(move |d| d.join(name)))
+        .find(|path| executable_file(path))
+}
+
+pub(super) fn executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
+    }
+    #[cfg(windows)]
+    {
+        path.is_file()
+    }
+}
+
+#[cfg(windows)]
+pub fn find_7zip_executable() -> io::Result<PathBuf> {
+    find_executable(&["7z.exe", "7za.exe"]).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            t!(
+                "7-Zip não encontrado. Instale o 7-Zip para Windows (7z.exe) e tente novamente.",
+                "7-Zip not found. Install 7-Zip for Windows (7z.exe) and try again."
+            ),
+        )
+    })
 }
 
 #[cfg(unix)]
@@ -133,12 +130,18 @@ pub fn extract_pdf_text(
     if cancel.is_cancelled() {
         return Err(PdfExtractError::Cancelled);
     }
-    #[cfg(target_os = "macos")]
-    let executable = find_executable(&["pdftotext"]).ok_or_else(missing_pdftotext)?;
-    #[cfg(target_os = "linux")]
-    let executable = "pdftotext";
-    #[cfg(windows)]
-    let executable = "pdftotext.exe";
+    static PDFTOTEXT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let executable = if let Some(path) = PDFTOTEXT.get() {
+        path
+    } else {
+        let name = if cfg!(windows) {
+            "pdftotext.exe"
+        } else {
+            "pdftotext"
+        };
+        let path = find_executable(&[name]).ok_or_else(missing_pdftotext)?;
+        PDFTOTEXT.get_or_init(|| path)
+    };
     let mut cmd = Command::new(executable);
     configure_background_command(&mut cmd);
     let mut child = match cmd
@@ -230,13 +233,17 @@ pub fn find_rclone() -> io::Result<PathBuf> {
     #[cfg(unix)]
     let found = find_executable(&["rclone"]).or_else(|| {
         let path = crate::platform::paths::home_dir().join(".local/bin/rclone");
-        path.metadata().ok().filter(|m| m.is_file() && m.mode() & 0o111 != 0).map(|_| path)
+        executable_file(&path).then_some(path)
     });
     #[cfg(windows)]
-    let found = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("rclone.exe"))
-        .find(|file| file.is_file());
-    found.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound,
-        t!("Instale o rclone e clique em Atualizar conexões.", "Install rclone and click Refresh connections.")))
+    let found = find_executable(&["rclone.exe"]);
+    found.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            t!(
+                "Instale o rclone e clique em Atualizar conexões.",
+                "Install rclone and click Refresh connections."
+            ),
+        )
+    })
 }

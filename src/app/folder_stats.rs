@@ -192,28 +192,69 @@ impl FolderStatisticsService {
                 stats.add_file(&meta);
             }
         }
-        walk_roots(
+        #[derive(Default)]
+        struct LocalCounts {
+            files: u64,
+            folders: u64,
+            bytes: u64,
+            links: u64,
+            pending: u32,
+        }
+        impl LocalCounts {
+            fn flush(&mut self, stats: &Counters) {
+                if self.files > 0 {
+                    stats.files.fetch_add(self.files, Ordering::Relaxed);
+                    self.files = 0;
+                }
+                if self.folders > 0 {
+                    stats.folders.fetch_add(self.folders, Ordering::Relaxed);
+                    self.folders = 0;
+                }
+                if self.bytes > 0 {
+                    stats.bytes.fetch_add(self.bytes, Ordering::Relaxed);
+                    self.bytes = 0;
+                }
+                if self.links > 0 {
+                    stats.links.fetch_add(self.links, Ordering::Relaxed);
+                    self.links = 0;
+                }
+                self.pending = 0;
+            }
+        }
+
+        let leftovers = walk_roots(
             dirs,
             job.budget(workers),
             true,
             &cancel,
             |dir| stats.enter(dir),
-            |entry, _: &mut ()| {
+            |entry, local: &mut LocalCounts| {
+                let mut decision = WalkDecision::Skip;
                 if entry.file_type.is_symlink() {
-                    stats.links.fetch_add(1, Ordering::Relaxed);
+                    local.links += 1;
                 } else if entry.file_type.is_dir() {
-                    stats.folders.fetch_add(1, Ordering::Relaxed);
-                    return WalkDecision::Descend;
+                    local.folders += 1;
+                    decision = WalkDecision::Descend;
                 } else {
                     match entry.entry.metadata() {
-                        Ok(meta) => stats.add_file(&meta),
+                        Ok(meta) => {
+                            local.files += 1;
+                            local.bytes += meta.len();
+                        }
                         Err(err) => stats.errors.record(&entry.path(), err),
                     }
                 }
-                WalkDecision::Skip
+                local.pending += 1;
+                if local.pending >= 64 {
+                    local.flush(&stats);
+                }
+                decision
             },
             |path, err| stats.errors.record(path, err),
         );
+        for mut local in leftovers {
+            local.flush(&stats);
+        }
 
         drop(reporter);
         let result = snapshot(if cancel.is_cancelled() {

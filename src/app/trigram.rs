@@ -5,7 +5,6 @@ use crate::app::content_reader::{ResolvedEncoding, detect_encoding};
 use std::{
     collections::HashMap,
     fs::{self, File, Metadata, OpenOptions},
-    hash::{Hash, Hasher},
     io::{self, Read, Seek, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -20,7 +19,21 @@ const LIMIT: usize = 150_000;
 const SEGMENTS: usize = 12;
 type Key = [u64; 5];
 type Row = [u64; BINS / 64];
-type PendingRows = Mutex<Vec<(Key, Box<Row>)>>;
+type Rows = Vec<(Key, Row)>;
+
+/// Cada scanner usa um buffer e agrupa as atualizações antes de entregá-las ao índice.
+#[derive(Default)]
+pub(super) struct Scratch {
+    data: Vec<u8>,
+    rows: Rows,
+}
+
+pub(super) enum Probe {
+    Skip,
+    Read,
+    Buffered(Box<[u8]>),
+}
+
 fn key(m: &Metadata) -> Key {
     [
         m.dev(),
@@ -43,13 +56,13 @@ pub struct Index {
     base: PathBuf,
     columns: Vec<usize>,
     candidates: HashMap<Key, bool>,
-    updates: Vec<PendingRows>,
+    updates: Mutex<Vec<Rows>>,
     remaining: AtomicUsize,
     segment: usize,
     compact: bool,
 }
 impl Index {
-    pub fn open(root: &Path, text: &str, workers: usize) -> Option<Self> {
+    pub fn open(root: &Path, text: &str) -> Option<Self> {
         if !text.is_ascii() || text.len() < 3 {
             return None;
         }
@@ -75,16 +88,17 @@ impl Index {
         {
             return None;
         }
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        root.hash(&mut hash);
-        Some(Self::load(
-            dir.join(format!("{:016x}", hash.finish())),
-            text,
-            workers,
-        ))
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
+        let mut hex = String::with_capacity(16);
+        for b in &digest[..8] {
+            use std::fmt::Write;
+            let _ = write!(hex, "{b:02x}");
+        }
+        Some(Self::load(dir.join(hex), text))
     }
 
-    fn load(base: PathBuf, text: &str, workers: usize) -> Self {
+    fn load(base: PathBuf, text: &str) -> Self {
         let mut columns: Vec<_> = text.as_bytes().windows(3).take(64).map(bin).collect();
         columns.sort_unstable();
         columns.dedup();
@@ -111,37 +125,39 @@ impl Index {
             columns,
             remaining: AtomicUsize::new(LIMIT.saturating_sub(candidates.len())),
             candidates,
-            updates: (0..workers).map(|_| Mutex::default()).collect(),
+            updates: Mutex::default(),
             segment,
             compact,
         }
     }
 
-    pub fn possible(&self, path: &Path, meta: &Metadata, worker: usize) -> bool {
+    pub(super) fn probe(&self, path: &Path, meta: &Metadata, scratch: &mut Scratch) -> Probe {
         if meta.len() == 0 || meta.len() > 1024 * 1024 {
-            return true;
+            return Probe::Read;
         }
         let id = key(meta);
         if let Some(hit) = self.candidates.get(&id) {
-            return *hit;
+            return if *hit { Probe::Read } else { Probe::Skip };
         }
         if self.remaining.load(Ordering::Relaxed) == 0 {
-            return true;
+            return Probe::Read;
         }
         let Ok(file) = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)
         else {
-            return true;
+            return Probe::Read;
         };
+        // A identidade precisa continuar a mesma entre a listagem, a abertura e o fim da leitura.
         if !file.metadata().is_ok_and(|m| m.is_file() && key(&m) == id) {
-            return true;
+            return Probe::Read;
         }
-        let mut data = Vec::with_capacity(meta.len() as usize);
-        if (&file).take(meta.len() + 1).read_to_end(&mut data).ok() != Some(meta.len() as usize)
+        let data = &mut scratch.data;
+        data.resize(meta.len() as usize, 0);
+        if (&file).read_exact(data).is_err()
             || !file.metadata().is_ok_and(|m| key(&m) == id)
-            || data.contains(&0)
+            || memchr::memchr(0, data).is_some()
             || !matches!(
                 detect_encoding(&data[..data.len().min(65536)]),
                 Ok((
@@ -150,16 +166,16 @@ impl Index {
                 ))
             )
         {
-            return true;
+            return Probe::Read;
         }
         if self
             .remaining
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .is_err()
         {
-            return true;
+            return Probe::Buffered(std::mem::take(data).into_boxed_slice());
         }
-        let mut row = Box::new([0; BINS / 64]);
+        let mut row = [0; BINS / 64];
         for v in data.windows(3) {
             let b = bin(v);
             row[b / 64] |= 1u64 << (b % 64);
@@ -168,16 +184,32 @@ impl Index {
             .columns
             .iter()
             .all(|&b| row[b / 64] & (1u64 << (b % 64)) != 0);
-        self.updates[worker].lock().unwrap().push((id, row));
-        hit
+        if scratch.rows.is_empty() {
+            scratch.rows.reserve_exact(128);
+        }
+        scratch.rows.push((id, row));
+        if scratch.rows.len() == 128 {
+            self.submit(scratch);
+        }
+        if hit {
+            Probe::Buffered(std::mem::take(&mut scratch.data).into_boxed_slice())
+        } else {
+            Probe::Skip
+        }
     }
 
-    pub fn save(self, cancel: &crate::operation_progress::CancelToken) -> io::Result<()> {
-        let items: Vec<_> = self
-            .updates
-            .into_iter()
-            .flat_map(|v| v.into_inner().unwrap())
-            .collect();
+    pub(super) fn submit(&self, scratch: &mut Scratch) {
+        if !scratch.rows.is_empty() {
+            self.updates
+                .lock()
+                .unwrap()
+                .push(std::mem::take(&mut scratch.rows));
+        }
+    }
+
+    pub fn save(self, cancel: &crate::core::operation_progress::CancelToken) -> io::Result<()> {
+        let blocks = self.updates.into_inner().unwrap();
+        let items: Vec<_> = blocks.iter().flatten().collect();
         if items.is_empty() {
             return Ok(());
         }
@@ -244,15 +276,15 @@ fn write_checked(w: &mut impl Write, data: &[u8]) -> io::Result<()> {
     w.write_all(&crc32fast::hash(data).to_le_bytes())?;
     w.write_all(data)
 }
-fn checked(r: &mut File, n: usize) -> io::Result<Vec<u8>> {
+fn checked_into(r: &mut File, buf: &mut Vec<u8>, n: usize) -> io::Result<()> {
     let mut expected = [0; 4];
     r.read_exact(&mut expected)?;
-    let mut data = vec![0; n];
-    r.read_exact(&mut data)?;
-    if crc32fast::hash(&data).to_le_bytes() != expected {
+    buf.resize(n, 0);
+    r.read_exact(buf)?;
+    if crc32fast::hash(buf).to_le_bytes() != expected {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(data)
+    Ok(())
 }
 fn read_segment(f: &mut File, columns: &[usize], map: &mut HashMap<Key, bool>) -> io::Result<()> {
     let mut count = [0; 8];
@@ -261,13 +293,16 @@ fn read_segment(f: &mut File, columns: &[usize], map: &mut HashMap<Key, bool>) -
     if n == 0 || n > LIMIT.saturating_sub(map.len()) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let keys = checked(f, n * 40)?;
+    let mut keys = Vec::new();
+    checked_into(f, &mut keys, n * 40)?;
     let start = f.stream_position()?;
     let len = n.div_ceil(8);
     let mut mask = vec![255u8; len];
+    let mut col_buf = Vec::with_capacity(len);
     for &c in columns {
         f.seek(io::SeekFrom::Start(start + (c * (len + 4)) as u64))?;
-        for (v, b) in mask.iter_mut().zip(checked(f, len)?) {
+        checked_into(f, &mut col_buf, len)?;
+        for (v, &b) in mask.iter_mut().zip(&col_buf) {
             *v &= b
         }
     }
@@ -282,7 +317,7 @@ fn read_segment(f: &mut File, columns: &[usize], map: &mut HashMap<Key, bool>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operation_progress::CancelToken;
+    use crate::core::operation_progress::CancelToken;
     #[test]
     fn validates_identity_and_handles_corruption() {
         let dir = tempfile::tempdir().unwrap();
@@ -290,22 +325,36 @@ mod tests {
         let path = dir.path().join("unit.p");
         fs::write(&path, "old text").unwrap();
         let meta = path.metadata().unwrap();
-        let idx = Index::load(base.clone(), "needle", 1);
-        assert!(!idx.possible(&path, &meta, 0));
+        let mut scratch = Scratch::default();
+        let idx = Index::load(base.clone(), "needle");
+        assert!(matches!(idx.probe(&path, &meta, &mut scratch), Probe::Skip));
+        idx.submit(&mut scratch);
         idx.save(&CancelToken::new()).unwrap();
-        let idx = Index::load(base.clone(), "needle", 1);
+        let idx = Index::load(base.clone(), "needle");
         assert_eq!(idx.candidates.len(), 1);
-        assert!(!idx.possible(&path, &meta, 0));
+        assert!(matches!(idx.probe(&path, &meta, &mut scratch), Probe::Skip));
         fs::write(&path, "new Needle").unwrap();
-        assert!(idx.possible(&path, &path.metadata().unwrap(), 0));
+        assert!(
+            matches!(idx.probe(&path, &path.metadata().unwrap(), &mut scratch), Probe::Buffered(bytes) if &*bytes == b"new Needle")
+        );
+        idx.submit(&mut scratch);
         idx.save(&CancelToken::new()).unwrap();
-        let idx = Index::load(base.clone(), "needle", 1);
-        assert!(idx.possible(&path, &path.metadata().unwrap(), 0));
+        let idx = Index::load(base.clone(), "needle");
+        assert!(matches!(
+            idx.probe(&path, &path.metadata().unwrap(), &mut scratch),
+            Probe::Read
+        ));
         fs::write(base.with_extension("0"), b"bad index").unwrap();
-        let idx = Index::load(base, "needle", 1);
+        let idx = Index::load(base, "needle");
         assert!(idx.candidates.is_empty());
-        assert!(idx.possible(&path, &path.metadata().unwrap(), 0));
+        assert!(matches!(
+            idx.probe(&path, &path.metadata().unwrap(), &mut scratch),
+            Probe::Buffered(_)
+        ));
         fs::write(&path, [0xff, 0xfe, b'n', 0]).unwrap();
-        assert!(idx.possible(&path, &path.metadata().unwrap(), 0));
+        assert!(matches!(
+            idx.probe(&path, &path.metadata().unwrap(), &mut scratch),
+            Probe::Read
+        ));
     }
 }

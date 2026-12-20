@@ -18,18 +18,6 @@ pub enum ThemeMode {
     Dark,
 }
 
-impl ThemeMode {
-    pub const ALL: &'static [ThemeMode] = &[ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeMode::System => t!("Tema do sistema", "System theme"),
-            ThemeMode::Light => t!("Claro (GT Clássico)", "Light (GT Classic)"),
-            ThemeMode::Dark => t!("Escuro", "Dark"),
-        }
-    }
-}
-
 /// Idioma da interface. `System` segue o idioma do sistema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Language {
@@ -63,9 +51,9 @@ pub struct ExplorerSettings {
     pub favorites: Vec<String>,
     #[serde(default)]
     pub network_bookmarks: Vec<NetworkBookmark>,
-    #[serde(default = "default_scanners")]
+    #[serde(default = "default_scanners", skip_serializing)]
     pub scanners: usize,
-    #[serde(default = "default_workers")]
+    #[serde(default = "default_workers", skip_serializing)]
     pub workers: usize,
     #[serde(default = "default_scanners")]
     pub copy_scanners: usize,
@@ -79,7 +67,8 @@ pub struct ExplorerSettings {
     pub delete_workers: usize,
     #[serde(default = "default_refresh")]
     pub refresh_interval_seconds: u64,
-    #[serde(default = "default_true")]
+    /// Só vale para a sessão atual. Toda nova sessão começa com busca recursiva.
+    #[serde(skip, default = "default_true")]
     pub search_subfolders: bool,
     /// Mostra o painel de detalhes do item selecionado (à direita da lista).
     #[serde(default = "default_true")]
@@ -109,9 +98,6 @@ pub struct ExplorerSettings {
     pub window_x: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_y: Option<i32>,
-    /// Lugares ocultos na barra lateral (caminhos; "/" = Sistema de arquivos).
-    #[serde(default)]
-    pub hidden_places: Vec<String>,
     /// Seções recolhidas da barra lateral ("lugares", "favoritos", "unidades", "rede").
     #[serde(default)]
     pub collapsed_sections: Vec<String>,
@@ -155,14 +141,14 @@ pub enum ConfigLocation {
 }
 
 impl ConfigLocation {
-    pub const ALL: &'static [ConfigLocation] =
-        &[ConfigLocation::AppFolder, ConfigLocation::WorkingDir, ConfigLocation::Manual];
-
     pub fn label(self) -> &'static str {
         match self {
             ConfigLocation::AppFolder if cfg!(target_os = "macos") => "Application Support",
             ConfigLocation::AppFolder => t!("Pasta do aplicativo", "Application folder"),
-            ConfigLocation::WorkingDir => t!("Pasta corrente (de onde foi iniciado)", "Working folder (where it was started from)"),
+            ConfigLocation::WorkingDir => t!(
+                "Pasta corrente (de onde foi iniciado)",
+                "Working folder (where it was started from)"
+            ),
             ConfigLocation::Manual => t!("Pasta informada manualmente", "Manually entered folder"),
         }
     }
@@ -172,11 +158,23 @@ impl ConfigLocation {
 /// terminal na pasta; com comando = abre o terminal, executa e deixa a saída à vista.
 pub const TERMINAL_MENU: &[(&str, &str, Option<&str>)] = &[
     ("terminal", "Abrir no terminal", None),
-    ("build_release", "cargo build --release", Some("cargo build --release")),
+    (
+        "build_release",
+        "cargo build --release",
+        Some("cargo build --release"),
+    ),
     ("clean", "cargo clean", Some("cargo clean")),
-    ("clean_build_release", "cargo clean + build --release", Some("cargo clean && cargo build --release")),
+    (
+        "clean_build_release",
+        "cargo clean + build --release",
+        Some("cargo clean && cargo build --release"),
+    ),
     ("build", "cargo build", Some("cargo build")),
-    ("run_release", "cargo run --release", Some("cargo run --release")),
+    (
+        "run_release",
+        "cargo run --release",
+        Some("cargo run --release"),
+    ),
     ("run", "cargo run", Some("cargo run")),
     ("check", "cargo check", Some("cargo check")),
     ("test", "cargo test", Some("cargo test")),
@@ -186,12 +184,20 @@ pub const TERMINAL_MENU: &[(&str, &str, Option<&str>)] = &[
 
 /// Rótulo de um item de `TERMINAL_MENU` na língua ativa (os comandos cargo não se traduzem).
 pub fn terminal_menu_label(key: &str, label: &'static str) -> &'static str {
-    if key == "terminal" { t!("Abrir no terminal", "Open in terminal") } else { label }
+    if key == "terminal" {
+        t!("Abrir no terminal", "Open in terminal")
+    } else {
+        label
+    }
 }
 
 /// Por padrão: abrir no terminal, `cargo build --release` e `cargo clean`.
 pub fn default_terminal_menu() -> Vec<String> {
-    vec!["terminal".to_string(), "build_release".to_string(), "clean".to_string()]
+    vec![
+        "terminal".to_string(),
+        "build_release".to_string(),
+        "clean".to_string(),
+    ]
 }
 
 /// Por padrão o grupo "Início" (e "Sistema de arquivos") da árvore iniciam fechados.
@@ -202,9 +208,21 @@ pub fn default_start_closed() -> Vec<String> {
 /// Grupos do painel esquerdo configuráveis (chave, rótulo na língua ativa).
 pub fn sidebar_groups() -> [(&'static str, &'static str); 6] {
     [
-        ("arvore", t!("Árvore de pastas (seção inteira)", "Folder tree (whole section)")),
+        (
+            "arvore",
+            t!(
+                "Árvore de pastas (seção inteira)",
+                "Folder tree (whole section)"
+            ),
+        ),
         ("inicio", t!("Início (na árvore)", "Home (in the tree)")),
-        ("sistema", t!("Sistema de arquivos (na árvore)", "File system (in the tree)")),
+        (
+            "sistema",
+            t!(
+                "Sistema de arquivos (na árvore)",
+                "File system (in the tree)"
+            ),
+        ),
         ("favoritos", t!("Favoritos", "Favorites")),
         ("unidades", t!("Este computador", "This computer")),
         ("rede", t!("Rede", "Network")),
@@ -270,7 +288,6 @@ impl Default for ExplorerSettings {
             window_maximized: false,
             window_x: None,
             window_y: None,
-            hidden_places: Vec::new(),
             collapsed_sections: Vec::new(),
             last_tabs: Vec::new(),
             last_active_tab: 0,
@@ -290,7 +307,6 @@ impl ExplorerSettings {
             .ok()
             .and_then(|raw| serde_json::from_str::<ExplorerSettings>(&raw).ok())
             .unwrap_or_default();
-        settings.search_subfolders = true;
         settings.normalize();
         settings
     }

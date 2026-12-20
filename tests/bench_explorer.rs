@@ -1,8 +1,8 @@
 //! CARGO_TARGET_DIR=target/bench GT_NO_BUMP=1 cargo test --locked --release --no-default-features --test bench_explorer -- --ignored --nocapture
 use gt_files::{
-    matcher::FileSearchMatcher,
-    models::{ExplorerItem, SortColumn, sort_indices},
-    search_results::ResultRows,
+    core::matcher::FileSearchMatcher,
+    core::models::{ExplorerItem, SortColumn, sort_indices},
+    core::search_results::ResultRows,
 };
 use std::{hint::black_box, time::Instant};
 
@@ -25,7 +25,7 @@ fn explorer() {
         .map(|i| std::path::PathBuf::from(format!("/data/projetos/fontes/arquivo-{i:04}.p")))
         .collect();
     measure("normalize_roots", || {
-        gt_files::paths::normalize_roots(&roots).len()
+        gt_files::core::paths::normalize_roots(&roots).len()
     });
     const N: usize = 100_000;
     let items: Vec<_> = (0..N)
@@ -71,7 +71,7 @@ fn explorer() {
 #[test]
 #[ignore]
 fn decoding() {
-    use gt_files::content_reader::{ResolvedEncoding, StrictStreamDecoder};
+    use gt_files::app::content_reader::{ResolvedEncoding, StrictStreamDecoder};
     let text = "Texto para busca com ação e emoji 😀, acentuação e U+FFFF.\r\n".repeat(16_384);
     for (encoding, bytes) in [
         (ResolvedEncoding::Utf8, text.as_bytes().to_owned()),

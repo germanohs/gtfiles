@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
@@ -80,6 +81,9 @@ impl OperationProgress {
 pub struct OperationResult {
     pub processed: u64,
     pub bytes: u64,
+    /// Pares (origem, destino) das raízes criadas pela operação, com os nomes finais.
+    /// Não inclui substituições, mesclas nem movimentos que mantiveram a origem.
+    pub created: Vec<(PathBuf, PathBuf)>,
     pub cancelled: bool,
     pub errors: Vec<String>,
     pub final_progress: OperationProgress,
@@ -107,6 +111,7 @@ pub struct OperationMetrics {
     in_flight_bytes: AtomicI64,
     io_bytes: AtomicU64,
     errors: AtomicU64,
+    sample_path: AtomicBool,
     current_file: Mutex<String>,
     sampling: Mutex<SamplingState>,
 }
@@ -125,6 +130,7 @@ impl OperationMetrics {
             in_flight_bytes: AtomicI64::new(0),
             io_bytes: AtomicU64::new(0),
             errors: AtomicU64::new(0),
+            sample_path: AtomicBool::new(true),
             current_file: Mutex::new(String::new()),
             sampling: Mutex::new(SamplingState {
                 phase: OperationPhase::Scanning,
@@ -138,15 +144,31 @@ impl OperationMetrics {
         }
     }
 
-    pub fn found_file(&self, bytes: u64, path: &str) {
-        self.files.fetch_add(1, Ordering::Relaxed);
+    pub fn found_file(&self, bytes: u64, path: impl AsRef<Path>) {
+        let n = self.files.fetch_add(1, Ordering::Relaxed);
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
-        self.try_set_current(path);
+        if n & 63 == 0 && !path.as_ref().as_os_str().is_empty() {
+            self.current_path(path.as_ref());
+        }
     }
 
-    pub fn found_directory(&self, path: &str) {
-        self.directories.fetch_add(1, Ordering::Relaxed);
-        self.try_set_current(path);
+    pub fn found_directory(&self, path: impl AsRef<Path>) {
+        let n = self.directories.fetch_add(1, Ordering::Relaxed);
+        if n & 31 == 0 && !path.as_ref().as_os_str().is_empty() {
+            self.current_path(path.as_ref());
+        }
+    }
+
+    pub fn add_found_totals(&self, files: u64, directories: u64, bytes: u64) {
+        if files > 0 {
+            self.files.fetch_add(files, Ordering::Relaxed);
+        }
+        if directories > 0 {
+            self.directories.fetch_add(directories, Ordering::Relaxed);
+        }
+        if bytes > 0 {
+            self.bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
     }
 
     pub fn error(&self) {
@@ -155,6 +177,16 @@ impl OperationMetrics {
 
     pub fn current(&self, path: &str) {
         self.try_set_current(path);
+    }
+
+    /// O painel lê um nome a cada atualização. Só o primeiro worker do intervalo
+    /// converte o caminho e tenta atualizar a string compartilhada.
+    pub(crate) fn current_path(&self, path: &Path) {
+        if self.sample_path.load(Ordering::Relaxed)
+            && self.sample_path.swap(false, Ordering::Relaxed)
+        {
+            self.try_set_current(&path.to_string_lossy());
+        }
     }
 
     fn try_set_current(&self, path: &str) {
@@ -191,14 +223,19 @@ impl OperationMetrics {
         self.completed_directories.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub fn complete_deleted_file(&self, bytes: u64, path: &str) {
-        self.complete_file(bytes, true);
-        self.try_set_current(path);
+    pub fn complete_deleted_file(&self, bytes: u64, path: impl AsRef<Path>) {
+        let n = self.completed_files.fetch_add(1, Ordering::Relaxed);
+        self.completed_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.io_bytes.fetch_add(bytes, Ordering::Relaxed);
+        if n & 63 == 0 && !path.as_ref().as_os_str().is_empty() {
+            self.current_path(path.as_ref());
+        }
     }
 
     pub fn set_phase(&self, phase: OperationPhase) {
         let mut st = self.sampling.lock().unwrap();
         st.phase = phase;
+        self.sample_path.store(true, Ordering::Relaxed);
         if matches!(phase, OperationPhase::Copying | OperationPhase::Deleting) {
             let now = Instant::now();
             st.executing = true;
@@ -258,6 +295,7 @@ impl OperationMetrics {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default();
+        self.sample_path.store(true, Ordering::Relaxed);
         let in_flight = self.in_flight_bytes.load(Ordering::Relaxed).max(0) as u64;
 
         OperationProgress {
@@ -385,5 +423,25 @@ impl CancelToken {
 
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn records_one_copy_path_per_snapshot_and_phase() {
+        let metrics = OperationMetrics::new();
+        metrics.current_path(Path::new("first"));
+        metrics.current_path(Path::new("second"));
+        assert_eq!(metrics.snapshot().current_file, "first");
+        metrics.current_path(Path::new("third"));
+        assert_eq!(metrics.snapshot().current_file, "third");
+        metrics.current_path(Path::new("scanning"));
+        metrics.set_phase(OperationPhase::Copying);
+        metrics.current_path(Path::new("copying"));
+        assert_eq!(metrics.snapshot().current_file, "copying");
     }
 }

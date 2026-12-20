@@ -1,8 +1,7 @@
 use crate::i18n::Lang;
-use crate::platform::types::{InstalledApp, MountedVolume};
+use crate::platform::tools::configure_background_command;
+use crate::platform::types::InstalledApp;
 use crate::platform::windows::fs_ops::to_wide_null;
-use crate::platform::windows::storage::list_storage_volumes;
-use crate::platform::windows::tools::configure_background_command;
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
@@ -14,21 +13,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 pub fn system_language() -> Lang {
     // SAFETY: função sem argumentos. A língua fica nos 10 bits baixos (0x16 = português).
     let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-    if id & 0x3ff == 0x16 { Lang::Pt } else { Lang::En }
-}
-
-pub fn list_mounted_volumes() -> Vec<MountedVolume> {
-    list_storage_volumes()
-        .into_iter()
-        .filter_map(|v| {
-            let mp = v.mount_point?;
-            Some(MountedVolume {
-                name: v.display_name,
-                mount_point: mp,
-                fs_type: v.fs_type,
-            })
-        })
-        .collect()
+    if id & 0x3ff == 0x16 {
+        Lang::Pt
+    } else {
+        Lang::En
+    }
 }
 
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
@@ -46,7 +35,8 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     };
     if (rc as isize) <= 32 {
         return Err(io::Error::other(tf!(
-            "Falha ao abrir arquivo com o aplicativo padrão do Windows (código {}).", "Failed to open the file with the default Windows application (code {}).",
+            "Falha ao abrir arquivo com o aplicativo padrão do Windows (código {}).",
+            "Failed to open the file with the default Windows application (code {}).",
             rc as isize
         )));
     }
@@ -73,13 +63,6 @@ pub fn list_apps_for_file(_file_path: &Path) -> Vec<InstalledApp> {
 pub fn launch_app_with_file(_app: &InstalledApp, file_path: &Path) -> io::Result<()> {
     open_with_default_app(file_path)
 }
-
-pub fn query_window_position() -> Option<(i32, i32)> {
-    // Win32 frontends query and restore exact window bounds natively.
-    None
-}
-
-pub fn restore_window_position(_x: i32, _y: i32) {}
 
 /// Abre um terminal na pasta: o Windows Terminal, se estiver instalado; senão o PowerShell.
 pub fn open_terminal(dir: &Path) -> Result<(), String> {
@@ -118,5 +101,10 @@ fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
         .map(drop)
-        .map_err(|err| tf!("Não foi possível abrir o terminal: {err}", "Could not open the terminal: {err}"))
+        .map_err(|err| {
+            tf!(
+                "Não foi possível abrir o terminal: {err}",
+                "Could not open the terminal: {err}"
+            )
+        })
 }

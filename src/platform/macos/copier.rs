@@ -1,7 +1,7 @@
 //! Cópia no macOS. O APFS pode clonar os blocos sem copiar os dados. Nos demais
 //! volumes a transferência usa um buffer por worker e confere o cancelamento por bloco.
 //! Um temporário na própria pasta só recebe o nome final depois da segunda validação.
-pub use crate::platform::unix_copier::*;
+pub(crate) use crate::platform::unix_copier::*;
 
 use crate::core::file_snapshot::FileSnapshot;
 use crate::core::operation_progress::CancelToken;

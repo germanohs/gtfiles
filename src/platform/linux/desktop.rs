@@ -1,9 +1,9 @@
-use crate::i18n::{from_locale, Lang};
-use crate::platform::types::{InstalledApp, MountedVolume};
+use crate::i18n::{Lang, from_locale};
+use crate::platform::tools::{executable_file, find_executable};
+use crate::platform::types::InstalledApp;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -14,32 +14,14 @@ pub fn system_language() -> Lang {
         .iter()
         .filter_map(|key| std::env::var(key).ok())
         .find(|value| !value.is_empty())
-        .map_or(Lang::En, |value| from_locale(value.split(':').next().unwrap_or("")))
-}
-
-pub fn list_mounted_volumes() -> Vec<MountedVolume> {
-    let mut volumes = vec![MountedVolume {
-        name: t!("Sistema de arquivos (/)", "File system (/)").to_string(),
-        mount_point: PathBuf::from("/"),
-        fs_type: "root".to_string(),
-    }];
-    volumes.extend(super::storage::mounted_volumes(
-        false,
-        |_, mount_point, fs_type, label| MountedVolume {
-            name: format!("{label} ({fs_type})"),
-            mount_point,
-            fs_type: fs_type.to_owned(),
-        },
-    ));
-    volumes
+        .map_or(Lang::En, |value| {
+            from_locale(value.split(':').next().unwrap_or(""))
+        })
 }
 
 /// Returns `true` when `path` is an executable native ELF binary or shebang script (not a shared library).
 pub(crate) fn is_native_executable(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() || (meta.permissions().mode() & 0o111) == 0 {
+    if !executable_file(path) {
         return false;
     }
 
@@ -94,9 +76,11 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
 fn spawn_in_own_scope(cmd: &mut Command) -> io::Result<()> {
     let program = Path::new(cmd.get_program());
     let found = if program.components().count() > 1 {
-        program.is_file()
+        executable_file(program)
     } else {
-        std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
+        program
+            .to_str()
+            .is_some_and(|name| find_executable(&[name]).is_some())
     };
     let systemd = std::env::var_os("XDG_RUNTIME_DIR")
         .is_some_and(|d| Path::new(&d).join("systemd/private").exists());
@@ -116,7 +100,11 @@ fn spawn_in_own_scope(cmd: &mut Command) -> io::Result<()> {
             return Ok(());
         }
     }
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
 }
 
 /// Opens the native OS "Open With" dialog when supported (on Linux UI frontends show their own list
@@ -126,8 +114,7 @@ pub fn open_with_system_dialog(path: &Path) -> io::Result<()> {
     open_with_default_app(path)
 }
 
-/// Lists desktop `.desktop` applications available on Linux (UI-agnostic Open With).
-pub fn list_apps_for_file(_file_path: &Path) -> Vec<InstalledApp> {
+fn xdg_application_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![
         crate::platform::linux::paths::xdg_data_home().join("applications"),
         PathBuf::from("/usr/local/share/applications"),
@@ -141,7 +128,26 @@ pub fn list_apps_for_file(_file_path: &Path) -> Vec<InstalledApp> {
             }
         }
     }
+    dirs
+}
 
+/// Lists desktop `.desktop` applications available on Linux (UI-agnostic Open With),
+/// cached briefly to avoid re-scanning and parsing every `.desktop` file on each click.
+pub fn list_apps_for_file(_file_path: &Path) -> Vec<InstalledApp> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    type AppCache = Mutex<Option<(Instant, Vec<InstalledApp>)>>;
+    static CACHE: OnceLock<AppCache> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some((ts, apps)) = guard.as_ref()
+        && ts.elapsed() < Duration::from_secs(60)
+    {
+        return apps.clone();
+    }
+
+    let dirs = xdg_application_dirs();
     let mut seen_ids = HashSet::new();
     let mut apps = Vec::new();
     for dir in dirs {
@@ -151,7 +157,11 @@ pub fn list_apps_for_file(_file_path: &Path) -> Vec<InstalledApp> {
             if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
                 continue;
             }
-            let Some(id) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            let Some(id) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+            else {
                 continue;
             };
             if !seen_ids.insert(id.clone()) {
@@ -166,6 +176,9 @@ pub fn list_apps_for_file(_file_path: &Path) -> Vec<InstalledApp> {
         }
     }
     apps.sort_by(|a, b| crate::core::models::compare_ci(&a.name, &b.name));
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), apps.clone()));
+    }
     apps
 }
 
@@ -218,13 +231,18 @@ pub fn launch_app_with_file(app: &InstalledApp, file_path: &Path) -> io::Result<
     if spawn_in_own_scope(Command::new("gtk-launch").arg(&app.id).arg(file_path)).is_ok() {
         return Ok(());
     }
-    if spawn_in_own_scope(
-        Command::new("gio")
-            .arg("launch")
-            .arg(Path::new("/usr/share/applications").join(&app.id))
-            .arg(file_path),
-    )
-    .is_ok()
+    let desktop_file = xdg_application_dirs()
+        .into_iter()
+        .map(|d| d.join(&app.id))
+        .find(|p| p.is_file());
+    if let Some(desktop_file) = desktop_file
+        && spawn_in_own_scope(
+            Command::new("gio")
+                .arg("launch")
+                .arg(desktop_file)
+                .arg(file_path),
+        )
+        .is_ok()
     {
         return Ok(());
     }
@@ -232,45 +250,13 @@ pub fn launch_app_with_file(app: &InstalledApp, file_path: &Path) -> io::Result<
     if cmd_bin.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            t!("Executável não definido para este aplicativo.", "No executable defined for this application."),
+            t!(
+                "Executável não definido para este aplicativo.",
+                "No executable defined for this application."
+            ),
         ));
     }
     spawn_in_own_scope(Command::new(cmd_bin).arg(file_path))
-}
-
-/// On pure X11 sessions (not Wayland), queries the active window's `(x, y)` coordinates via `xdotool`.
-pub fn query_window_position() -> Option<(i32, i32)> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_none() {
-        return None;
-    }
-    let output = Command::new("xdotool")
-        .args(["getactivewindow", "getwindowgeometry", "--shell"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut x = None;
-    let mut y = None;
-    for line in stdout.lines() {
-        if let Some(val) = line.strip_prefix("X=") {
-            x = val.trim().parse::<i32>().ok();
-        } else if let Some(val) = line.strip_prefix("Y=") {
-            y = val.trim().parse::<i32>().ok();
-        }
-    }
-    x.zip(y)
-}
-
-/// On pure X11 sessions (not Wayland), restores the active window's `(x, y)` coordinates via `xdotool`.
-pub fn restore_window_position(x: i32, y: i32) {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_none() {
-        return;
-    }
-    let _ = Command::new("xdotool")
-        .args(["getactivewindow", "windowmove", &x.to_string(), &y.to_string()])
-        .output();
 }
 
 /// Abre o terminal padrão do desktop na pasta. Ordem: `$TERMINAL`, o terminal escolhido no KDE
@@ -288,11 +274,17 @@ pub fn run_in_terminal(dir: &Path, command: &str) -> Result<(), String> {
 
 fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
     // O comando roda no shell do usuário (PATH do cargo etc.) e, ao terminar, o shell fica aberto.
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "sh".to_string());
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "sh".to_string());
     let script = command.map(|c| format!("{c}; exec {shell}"));
     // Argumentos por terminal: como passar a pasta e como passar um comando a executar.
     let flags = |bin: &str| -> (Option<&'static [&'static str]>, &'static [&'static str]) {
-        let name = Path::new(bin).file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let name = Path::new(bin)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
         match name {
             "konsole" => (Some(&["--workdir"]), &["-e"]),
             "gnome-terminal" | "ptyxis" => (Some(&["--working-directory"]), &["--"]),
@@ -307,7 +299,9 @@ fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
     };
     let spawn = |cmd: &str| -> bool {
         let mut parts = cmd.split_whitespace();
-        let Some(bin) = parts.next() else { return false };
+        let Some(bin) = parts.next() else {
+            return false;
+        };
         let (dir_flag, exec_flag) = flags(bin);
         let mut c = Command::new(bin);
         c.args(parts);
@@ -327,20 +321,37 @@ fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
     }
     if let Some(home) = std::env::var_os("HOME")
         && let Ok(text) = std::fs::read_to_string(Path::new(&home).join(".config/kdeglobals"))
-        && let Some(v) = text.lines().find_map(|l| l.trim().strip_prefix("TerminalApplication="))
+        && let Some(v) = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("TerminalApplication="))
     {
         candidates.push(v.trim().to_string());
     }
     for bin in [
-        "xdg-terminal-exec", "konsole", "gnome-terminal", "kgx", "ptyxis", "kitty", "alacritty", "wezterm", "foot",
-        "xfce4-terminal", "tilix", "terminator", "xterm",
+        "xdg-terminal-exec",
+        "konsole",
+        "gnome-terminal",
+        "kgx",
+        "ptyxis",
+        "kitty",
+        "alacritty",
+        "wezterm",
+        "foot",
+        "xfce4-terminal",
+        "tilix",
+        "terminator",
+        "xterm",
     ] {
         candidates.push(bin.to_string());
     }
     if candidates.iter().any(|cmd| spawn(cmd)) {
         return Ok(());
     }
-    Err(t!("Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).", "No terminal found (install Konsole or set $TERMINAL).").to_string())
+    Err(t!(
+        "Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).",
+        "No terminal found (install Konsole or set $TERMINAL)."
+    )
+    .to_string())
 }
 
 #[cfg(test)]
@@ -391,6 +402,8 @@ mod tests {
     #[test]
     fn own_scope_spawn_fails_for_missing_program() {
         // The terminal and "open with" fallback chains depend on this error.
-        assert!(spawn_in_own_scope(&mut std::process::Command::new("gt-no-such-program-xyz")).is_err());
+        assert!(
+            spawn_in_own_scope(&mut std::process::Command::new("gt-no-such-program-xyz")).is_err()
+        );
     }
 }

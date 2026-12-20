@@ -54,10 +54,16 @@ impl Drag {
     }
 
     pub(super) fn pump(&mut self) -> bool {
-        if self.queue.dispatch_pending(&mut self.state).is_err() {
-            self.state.finish();
+        match self.queue.dispatch_pending(&mut self.state) {
+            Ok(dispatched) => {
+                if dispatched > 0 || self.state.active.is_some() {
+                    let _ = self.conn.flush();
+                }
+            }
+            Err(_) => {
+                self.state.finish();
+            }
         }
-        let _ = self.conn.flush();
         self.state.active.is_some()
     }
 

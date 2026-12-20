@@ -2,7 +2,7 @@ use crate::core::file_snapshot::CopyConflictMode;
 use crate::platform::files::{deletion_paths, transfer_paths};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 pub fn elevation_label() -> &'static str {
     "root / sudo"
@@ -67,7 +67,11 @@ pub fn build_root_delete_args(paths: &[PathBuf]) -> Result<Vec<OsString>, String
 }
 
 /// Executa `pkexec <args>` (sem shell), opcionalmente escrevendo `stdin` no processo.
-pub fn run_pkexec(args: &[OsString], stdin: Option<&[u8]>, op_label: &str) -> Result<(), String> {
+pub(super) fn run_pkexec_output(
+    args: &[OsString],
+    stdin: Option<&[u8]>,
+    op_label: &str,
+) -> Result<Output, String> {
     let output = Command::new("pkexec")
         .args(args)
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -75,11 +79,15 @@ pub fn run_pkexec(args: &[OsString], stdin: Option<&[u8]>, op_label: &str) -> Re
         .stderr(Stdio::piped())
         .spawn()
         .and_then(|mut child| {
-            if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            let sent = if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
                 use std::io::Write;
-                pipe.write_all(data)?;
+                pipe.write_all(data)
+            } else { Ok(()) };
+            let out = child.wait_with_output()?;
+            if out.status.success() {
+                sent?;
             }
-            child.wait_with_output()
+            Ok(out)
         })
         .map_err(|err| {
             tf!(
@@ -87,21 +95,39 @@ pub fn run_pkexec(args: &[OsString], stdin: Option<&[u8]>, op_label: &str) -> Re
             )
         })?;
 
+    if !output.status.success() {
+        let lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        if matches!(output.status.code(), Some(126 | 127))
+            || lower.contains("dismissed")
+            || lower.contains("not authorized")
+        {
+            return Err(t!(
+                "Autenticação administrativa (root/sudo) cancelada pelo usuário.",
+                "Administrative authentication (root/sudo) canceled by the user."
+            )
+            .to_string());
+        }
+    }
+    Ok(output)
+}
+
+pub fn run_pkexec(args: &[OsString], stdin: Option<&[u8]>, op_label: &str) -> Result<(), String> {
+    let output = run_pkexec_output(args, stdin, op_label)?;
     if output.status.success() {
         return Ok(());
     }
-
     let code = output.status.code().unwrap_or(-1);
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    let lower = stderr.to_ascii_lowercase();
-    if code == 126 || code == 127 || lower.contains("dismissed") || lower.contains("not authorized")
-    {
-        return Err(t!("Autenticação administrativa (root/sudo) cancelada pelo usuário.", "Administrative authentication (root/sudo) canceled by the user.").to_string());
-    }
     Err(if stderr.is_empty() {
-        tf!("Falha ao executar {op_label} como root (código {code}).", "Failed to {op_label} as root (code {code}).")
+        tf!(
+            "Falha ao executar {op_label} como root (código {code}).",
+            "Failed to {op_label} as root (code {code})."
+        )
     } else {
-        tf!("Falha ao executar {op_label} como root:\n{stderr}", "Failed to {op_label} as root:\n{stderr}")
+        tf!(
+            "Falha ao executar {op_label} como root:\n{stderr}",
+            "Failed to {op_label} as root:\n{stderr}"
+        )
     })
 }
 

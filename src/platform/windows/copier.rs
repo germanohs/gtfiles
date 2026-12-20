@@ -24,17 +24,17 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use uuid::Uuid;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE,
-    FILE_NO_INTERMEDIATE_BUFFERING, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SEQUENTIAL_ONLY,
+    FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_NO_INTERMEDIATE_BUFFERING,
+    FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SEQUENTIAL_ONLY,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FileStreamInfo, GetDriveTypeW, GetFileInformationByHandleEx, MoveFileExW, DELETE,
-    FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+    DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-    FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO,
-    FILE_TRAVERSE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, ReOpenFile, SYNCHRONIZE,
+    FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_NO_BUFFERING,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_LIST_DIRECTORY,
+    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_STREAM_INFO, FILE_TRAVERSE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FileStreamInfo,
+    GetDriveTypeW, GetFileInformationByHandleEx, MoveFileExW, ReOpenFile, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE};
 
@@ -61,11 +61,15 @@ const COPIED_ATTRIBUTES: u32 = FILE_ATTRIBUTE_READONLY
 const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
 /// Etiquetas de itens cujo conteúdo não está no arquivo: atalho de aplicativo da loja, socket e
 /// os arquivos especiais do WSL (FIFO e dispositivos). Copiá-los daria um arquivo vazio.
-const SPECIAL_TAGS: [u32; 5] = [0x8000_001B, 0x8000_0023, 0x8000_0024, 0x8000_0025, 0x8000_0026];
+const SPECIAL_TAGS: [u32; 5] = [
+    0x8000_001B,
+    0x8000_0023,
+    0x8000_0024,
+    0x8000_0025,
+    0x8000_0026,
+];
 
 pub type NativeCopier = WindowsNativeCopier;
-/// Nome histórico, usado pelos testes de integração nos dois sistemas.
-pub type LinuxNativeCopier = WindowsNativeCopier;
 
 /// Copiador nativo do Windows (uma instância por thread).
 pub struct WindowsNativeCopier {
@@ -149,12 +153,18 @@ impl WindowsNativeCopier {
         if self.direct.is_none() {
             // O sistema de arquivos sabe retirar a marca? Quem descobre é um arquivo vazio à parte,
             // que some em seguida: assim nenhum arquivo de verdade fica sem a marca durante a cópia.
-            let probe: Vec<u16> = format!(".gt-{}.tmp", Uuid::new_v4().simple()).encode_utf16().collect();
+            let probe: Vec<u16> = format!(".gt-{}.tmp", Uuid::new_v4().simple())
+                .encode_utf16()
+                .collect();
             let Ok(file) = create_in(dir, &probe, 0, 0, FILE_DELETE_ON_CLOSE) else {
                 return Ok(None);
             };
             self.direct = Some(nt::set_delete_on_close(&file, false).is_ok());
-            drop(UnnamedFile { file, direct: true, published: Cell::new(false) });
+            drop(UnnamedFile {
+                file,
+                direct: true,
+                published: Cell::new(false),
+            });
         }
         if self.direct == Some(true) && src_meta.len >= UNBUFFERED_MIN {
             match self.copy_unbuffered(src_file, src_meta, dir, name, cancel, on_written) {
@@ -167,8 +177,20 @@ impl WindowsNativeCopier {
         let mut unnamed = None;
         if self.direct == Some(true) {
             // Sem compartilhamento: até a cópia terminar, nenhum outro programa abre o arquivo.
-            match create_in(dir, &simple_name(name)?, src_meta.len, 0, FILE_DELETE_ON_CLOSE) {
-                Ok(file) => unnamed = Some(UnnamedFile { file, direct: true, published: Cell::new(false) }),
+            match create_in(
+                dir,
+                &simple_name(name)?,
+                src_meta.len,
+                0,
+                FILE_DELETE_ON_CLOSE,
+            ) {
+                Ok(file) => {
+                    unnamed = Some(UnnamedFile {
+                        file,
+                        direct: true,
+                        published: Cell::new(false),
+                    })
+                }
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Err(err),
                 Err(_) => return Ok(None),
             }
@@ -176,13 +198,19 @@ impl WindowsNativeCopier {
         let mut unnamed = match unnamed {
             Some(file) => file,
             None => {
-                let temp: Vec<u16> = format!(".gt-{}.tmp", Uuid::new_v4().simple()).encode_utf16().collect();
+                let temp: Vec<u16> = format!(".gt-{}.tmp", Uuid::new_v4().simple())
+                    .encode_utf16()
+                    .collect();
                 // Sem compartilhamento também aqui: o nome temporário aparece na pasta, mas
                 // ninguém abre o arquivo pela metade.
                 let Ok(file) = create_in(dir, &temp, src_meta.len, 0, 0) else {
                     return Ok(None);
                 };
-                UnnamedFile { file, direct: false, published: Cell::new(false) }
+                UnnamedFile {
+                    file,
+                    direct: false,
+                    published: Cell::new(false),
+                }
             }
         };
         self.fill(src_file, src_meta, &mut unnamed.file, cancel, on_written)?;
@@ -228,14 +256,25 @@ impl WindowsNativeCopier {
         F: FnMut(u64) -> Result<(), io::Error>,
     {
         // O mesmo arquivo já aberto e conferido, por um segundo identificador sem cache.
-        let raw = unsafe { ReOpenFile(src_file.as_raw_handle(), FILE_READ_DATA | SYNCHRONIZE, FILE_SHARE_READ, FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN) };
+        let raw = unsafe {
+            ReOpenFile(
+                src_file.as_raw_handle(),
+                FILE_READ_DATA | SYNCHRONIZE,
+                FILE_SHARE_READ,
+                FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN,
+            )
+        };
         if raw.is_null() || raw as isize == -1 {
             return Ok(None);
         }
         let mut src = unsafe { File::from_raw_handle(raw) };
         let options = FILE_DELETE_ON_CLOSE | FILE_NO_INTERMEDIATE_BUFFERING;
         let unnamed = match create_in(dir, &simple_name(name)?, src_meta.len, 0, options) {
-            Ok(file) => UnnamedFile { file, direct: true, published: Cell::new(false) },
+            Ok(file) => UnnamedFile {
+                file,
+                direct: true,
+                published: Cell::new(false),
+            },
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Err(err),
             Err(_) => return Ok(None),
         };
@@ -269,7 +308,10 @@ impl WindowsNativeCopier {
                 if read < expected {
                     return Err(io::Error::new(
                         io::ErrorKind::UnexpectedEof,
-                        t!("O arquivo foi truncado durante a cópia.", "The file was truncated during the copy."),
+                        t!(
+                            "O arquivo foi truncado durante a cópia.",
+                            "The file was truncated during the copy."
+                        ),
                     ));
                 }
                 // O último bloco vai arredondado até o setor; o tamanho certo é acertado no fim.
@@ -293,7 +335,13 @@ impl WindowsNativeCopier {
     }
 
     /// Fluxos alternativos, datas e atributos de `src_file` para `dst_file`, já com o conteúdo.
-    fn finish(&mut self, src_file: &File, src_meta: &FileSnapshot, dst_file: &File, cancel: &CancelToken) -> io::Result<()> {
+    fn finish(
+        &mut self,
+        src_file: &File,
+        src_meta: &FileSnapshot,
+        dst_file: &File,
+        cancel: &CancelToken,
+    ) -> io::Result<()> {
         // Um arquivo que cresceu no meio é pego por quem chama, que confere o tamanho de novo no
         // identificador da origem depois da cópia (`validate_open_source`).
         if cancel.is_cancelled() {
@@ -311,7 +359,12 @@ impl WindowsNativeCopier {
             // 87 = parâmetro inválido: FAT e exFAT só guardam datas de 1980 a 2107. Fora disso vale
             // a data mais próxima (com um dia de folga, porque a FAT guarda hora local).
             Err(err) if err.raw_os_error() == Some(87) => {
-                let fat = |time: i64| time.clamp(unix_to_filetime(315_619_200, 0), unix_to_filetime(4_354_646_400, 0));
+                let fat = |time: i64| {
+                    time.clamp(
+                        unix_to_filetime(315_619_200, 0),
+                        unix_to_filetime(4_354_646_400, 0),
+                    )
+                };
                 nt::set_basic_info(dst_file, fat(atime), fat(mtime), attributes)
             }
             done => done,
@@ -321,18 +374,33 @@ impl WindowsNativeCopier {
     /// Leva os fluxos alternativos de dados da origem (a marca de "veio da internet", por
     /// exemplo), como o Explorador e o robocopy levam. Onde a origem não os lista ou o destino não
     /// os guarda (FAT, exFAT), a cópia segue só com o conteúdo, como a cópia do próprio Windows.
-    fn copy_named_streams(&mut self, src: &File, dst: &File, cancel: &CancelToken) -> io::Result<()> {
+    fn copy_named_streams(
+        &mut self,
+        src: &File,
+        dst: &File,
+        cancel: &CancelToken,
+    ) -> io::Result<()> {
         const MAIN: [u16; 7] = [0x3A, 0x3A, 0x24, 0x44, 0x41, 0x54, 0x41]; // "::$DATA"
         const NAME_OFFSET: usize = std::mem::offset_of!(FILE_STREAM_INFO, StreamName);
         const ERROR_MORE_DATA: i32 = 234;
         let mut block = std::mem::take(&mut self.streams);
         let listed = loop {
             let bytes = block.len() * 8;
-            if unsafe { GetFileInformationByHandleEx(src.as_raw_handle(), FileStreamInfo, block.as_mut_ptr() as *mut c_void, bytes as u32) } != 0 {
+            if unsafe {
+                GetFileInformationByHandleEx(
+                    src.as_raw_handle(),
+                    FileStreamInfo,
+                    block.as_mut_ptr() as *mut c_void,
+                    bytes as u32,
+                )
+            } != 0
+            {
                 break true;
             }
             // Qualquer outra falha: este sistema de arquivos não lista fluxos (ou o arquivo não tem nenhum).
-            if io::Error::last_os_error().raw_os_error() != Some(ERROR_MORE_DATA) || bytes >= 1024 * 1024 {
+            if io::Error::last_os_error().raw_os_error() != Some(ERROR_MORE_DATA)
+                || bytes >= 1024 * 1024
+            {
                 break false;
             }
             block.resize(block.len() * 4, 0);
@@ -340,7 +408,8 @@ impl WindowsNativeCopier {
         let bytes = block.len() * 8;
         let mut result = Ok(());
         let mut offset = 0usize;
-        while listed && offset.is_multiple_of(8) && offset + size_of::<FILE_STREAM_INFO>() <= bytes {
+        while listed && offset.is_multiple_of(8) && offset + size_of::<FILE_STREAM_INFO>() <= bytes
+        {
             // SAFETY: o registro inteiro está dentro do bloco e alinhado em 8 bytes (conferido
             // acima); o nome, que vem logo após o registro, é conferido antes de ser lido.
             let (next, name) = unsafe {
@@ -349,7 +418,10 @@ impl WindowsNativeCopier {
                 if offset + NAME_OFFSET + length > bytes {
                     break;
                 }
-                let name = std::slice::from_raw_parts(std::ptr::addr_of!((*record).StreamName) as *const u16, length / 2);
+                let name = std::slice::from_raw_parts(
+                    std::ptr::addr_of!((*record).StreamName) as *const u16,
+                    length / 2,
+                );
                 ((*record).NextEntryOffset as usize, name)
             };
             if name != MAIN {
@@ -365,10 +437,27 @@ impl WindowsNativeCopier {
     }
 
     /// Copia o fluxo `name` (`:nome:$DATA`) de um arquivo aberto para o outro.
-    fn copy_stream(&mut self, src: &File, dst: &File, name: &[u16], cancel: &CancelToken) -> io::Result<()> {
+    fn copy_stream(
+        &mut self,
+        src: &File,
+        dst: &File,
+        name: &[u16],
+        cancel: &CancelToken,
+    ) -> io::Result<()> {
         let open = |file: &File, access: u32, share: u32, disposition: u32| {
             let options = FILE_NON_DIRECTORY_FILE | FILE_SEQUENTIAL_ONLY;
-            nt::open_relative(file, name, &nt::Open { access, share, disposition, options, dont_reparse: false, allocation: None })
+            nt::open_relative(
+                file,
+                name,
+                &nt::Open {
+                    access,
+                    share,
+                    disposition,
+                    options,
+                    dont_reparse: false,
+                    allocation: None,
+                },
+            )
         };
         let mut from = open(src, FILE_READ_DATA, FILE_SHARE_READ, FILE_OPEN)?;
         let mut to = match open(dst, FILE_WRITE_DATA, SHARE_ALL, FILE_CREATE) {
@@ -400,7 +489,10 @@ impl Default for WindowsNativeCopier {
 fn link_error() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        t!("Link ou junção ignorado; não é percorrido.", "Link or junction skipped; it is not traversed."),
+        t!(
+            "Link ou junção ignorado; não é percorrido.",
+            "Link or junction skipped; it is not traversed."
+        ),
     )
 }
 
@@ -426,7 +518,10 @@ pub fn open_source_guarded(path: &Path, expected: &FileSnapshot) -> io::Result<F
                 // 32 = em uso por outro processo, 33 = trecho bloqueado por outro processo.
                 Some(32 | 33) => io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    t!("O arquivo de origem está bloqueado por outro processo.", "The source file is locked by another process."),
+                    t!(
+                        "O arquivo de origem está bloqueado por outro processo.",
+                        "The source file is locked by another process."
+                    ),
                 ),
                 _ => err,
             })
@@ -446,7 +541,10 @@ pub fn open_source_guarded(path: &Path, expected: &FileSnapshot) -> io::Result<F
     if SPECIAL_TAGS.contains(&info.reparse_tag) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            t!("Arquivo especial (atalho de aplicativo, socket ou dispositivo) ignorado.", "Special file (app alias, socket or device) skipped."),
+            t!(
+                "Arquivo especial (atalho de aplicativo, socket ou dispositivo) ignorado.",
+                "Special file (app alias, socket or device) skipped."
+            ),
         ));
     }
     // Os outros pontos de nova análise (deduplicação, arquivamento) só entregam o conteúdo de
@@ -462,8 +560,15 @@ pub fn open_source_guarded(path: &Path, expected: &FileSnapshot) -> io::Result<F
 /// limpeza de nomes do Windows: `\` e `/` sairiam da pasta e `:` viraria um fluxo alternativo.
 fn simple_name(name: &OsStr) -> io::Result<Vec<u16>> {
     let wide = nt::wide(name);
-    if wide.is_empty() || wide.iter().any(|&unit| matches!(unit, 0 | 0x2F | 0x3A | 0x5C)) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("Nome inválido.", "Invalid name.")));
+    if wide.is_empty()
+        || wide
+            .iter()
+            .any(|&unit| matches!(unit, 0 | 0x2F | 0x3A | 0x5C))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("Nome inválido.", "Invalid name."),
+        ));
     }
     Ok(wide)
 }
@@ -565,7 +670,11 @@ pub fn open_dir_beneath(dir: &Path, roots: &[PathBuf]) -> io::Result<Option<File
     if split_local(dir).is_none() {
         return Ok(None);
     }
-    let Some(root) = roots.iter().filter(|r| dir.starts_with(r)).max_by_key(|r| r.as_os_str().len()) else {
+    let Some(root) = roots
+        .iter()
+        .filter(|r| dir.starts_with(r))
+        .max_by_key(|r| r.as_os_str().len())
+    else {
         // Pasta de um arquivo selecionado sozinho: aberta pelo caminho, como sempre.
         return Ok(open_dir_path(dir, 0).ok());
     };
@@ -573,7 +682,11 @@ pub fn open_dir_beneath(dir: &Path, roots: &[PathBuf]) -> io::Result<Option<File
     if nt::open_info(&root_dir)?.is_link() {
         return Err(link_error());
     }
-    let Some(rel) = dir.strip_prefix(root).ok().and_then(|rel| relative_wide(rel.components())) else {
+    let Some(rel) = dir
+        .strip_prefix(root)
+        .ok()
+        .and_then(|rel| relative_wide(rel.components()))
+    else {
         return Ok(None);
     };
     if rel.is_empty() {
@@ -581,7 +694,9 @@ pub fn open_dir_beneath(dir: &Path, roots: &[PathBuf]) -> io::Result<Option<File
     }
     match open_dir_in(&root_dir, &rel) {
         Ok(found) => Ok(Some(found)),
-        Err(err) if err.raw_os_error() == Some(nt::ERROR_REPARSE_POINT_ENCOUNTERED) => Err(link_error()),
+        Err(err) if err.raw_os_error() == Some(nt::ERROR_REPARSE_POINT_ENCOUNTERED) => {
+            Err(link_error())
+        }
         // 87, 50 e 1: o sistema não conhece a abertura que recusa links.
         Err(err) if matches!(err.raw_os_error(), Some(87 | 50 | 1)) => Ok(None),
         Err(err) => Err(err),
@@ -618,11 +733,8 @@ pub fn publish_tmpfile(file: &UnnamedFile, _dir: &File, name: &OsStr) -> io::Res
     Ok(())
 }
 
-/// Apaga o arquivo `name` de dentro de `dir` se ele ainda é o da varredura (`expected`): uma
-/// abertura só, por nome simples; tipo, tamanho, data e atributos são conferidos no próprio
-/// identificador, e é por ele que o arquivo é apagado. Nunca uma pasta, nunca através de um
-/// link, e um arquivo somente leitura é preservado.
-pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot) -> io::Result<()> {
+/// Abre o item por nome simples na pasta já conferida e recusa links e junções.
+fn open_for_delete(dir: &File, name: &OsStr, kind: u32) -> io::Result<(File, nt::OpenInfo)> {
     let file = nt::open_relative(
         dir,
         &simple_name(name)?,
@@ -630,7 +742,7 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
             access: DELETE | FILE_READ_ATTRIBUTES,
             share: SHARE_ALL,
             disposition: FILE_OPEN,
-            options: FILE_OPEN_REPARSE_POINT | FILE_NON_DIRECTORY_FILE,
+            options: FILE_OPEN_REPARSE_POINT | kind,
             dont_reparse: false,
             allocation: None,
         },
@@ -639,10 +751,26 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
     if info.is_link() {
         return Err(link_error());
     }
+    Ok((file, info))
+}
+
+/// Apaga a pasta vazia pelo identificador, sem percorrer os ancestrais outra vez.
+pub(crate) fn remove_directory_at(dir: &File, name: &OsStr) -> io::Result<()> {
+    let (folder, _) = open_for_delete(dir, name, FILE_DIRECTORY_FILE)?;
+    nt::delete_by_handle(&folder, false)
+}
+
+/// Apaga o arquivo `name` de dentro de `dir` se ele ainda é o da varredura (`expected`): uma
+/// abertura só, por nome simples; tipo, tamanho, data e atributos são conferidos no próprio
+/// identificador, e é por ele que o arquivo é apagado. Nunca uma pasta, nunca através de um
+/// link, e um arquivo somente leitura é preservado.
+pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot) -> io::Result<()> {
+    let (file, info) = open_for_delete(dir, name, FILE_NON_DIRECTORY_FILE)?;
     // O mesmo arquivo da varredura: tamanho, data e, quando a varredura o trouxe, o identificador
     // (um arquivo trocado por outro com o mesmo tamanho e a mesma data também é preservado).
     if info.len != expected.len
-        || windows_filetime_to_unix(info.write_time as u64) != (expected.mtime_sec, expected.mtime_nsec)
+        || windows_filetime_to_unix(info.write_time as u64)
+            != (expected.mtime_sec, expected.mtime_nsec)
         || (expected.ino != 0 && info.file_id.is_some_and(|id| id != expected.ino))
     {
         return Err(changed_error());
@@ -650,7 +778,10 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
     if info.attributes & FILE_ATTRIBUTE_READONLY != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            t!("O arquivo é somente leitura e foi preservado.", "The file is read-only and was preserved."),
+            t!(
+                "O arquivo é somente leitura e foi preservado.",
+                "The file is read-only and was preserved."
+            ),
         ));
     }
     nt::delete_by_handle(&file, false)
@@ -664,7 +795,10 @@ pub fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
     if unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), 0) } == 0 {
         let err = io::Error::last_os_error();
         if matches!(err.raw_os_error(), Some(183 | 80)) {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, t!("Destino já existe", "Destination already exists")));
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                t!("Destino já existe", "Destination already exists"),
+            ));
         }
         return Err(err);
     }
@@ -673,7 +807,10 @@ pub fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
 
 /// Segundos e nanossegundos desde 1970 para unidades de 100 ns desde 1601.
 fn unix_to_filetime(secs: i64, nsecs: i64) -> i64 {
-    secs.saturating_mul(10_000_000).saturating_add(nsecs / 100).saturating_add(EPOCH_DIFF_100NS).max(1)
+    secs.saturating_mul(10_000_000)
+        .saturating_add(nsecs / 100)
+        .saturating_add(EPOCH_DIFF_100NS)
+        .max(1)
 }
 
 #[cfg(test)]
@@ -683,10 +820,16 @@ mod tests {
     #[test]
     fn filetime_round_trip() {
         let ticks = unix_to_filetime(1_700_000_000, 123_456_700);
-        assert_eq!(windows_filetime_to_unix(ticks as u64), (1_700_000_000, 123_456_700));
+        assert_eq!(
+            windows_filetime_to_unix(ticks as u64),
+            (1_700_000_000, 123_456_700)
+        );
         // Uma data anterior a 1970 não vira 1970.
         let old = unix_to_filetime(-150_000_000, 123_456_700);
-        assert_eq!(windows_filetime_to_unix(old as u64), (-150_000_000, 123_456_700));
+        assert_eq!(
+            windows_filetime_to_unix(old as u64),
+            (-150_000_000, 123_456_700)
+        );
     }
 
     #[test]
@@ -695,7 +838,9 @@ mod tests {
         std::fs::create_dir_all(base.join("dest")).unwrap();
         let src = base.join("grande.bin");
         // Dois blocos, e o último não fecha um setor.
-        let data: Vec<u8> = (0..UNBUFFERED_BLOCK + 5000).map(|i| (i % 251) as u8).collect();
+        let data: Vec<u8> = (0..UNBUFFERED_BLOCK + 5000)
+            .map(|i| (i % 251) as u8)
+            .collect();
         std::fs::write(&src, &data).unwrap();
         std::fs::write(format!("{}:marca", src.display()), b"veio de fora").unwrap();
         let snapshot = FileSnapshot::from_metadata(&std::fs::symlink_metadata(&src).unwrap());
@@ -703,10 +848,17 @@ mod tests {
         let src_file = open_source_guarded(&src, &snapshot).unwrap();
         let mut written = 0u64;
         let file = WindowsNativeCopier::new()
-            .copy_unbuffered(&src_file, &snapshot, &dest, OsStr::new("copia.bin"), &CancelToken::default(), &mut |n| {
-                written += n;
-                Ok(())
-            })
+            .copy_unbuffered(
+                &src_file,
+                &snapshot,
+                &dest,
+                OsStr::new("copia.bin"),
+                &CancelToken::default(),
+                &mut |n| {
+                    written += n;
+                    Ok(())
+                },
+            )
             .unwrap()
             .expect("NTFS aceita a cópia sem cache");
         publish_tmpfile(&file, &dest, OsStr::new("copia.bin")).unwrap();
@@ -714,7 +866,10 @@ mod tests {
         let copy = base.join("dest").join("copia.bin");
         assert_eq!(written, data.len() as u64);
         assert!(std::fs::read(&copy).unwrap() == data, "conteúdo diferente");
-        assert_eq!(std::fs::read(format!("{}:marca", copy.display())).unwrap(), b"veio de fora");
+        assert_eq!(
+            std::fs::read(format!("{}:marca", copy.display())).unwrap(),
+            b"veio de fora"
+        );
         let modified = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
         assert_eq!(modified(&copy), modified(&src));
         drop((src_file, dest));
@@ -723,8 +878,8 @@ mod tests {
 
     #[test]
     fn first_file_stays_armed_streams_are_copied_and_special_files_refused() {
-        use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
         use windows_sys::Win32::System::IO::DeviceIoControl;
+        use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
 
         let base = std::env::temp_dir().join(format!("gt-copier-{}", Uuid::new_v4().simple()));
         std::fs::create_dir_all(base.join("dest")).unwrap();
@@ -739,7 +894,14 @@ mod tests {
         let copy = |name: &str| {
             let mut src_file = open_source_guarded(&src, &snapshot).unwrap();
             WindowsNativeCopier::new()
-                .copy_to_tmpfile(&mut src_file, &snapshot, &dest, OsStr::new(name), &cancel, &mut |_| Ok(()))
+                .copy_to_tmpfile(
+                    &mut src_file,
+                    &snapshot,
+                    &dest,
+                    OsStr::new(name),
+                    &cancel,
+                    &mut |_| Ok(()),
+                )
                 .unwrap()
                 .expect("arquivo criado dentro da pasta aberta")
         };
@@ -759,11 +921,17 @@ mod tests {
         let copied = base.join("dest").join("b.bin");
         assert_eq!(std::fs::read(&copied).unwrap(), b"conteudo");
         assert_eq!(std::fs::read(stream(&copied)).unwrap(), b"veio de fora");
-        assert!(FileSnapshot::from_metadata(&std::fs::symlink_metadata(&copied).unwrap()).matches_content(&snapshot));
+        assert!(
+            FileSnapshot::from_metadata(&std::fs::symlink_metadata(&copied).unwrap())
+                .matches_content(&snapshot)
+        );
 
         // O arquivo trocado por outro depois da varredura (outro identificador) é recusado.
         let mut other = snapshot;
-        other.ino = nt::open_info(&File::open(&copied).unwrap()).unwrap().file_id.expect("NTFS tem identificador");
+        other.ino = nt::open_info(&File::open(&copied).unwrap())
+            .unwrap()
+            .file_id
+            .expect("NTFS tem identificador");
         assert!(open_source_guarded(&src, &other).is_err());
 
         // Um socket (etiqueta 0x80000023, sem dados) não tem conteúdo a copiar.
@@ -773,11 +941,21 @@ mod tests {
         let file = OpenOptions::new().write(true).open(&special).unwrap();
         let mut returned = 0u32;
         let ok = unsafe {
-            DeviceIoControl(file.as_raw_handle(), FSCTL_SET_REPARSE_POINT, tag.as_ptr() as *const c_void, 8, std::ptr::null_mut(), 0, &mut returned, std::ptr::null_mut())
+            DeviceIoControl(
+                file.as_raw_handle(),
+                FSCTL_SET_REPARSE_POINT,
+                tag.as_ptr() as *const c_void,
+                8,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
         };
         assert_ne!(ok, 0, "{}", io::Error::last_os_error());
         drop(file);
-        let special_snapshot = FileSnapshot::from_metadata(&std::fs::symlink_metadata(&special).unwrap());
+        let special_snapshot =
+            FileSnapshot::from_metadata(&std::fs::symlink_metadata(&special).unwrap());
         let err = open_source_guarded(&special, &special_snapshot).unwrap_err();
         assert!(err.to_string().contains("socket"), "{err}");
 
@@ -801,9 +979,14 @@ mod tests {
         std::fs::write(&src, vec![7u8; 3 * 1024 * 1024 + 5]).unwrap();
         let snapshot = FileSnapshot::from_metadata(&std::fs::symlink_metadata(&src).unwrap());
 
-        let dir = open_dir_no_symlinks(&base).unwrap().expect("pasta local abre pelo caminho rápido");
+        let dir = open_dir_no_symlinks(&base)
+            .unwrap()
+            .expect("pasta local abre pelo caminho rápido");
         make_dir_at(&dir, OsStr::new("dest")).unwrap();
-        assert_eq!(make_dir_at(&dir, OsStr::new("dest")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            make_dir_at(&dir, OsStr::new("dest")).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
         let dest = open_dir_no_symlinks(&base.join("dest")).unwrap().unwrap();
 
         let mut copier = WindowsNativeCopier::new();
@@ -813,10 +996,17 @@ mod tests {
             let taken = base.join("dest").join(name).exists();
             let mut src_file = open_source_guarded(&src, &snapshot).unwrap();
             let unnamed = copier
-                .copy_to_tmpfile(&mut src_file, &snapshot, &dest, OsStr::new(name), &cancel, &mut |n| {
-                    written += n;
-                    Ok(())
-                })?
+                .copy_to_tmpfile(
+                    &mut src_file,
+                    &snapshot,
+                    &dest,
+                    OsStr::new(name),
+                    &cancel,
+                    &mut |n| {
+                        written += n;
+                        Ok(())
+                    },
+                )?
                 .expect("arquivo criado dentro da pasta aberta");
             // Antes de publicar ninguém abre o arquivo; se não for publicado, ele some. (Com nome
             // temporário, um nome já em uso só é recusado na hora de publicar.)
@@ -829,17 +1019,26 @@ mod tests {
         copy("b.bin").unwrap();
         copy("abandonado.bin").unwrap();
         // O nome em uso não é substituído.
-        assert_eq!(copy("b.bin").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            copy("b.bin").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
         // Com nome temporário, a terceira cópia grava tudo antes de saber que o nome está em uso.
         let copies = if copier.direct == Some(true) { 2 } else { 3 };
         assert_eq!(written, copies * snapshot.len);
         let copied = base.join("dest").join("b.bin");
-        assert_eq!(std::fs::read(&copied).unwrap(), std::fs::read(&src).unwrap());
-        let copied_snapshot = FileSnapshot::from_metadata(&std::fs::symlink_metadata(&copied).unwrap());
+        assert_eq!(
+            std::fs::read(&copied).unwrap(),
+            std::fs::read(&src).unwrap()
+        );
+        let copied_snapshot =
+            FileSnapshot::from_metadata(&std::fs::symlink_metadata(&copied).unwrap());
         assert!(copied_snapshot.matches_content(&snapshot));
         assert_eq!(std::fs::read_dir(base.join("dest")).unwrap().count(), 1);
 
-        let beneath = open_dir_beneath(&base.join("dest"), std::slice::from_ref(&base)).unwrap().unwrap();
+        let beneath = open_dir_beneath(&base.join("dest"), std::slice::from_ref(&base))
+            .unwrap()
+            .unwrap();
         let mut stale = copied_snapshot;
         stale.len += 1;
         assert!(remove_file_at_checked(&beneath, OsStr::new("b.bin"), &stale).is_err());

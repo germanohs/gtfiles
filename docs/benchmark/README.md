@@ -2,6 +2,26 @@
 
 **English** · [Português](README.pt-BR.md) · [GT Files](../../README.md) · [0.0.13 technical report in Portuguese](../RELEASE-0.0.13.md)
 
+[Lowering the Btrfs writeback threshold from 64 to 32 MiB (Portuguese)](limite-32-mib-btrfs-2026-12-20.md) · [Raw measurements](limite-32-mib-btrfs-2026-12-20.csv)
+
+[Lowering the Btrfs writeback threshold from 96 to 64 MiB (Portuguese)](limite-64-mib-btrfs-2026-12-20.md) · [Raw measurements](limite-64-mib-btrfs-2026-12-20.csv)
+
+[Retesting the 44.8% time reduction on Samsung with Btrfs (Portuguese)](reteste-gravacao-btrfs-2026-12-20.md) · [Raw measurements](reteste-gravacao-btrfs-2026-12-20.csv)
+
+[Copying several large files to Samsung with Btrfs (Portuguese)](lotes-grandes-btrfs-2026-12-20.md) · [Raw measurements](lotes-grandes-btrfs-2026-12-20.csv)
+
+[Large files from Kingston to Samsung with Btrfs (Portuguese)](arquivos-grandes-btrfs-2026-12-20.md) · [Raw measurements](arquivos-grandes-btrfs-2026-12-20.csv)
+
+[Copying from Kingston to Samsung with Btrfs (Portuguese)](copia-btrfs-2026-12-20.md) · [Raw measurements](copia-btrfs-2026-12-20.csv)
+
+[Copying thousands of small files between SSDs (Portuguese)](arquivos-pequenos-ssd-2026-12-20.md) · [Raw measurements](arquivos-pequenos-ssd-2026-12-20.csv)
+
+[Copying between two NVMe SSDs in both directions (Portuguese)](copia-ssd-2026-12-20.md) · [Raw measurements](copia-ssd-2026-12-20.csv)
+
+[Copy performance, Properties and Undo on Linux (Portuguese)](copia-desfazer-2026-12-20.md) · [UI timings](copia-interface-2026-12-20.csv) · [Engine timings](copia-motor-2026-12-20.csv)
+
+[Refactoring, search and in-memory copies on Linux (Portuguese)](refatoracao-2026-12-20.md) · [Raw measurements](refatoracao-2026-12-20.csv)
+
 [Continuous writing across two Linux SSDs (Portuguese)](io-2026-12-19.md) · [Raw measurements](io-2026-12-19.csv)
 
 [Scheduling copies by file count and size (Portuguese)](fila-copia-2026-12-19.md) · [Raw measurements](fila-copia-2026-12-19.csv)

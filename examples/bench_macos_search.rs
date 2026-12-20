@@ -1,9 +1,9 @@
 //! Measure the GT Files content search engine on a tree of plain text files.
 //! Usage: bench_macos_search FOLDER TOKEN
 use gt_files::{
-    operation_progress::CancelToken,
-    search_query::{ContentSearchMode, SearchRequest},
-    search_service::FileSearchService,
+    app::search_service::FileSearchService,
+    core::operation_progress::CancelToken,
+    core::search_query::{ContentSearchMode, SearchRequest},
 };
 use std::{
     env,

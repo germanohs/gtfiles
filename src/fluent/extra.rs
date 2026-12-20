@@ -7,7 +7,10 @@
 //! acessibilidade. Atualizar o kit nunca apaga este arquivo.
 
 #[allow(unused_imports)]
-use eframe::egui::{self, Color32, FontId, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use eframe::egui::{
+    self, Color32, FontId, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
+    vec2,
+};
 
 #[allow(unused_imports)]
 use super::{theme::*, tokens::*, widgets::*};
@@ -33,7 +36,10 @@ pub fn install_fill_icons(ctx: &egui::Context) {
     ctx.add_font(FontInsert::new(
         "icons-fill",
         egui::FontData::from_static(PHOSPHOR_FILL),
-        vec![InsertFontFamily { family: icon_fill_family(), priority: FontPriority::Highest }],
+        vec![InsertFontFamily {
+            family: icon_fill_family(),
+            priority: FontPriority::Highest,
+        }],
     ));
 }
 
@@ -54,8 +60,8 @@ pub fn kind_color(kind: IconKind) -> Color32 {
     argb(if dark { d } else { l })
 }
 
-pub fn kind_icon(kind: IconKind) -> &'static str {
-    use crate::gui::icons as I;
+fn kind_icon(kind: IconKind) -> &'static str {
+    use super::icon as I;
     match kind {
         IconKind::Folder => I::FOLDER,
         IconKind::Image => I::FILE_IMAGE,
@@ -66,29 +72,24 @@ pub fn kind_icon(kind: IconKind) -> &'static str {
         IconKind::Pdf => I::FILE_PDF,
         IconKind::Spreadsheet => I::FILE_XLS,
         IconKind::Document => I::FILE_TEXT,
-        IconKind::Home => I::HOUSE,
-        IconKind::Favorite => I::STAR,
-        IconKind::HardDrive => I::HARD_DRIVE,
-        IconKind::RemovableDrive => I::USB,
-        IconKind::EncryptedDrive => I::LOCK,
-        IconKind::NetworkServer => I::COMPUTER_TOWER,
-        IconKind::NetworkShare => I::SHARE_NETWORK,
     }
 }
 
 /// Ícone e cor de um item da lista (refina por extensão: código, CSV, documentos).
 pub fn item_icon(item: &ExplorerItem) -> (&'static str, Color32) {
-    use crate::gui::icons as I;
+    use super::icon as I;
     let dark = is_dark();
     if item.is_directory {
         return (I::FOLDER, kind_color(IconKind::Folder));
     }
     match item.extension.as_str() {
         "RS" => (I::FILE_RS, argb(if dark { 0xFFF78C50 } else { 0xFFC85A1E })),
-        "PY" | "JS" | "TS" | "C" | "H" | "CPP" | "HPP" | "CS" | "GO" | "JAVA" | "KT" | "LUA" | "RB" | "PHP"
-        | "HTML" | "CSS" | "JSON" | "TOML" | "YAML" | "YML" | "XML" | "SQL" | "P" | "W" | "I" | "CLS" => {
-            (I::FILE_CODE, argb(if dark { 0xFF2DD4BF } else { 0xFF0D9488 }))
-        }
+        "PY" | "JS" | "TS" | "C" | "H" | "CPP" | "HPP" | "CS" | "GO" | "JAVA" | "KT" | "LUA"
+        | "RB" | "PHP" | "HTML" | "CSS" | "JSON" | "TOML" | "YAML" | "YML" | "XML" | "SQL"
+        | "P" | "W" | "I" | "CLS" => (
+            I::FILE_CODE,
+            argb(if dark { 0xFF2DD4BF } else { 0xFF0D9488 }),
+        ),
         "CSV" => (I::FILE_CSV, kind_color(IconKind::Spreadsheet)),
         "DOC" | "DOCX" | "ODT" | "RTF" => (I::FILE_DOC, kind_color(IconKind::Document)),
         _ => {
@@ -100,7 +101,11 @@ pub fn item_icon(item: &ExplorerItem) -> (&'static str, Color32) {
 
 /// Fundo de realce de ocorrência na pesquisa (texto encontrado).
 pub fn highlight_colors() -> (Color32, Color32) {
-    if is_dark() { (argb(0x3CFFC43D), argb(0xFFFFD666)) } else { (argb(0xFFFFECAA), argb(0xFF784600)) }
+    if is_dark() {
+        (argb(0x3CFFC43D), argb(0xFFFFD666))
+    } else {
+        (argb(0xFFFFECAA), argb(0xFF784600))
+    }
 }
 
 /// Linha "rótulo: valor" de painéis de detalhes e propriedades (rótulo em caption, valor em body).
@@ -116,8 +121,18 @@ pub fn kv_row(ui: &mut Ui, key: &str, value: &str) {
 pub fn icon_badge(ui: &mut Ui, icon: &str, color: Color32, size: f32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     if ui.is_rect_visible(rect) {
-        ui.painter().rect_filled(rect, cr(RADIUS_OVERLAY), color.gamma_multiply(if is_dark() { 0.16 } else { 0.13 }));
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, icon_fill_font(size * 0.56), color);
+        ui.painter().rect_filled(
+            rect,
+            cr(RADIUS_OVERLAY),
+            color.gamma_multiply(if is_dark() { 0.16 } else { 0.13 }),
+        );
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            icon,
+            icon_fill_font(size * 0.56),
+            color,
+        );
     }
     resp
 }
@@ -130,10 +145,30 @@ pub fn icon_toggle(ui: &mut Ui, icon: &str, tooltip_text: &str, active: bool) ->
     resp.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), active, tooltip_text));
     if ui.is_rect_visible(rect) {
         let (painter, enabled) = control_painter(ui);
-        let rest = if active { p.subtle } else { Color32::TRANSPARENT };
-        painter.rect_filled(rect, cr(RADIUS_CONTROL), by_state(&resp, rest, p.subtle, p.subtle_tertiary));
-        let color = if !enabled { p.text_disabled } else if active { a.text } else { p.text };
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, icon, icon_font(ICON), color);
+        let rest = if active {
+            p.subtle
+        } else {
+            Color32::TRANSPARENT
+        };
+        painter.rect_filled(
+            rect,
+            cr(RADIUS_CONTROL),
+            by_state(&resp, rest, p.subtle, p.subtle_tertiary),
+        );
+        let color = if !enabled {
+            p.text_disabled
+        } else if active {
+            a.text
+        } else {
+            p.text
+        };
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            icon,
+            icon_font(ICON),
+            color,
+        );
     }
     focus_ring(ui, &resp, RADIUS_CONTROL);
     tooltip(resp, tooltip_text)
@@ -146,9 +181,19 @@ pub fn icon_button_small(ui: &mut Ui, icon: &str, tooltip_text: &str, size: f32)
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), tooltip_text));
     if ui.is_rect_visible(rect) {
         let (painter, enabled) = control_painter(ui);
-        painter.rect_filled(rect, cr(RADIUS_CONTROL), by_state(&resp, Color32::TRANSPARENT, p.subtle, p.subtle_tertiary));
+        painter.rect_filled(
+            rect,
+            cr(RADIUS_CONTROL),
+            by_state(&resp, Color32::TRANSPARENT, p.subtle, p.subtle_tertiary),
+        );
         let color = if enabled { p.text } else { p.text_disabled };
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, icon, icon_font((size * 0.55).max(10.0)), color);
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            icon,
+            icon_font((size * 0.55).max(10.0)),
+            color,
+        );
     }
     focus_ring(ui, &resp, RADIUS_CONTROL);
     tooltip(resp, tooltip_text)
@@ -157,7 +202,11 @@ pub fn icon_button_small(ui: &mut Ui, icon: &str, tooltip_text: &str, size: f32)
 /// Separador vertical entre grupos da barra de comandos.
 pub fn command_separator(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(SP_S + 1.0, 20.0), Sense::hover());
-    ui.painter().vline(rect.center().x, rect.y_range(), Stroke::new(1.0, pal().stroke_divider));
+    ui.painter().vline(
+        rect.center().x,
+        rect.y_range(),
+        Stroke::new(1.0, pal().stroke_divider),
+    );
 }
 
 /// A mesma cor com outra opacidade (0..1), para tons derivados dos tokens.
@@ -179,11 +228,20 @@ pub fn usage_bar(ui: &mut Ui, fraction: f32, width: f32) -> Response {
     if ui.is_rect_visible(rect) {
         let p = pal();
         let f = fraction.clamp(0.0, 1.0);
-        ui.painter().rect_filled(rect, cr(RADIUS_CONTROL), p.control_strong_disabled);
-        ui.painter().rect_stroke(rect, cr(RADIUS_CONTROL), Stroke::new(1.0, p.stroke_control_secondary), egui::StrokeKind::Inside);
+        ui.painter()
+            .rect_filled(rect, cr(RADIUS_CONTROL), p.control_strong_disabled);
+        ui.painter().rect_stroke(
+            rect,
+            cr(RADIUS_CONTROL),
+            Stroke::new(1.0, p.stroke_control_secondary),
+            egui::StrokeKind::Inside,
+        );
         if f > 0.0 {
             let fill = if f >= 0.9 { p.critical } else { accent().fill };
-            let used = Rect::from_min_max(rect.min, pos2(rect.left() + (rect.width() * f).max(4.0), rect.bottom()));
+            let used = Rect::from_min_max(
+                rect.min,
+                pos2(rect.left() + (rect.width() * f).max(4.0), rect.bottom()),
+            );
             ui.painter().rect_filled(used, cr(RADIUS_CONTROL), fill);
         }
     }
@@ -196,7 +254,10 @@ pub fn legend_row(ui: &mut Ui, color: Color32, key: &str, value: &str) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
         ui.painter().rect_filled(r, cr(2), color);
-        ui.add_sized([KEY_W - 12.0 - ui.spacing().item_spacing.x, 20.0], egui::Label::new(caption(key)));
+        ui.add_sized(
+            [KEY_W - 12.0 - ui.spacing().item_spacing.x, 20.0],
+            egui::Label::new(caption(key)),
+        );
         ui.add(egui::Label::new(body(value)).wrap());
     });
 }

@@ -126,16 +126,15 @@ fn resolve_anchor(anchor: PathBuf) -> (PathBuf, Option<ExplorerSettings>) {
     (target, cached)
 }
 
-fn resolve() -> (PathBuf, Option<ExplorerSettings>) {
+fn resolve() -> (PathBuf, Option<ExplorerSettings>, Option<PathBuf>) {
     match override_path() {
-        Some(path) => (path, None),
-        None => resolve_anchor(anchor_path()),
+        Some(path) => (path, None, None),
+        None => {
+            let anchor = anchor_path();
+            let (target, cached) = resolve_anchor(anchor.clone());
+            (target, cached, Some(anchor))
+        }
     }
-}
-
-/// Arquivo em uso, respeitando `--config`, `GT_CONFIG` e a escolha salva na âncora.
-pub fn settings_path() -> PathBuf {
-    resolve().0
 }
 
 pub fn error_log_path() -> PathBuf {
@@ -143,11 +142,11 @@ pub fn error_log_path() -> PathBuf {
 }
 
 /// Primeira execução: traz as preferências de onde estiverem (âncora, nomes antigos, XDG).
-fn migrate_into(target: &Path) {
+fn migrate_into(target: &Path, anchor: Option<PathBuf>) {
     if target.exists() {
         return;
     }
-    let mut candidates = vec![anchor_path()];
+    let mut candidates = vec![anchor.unwrap_or_else(anchor_path)];
     #[cfg(not(target_os = "macos"))]
     if let Some(dir) = exe_path().as_deref().and_then(Path::parent) {
         candidates.push(dir.join("GTFiles.conf"));
@@ -166,22 +165,14 @@ fn migrate_into(target: &Path) {
     }
 }
 
-pub fn load_settings() -> ExplorerSettings {
-    load_with_path().0
-}
-
 /// Se a âncora já é o arquivo em uso, aproveita a leitura feita ao descobrir o local.
 pub(crate) fn load_with_path() -> (ExplorerSettings, PathBuf) {
-    let (path, cached) = resolve();
+    let (path, cached, anchor) = resolve();
     let settings = cached.unwrap_or_else(|| {
-        migrate_into(&path);
+        migrate_into(&path, anchor);
         ExplorerSettings::load_from(&path)
     });
     (settings, path)
-}
-
-pub fn save_settings(settings: &mut ExplorerSettings) -> io::Result<()> {
-    save_with_path(settings).map(drop)
 }
 
 /// Só atualiza a âncora quando o local foi escolhido nas preferências.

@@ -3,12 +3,22 @@
 
 /// O mesmo modificador que o egui entrega como Modifiers::COMMAND.
 #[cfg(target_os = "macos")]
-macro_rules! command_label { () => { "Cmd+" }; }
+macro_rules! command_label {
+    () => {
+        "Cmd+"
+    };
+}
 #[cfg(not(target_os = "macos"))]
-macro_rules! command_label { () => { "Ctrl+" }; }
+macro_rules! command_label {
+    () => {
+        "Ctrl+"
+    };
+}
 
 macro_rules! shortcut {
-    ($keys:literal) => { concat!(command_label!(), $keys) };
+    ($keys:literal) => {
+        concat!(command_label!(), $keys)
+    };
     ($pt:literal, $en:literal, $keys:literal) => {
         if crate::i18n::is_en() {
             concat!($en, " (", shortcut!($keys), ")")
@@ -19,20 +29,22 @@ macro_rules! shortcut {
 }
 
 mod app;
+mod background;
+mod controls;
 mod desktop;
 mod dragdrop;
 mod drive;
 mod filelist;
-pub(crate) mod icons;
 mod modals;
 #[cfg(target_os = "linux")]
 mod native_drag;
+mod network_dialog;
 mod pages;
+mod properties;
 mod share;
 mod sidebar;
 mod typeahead;
 mod undo;
-mod windows;
 
 pub(crate) use desktop::running_on_x11;
 
@@ -90,10 +102,17 @@ pub fn run() -> eframe::Result {
         .with_app_id(desktop::APP_ID)
         // `FLUENT_SIZE=LARGURAxALTURA` testa outros tamanhos sem mexer nas preferências.
         .with_inner_size(crate::fluent::initial_size([
-            settings.window_width.clamp(crate::core::settings::MIN_WINDOW_WIDTH, 7680) as f32,
-            settings.window_height.clamp(crate::core::settings::MIN_WINDOW_HEIGHT, 4320) as f32,
+            settings
+                .window_width
+                .clamp(crate::core::settings::MIN_WINDOW_WIDTH, 7680) as f32,
+            settings
+                .window_height
+                .clamp(crate::core::settings::MIN_WINDOW_HEIGHT, 4320) as f32,
         ]))
-        .with_min_inner_size([crate::core::settings::MIN_WINDOW_WIDTH as f32, crate::core::settings::MIN_WINDOW_HEIGHT as f32])
+        .with_min_inner_size([
+            crate::core::settings::MIN_WINDOW_WIDTH as f32,
+            crate::core::settings::MIN_WINDOW_HEIGHT as f32,
+        ])
         .with_icon(app_icon());
     if settings.window_maximized {
         viewport = viewport.with_maximized(true);
@@ -104,7 +123,7 @@ pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport,
         multisampling: 0,
-        clipboard_shortcuts: desktop::EGUI_CLIPBOARD_KEYS,
+        clipboard_shortcuts: false,
         event_loop_builder: desktop::event_loop_hook(settings.window_use_x11),
         ..Default::default()
     };
@@ -116,12 +135,9 @@ pub fn run() -> eframe::Result {
     )
 }
 
-/// Teclas de copiar, recortar e colar → eventos do egui, onde ele não faz isso
-/// (`EGUI_CLIPBOARD_KEYS`). Chamar no início de cada janela, antes de desenhar os campos.
+/// Teclas de copiar, recortar e colar → eventos do egui (com `clipboard_shortcuts: false`).
+/// Chamar no início de cada janela, antes de desenhar os campos.
 pub(crate) fn translate_clipboard_keys(ctx: &egui::Context) {
-    if desktop::EGUI_CLIPBOARD_KEYS {
-        return;
-    }
     let in_text = ctx.text_edit_focused();
     let paste_text = ctx.input_mut(|i| translate_clipboard_events(&mut i.events, in_text));
     if paste_text {
@@ -136,7 +152,13 @@ fn translate_clipboard_events(events: &mut Vec<egui::Event>, in_text: bool) -> b
     use egui::{Event, Key};
     let mut paste_text = false;
     events.retain_mut(|e| {
-        let Event::Key { key, pressed: true, modifiers: m, .. } = e else {
+        let Event::Key {
+            key,
+            pressed: true,
+            modifiers: m,
+            ..
+        } = e
+        else {
             return true;
         };
         let new = match key {
@@ -173,21 +195,36 @@ fn kit_mode(mode: crate::core::settings::ThemeMode) -> crate::fluent::ThemeMode 
     }
 }
 
-/// Cor de destaque do sistema (lida uma vez, via portal XDG) ou o azul do Windows.
-fn accent_base() -> egui::Color32 {
-    static ACCENT: std::sync::OnceLock<egui::Color32> = std::sync::OnceLock::new();
-    *ACCENT.get_or_init(|| crate::fluent::system_accent().unwrap_or(crate::fluent::ACCENT_BLUE))
-}
-
 /// Uma vez, em `GtApp::new`: fontes, ícones (regular e preenchido), tema e destaque.
 pub(crate) fn install_theme(ctx: &egui::Context, mode: crate::core::settings::ThemeMode) {
-    crate::fluent::install(ctx, kit_mode(mode), accent_base(), Some(PHOSPHOR));
+    crate::fluent::install(
+        ctx,
+        kit_mode(mode),
+        crate::fluent::ACCENT_BLUE,
+        Some(PHOSPHOR),
+    );
     crate::fluent::install_fill_icons(ctx);
 }
 
-/// Só quando o usuário troca o tema (recria os estilos).
-pub(crate) fn apply_theme(ctx: &egui::Context, mode: crate::core::settings::ThemeMode) {
-    crate::fluent::set_theme(ctx, kit_mode(mode), accent_base());
+impl GtApp {
+    fn apply_theme(&self, ctx: &egui::Context, mode: crate::core::settings::ThemeMode) {
+        crate::fluent::set_theme(ctx, kit_mode(mode), self.accent_base);
+    }
+
+    fn poll_system_accent(&mut self, ctx: &egui::Context) {
+        if let Some(Ok(Some(color))) = self.accent_request.take_result()
+            && color != self.accent_base
+        {
+            self.accent_base = color;
+            // Preserve o tema corrente, inclusive FLUENT_THEME e o de uma captura automática.
+            let mode = match ctx.options(|o| o.theme_preference) {
+                egui::ThemePreference::Light => crate::fluent::ThemeMode::Light,
+                egui::ThemePreference::Dark => crate::fluent::ThemeMode::Dark,
+                egui::ThemePreference::System => crate::fluent::ThemeMode::System,
+            };
+            crate::fluent::set_theme(ctx, mode, color);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -196,7 +233,13 @@ mod tests {
     use egui::{Event, Key, Modifiers};
 
     fn key(key: Key, modifiers: Modifiers) -> Event {
-        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
     }
 
     #[test]
@@ -204,7 +247,10 @@ mod tests {
         let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
         let mut files = vec![key(Key::C, cmd), key(Key::X, cmd), key(Key::V, cmd)];
         assert!(!translate_clipboard_events(&mut files, false));
-        assert_eq!(files, vec![Event::Copy, Event::Cut, Event::Paste(String::new())]);
+        assert_eq!(
+            files,
+            vec![Event::Copy, Event::Cut, Event::Paste(String::new())]
+        );
         let mut text = vec![key(Key::V, cmd)];
         assert!(translate_clipboard_events(&mut text, true));
         assert!(text.is_empty());
@@ -222,15 +268,33 @@ mod tests {
     #[test]
     fn teclas_de_copiar_e_colar_viram_eventos_mesmo_sem_texto_na_area() {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
-        let keys = || vec![key(Key::C, ctrl), key(Key::X, ctrl), key(Key::V, ctrl), key(Key::V, Modifiers::NONE)];
+        let keys = || {
+            vec![
+                key(Key::C, ctrl),
+                key(Key::X, ctrl),
+                key(Key::V, ctrl),
+                key(Key::V, Modifiers::NONE),
+            ]
+        };
 
         let mut ev = keys();
         assert!(!translate_clipboard_events(&mut ev, false));
-        assert_eq!(ev, vec![Event::Copy, Event::Cut, Event::Paste(String::new()), key(Key::V, Modifiers::NONE)]);
+        assert_eq!(
+            ev,
+            vec![
+                Event::Copy,
+                Event::Cut,
+                Event::Paste(String::new()),
+                key(Key::V, Modifiers::NONE)
+            ]
+        );
 
         // Num campo de texto, o Ctrl+V pede o texto ao sistema e não cola arquivos.
         let mut ev = keys();
         assert!(translate_clipboard_events(&mut ev, true));
-        assert_eq!(ev, vec![Event::Copy, Event::Cut, key(Key::V, Modifiers::NONE)]);
+        assert_eq!(
+            ev,
+            vec![Event::Copy, Event::Cut, key(Key::V, Modifiers::NONE)]
+        );
     }
 }

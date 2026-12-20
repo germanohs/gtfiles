@@ -5,6 +5,13 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) fn is_valid_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && !matches!(name, "." | "..")
+        && !name.contains(['/', '\\', '\0'])
+        && (!cfg!(windows) || !name.contains(':'))
+}
+
 const URI_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
@@ -52,7 +59,15 @@ pub(crate) fn absolute_path(path: &Path) -> PathBuf {
 }
 
 pub fn normalize_lexical(path: &Path) -> PathBuf {
-    let abs = absolute_path(path);
+    let abs: std::borrow::Cow<'_, Path> = if path.is_absolute() {
+        std::borrow::Cow::Borrowed(path)
+    } else {
+        std::borrow::Cow::Owned(
+            std::env::current_dir()
+                .unwrap_or_else(|_| fallback_root())
+                .join(path),
+        )
+    };
     let mut out = PathBuf::with_capacity(abs.as_os_str().len());
     for comp in abs.components() {
         match comp {
@@ -178,8 +193,14 @@ pub fn unique_path(path: &Path, is_directory: bool, reserved: &mut HashSet<PathB
     if fs::symlink_metadata(path).is_err() && reserved.insert(name_key(path)) {
         return path.to_owned();
     }
-    let fallback = fallback_root();
-    let parent = path.parent().unwrap_or(fallback.as_path());
+    let fallback;
+    let parent = match path.parent() {
+        Some(p) => p,
+        None => {
+            fallback = fallback_root();
+            fallback.as_path()
+        }
+    };
     let (stem, ext) = if is_directory {
         (
             path.file_name()
@@ -340,16 +361,18 @@ pub fn expand_address(raw: &str, home: &Path, base: &Path) -> PathBuf {
     normalize_lexical(&base.join(expanded))
 }
 
-pub fn unescape_mount_path(raw: &str) -> String {
-    raw.replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entry_name_is_a_single_local_component() {
+        for invalid in ["", ".", "..", "a/b", "a\\b", "a\0b"] {
+            assert!(!is_valid_entry_name(invalid));
+        }
+        assert!(is_valid_entry_name(".configuração"));
+        assert_eq!(is_valid_entry_name("C:relative"), !cfg!(windows));
+    }
 
     #[test]
     fn selection_matches_pairwise_comparison_and_preserves_ties() {
