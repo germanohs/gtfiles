@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 0.0.17** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md#english).
+This manual covers **GT Files 0.0.18** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.18/docs/macOS.md#english).
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -29,7 +29,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [0.0.17 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [0.0.18 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.18). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 To build from source on Linux, install stable Rust, Clang, LLD and OpenGL development libraries. Run these commands in the source directory.
 

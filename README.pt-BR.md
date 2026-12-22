@@ -4,35 +4,35 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Windows, Linux e macOS</strong></p>
 
-[English](README.md) · **Português** · [v0.0.17](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v0.0.18](https://github.com/germanohs/gtfiles/releases/tag/v0.0.18) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 0.0.17** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
+**Baixar GT Files 0.0.18** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-macos-universal.zip)
 
-**Novidades da 0.0.17** · Propriedades em segundo plano, Desfazer mais preciso e cópias paralelas para Btrfs. [Ver mudanças](#novidades-da-0017)
+**Novidades da 0.0.18** · Movimentações e cópias como root mais seguras, pesquisa mais previsível e janela que não trava ao salvar ou colar. [Ver mudanças](#novidades-da-0018)
 
 ![GT Files 0.0.15 em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-0017) · [Novidades](#novidades-da-0017) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Plataformas](#recursos-por-plataforma) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-0018) · [Novidades](#novidades-da-0018) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Plataformas](#recursos-por-plataforma) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 0.0.17
+## Baixar 0.0.18
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-windows-x86_64.zip) | Abra `GTFiles.exe` |
-| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-linux-x86_64.tar.gz) | Execute `./GTFiles` |
-| macOS 12+ · Universal | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
+| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-windows-x86_64.zip) | Abra `GTFiles.exe` |
+| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| macOS 12+ · Universal | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17) · [Código-fonte das três plataformas · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.18) · [Código-fonte das três plataformas · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-source.zip)
 
 Os pacotes de Windows e Linux incluem os manuais em português e inglês. O executável do Windows foi compilado com MinGW-w64 no Linux. O aplicativo para macOS tem assinatura ad hoc e não tem notarização da Apple.
 
-## Novidades da 0.0.17
+## Novidades da 0.0.18
 
-- **Propriedades.** O GT Files consulta metadados, links e espaço do volume em segundo plano e descarta resultados antigos ao mudar a seleção.
-- **Desfazer.** O aplicativo registra os arquivos que conseguiu copiar. Isso evita duas listagens completas da pasta de destino. [Testes de cópia e Desfazer](docs/benchmark/copia-desfazer-2026-12-20.md)
-- **Linux e Btrfs.** O modo padrão pode antecipar gravações em lotes de três ou mais arquivos a partir de 32 MiB por arquivo. Nos [testes entre dois SSDs](docs/benchmark/limite-32-mib-btrfs-2026-12-20.md), quatro arquivos de 32 MiB fora do cache levaram 21,84% menos tempo até a sincronização. O motor levou 1,54 ms a mais para retornar.
+- **Operações de arquivo.** Ao mover, os dados são gravados no disco antes de apagar a origem. **Manter ambos** em pastas que exigem administrador renomeia o item que chega em vez de criar cópias de backup. O tamanho de pastas em Propriedades ignora outros discos montados dentro da pasta.
+- **Pesquisa.** Só `AND`, `OR` e `NOT` em maiúsculas são operadores. As opções **Ocultos** e **Subpastas** do formulário avançado valem só para aquela pesquisa. Expressões regulares e pesquisas booleanas leem arquivos grandes em blocos, e a extração de texto de PDF pode ser cancelada.
+- **Interface.** Salvar configurações, criar a regra do KWin e colar não travam mais a janela. Nomes em hebraico e árabe aparecem com as letras certas e na ordem de leitura. A árvore de pastas não pisca ao recarregar, e as contagens usam singular (“1 pasta”).
 
 ## Desempenho
 
@@ -256,12 +256,12 @@ A versão 0.0.15 passou em [105 testes por arquitetura](https://github.com/germa
 
 ## Compilar a partir do código-fonte
 
-Para macOS, use a tag `v0.0.17` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
+Para macOS, use a tag `v0.0.18` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
 
 No Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Os comandos abaixo preservam o número da versão.
 
 ```bash
-git clone --branch v0.0.17 https://github.com/germanohs/gtfiles.git
+git clone --branch v0.0.18 https://github.com/germanohs/gtfiles.git
 cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
