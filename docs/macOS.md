@@ -2,19 +2,19 @@
 
 [English](#english)
 
-O [GT Files 0.0.18 para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.18) reúne Apple Silicon e Intel em um único aplicativo. O alvo mínimo de compilação é o macOS 12.
+O [GT Files 0.0.17 para macOS](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17) reúne Apple Silicon e Intel em um único aplicativo. O alvo mínimo de compilação é o macOS 12.
 
 ## Baixar e abrir
 
-1. Baixe `GTFiles-0.0.18-macos-universal.zip` e `SHA256SUMS` da release 0.0.18. Salve os dois na mesma pasta.
-2. Nessa pasta, execute `grep -F '  GTFiles-0.0.18-macos-universal.zip' SHA256SUMS | shasum -a 256 -c -` no Terminal. Confira se o nome do ZIP aparece com `OK`.
+1. Baixe `GTFiles-0.0.17-macos-universal.zip` e `SHA256SUMS` da release 0.0.17. Salve os dois na mesma pasta.
+2. Nessa pasta, execute `grep -F '  GTFiles-0.0.17-macos-universal.zip' SHA256SUMS | shasum -a 256 -c -` no Terminal. Confira se o nome do ZIP aparece com `OK`.
 3. Extraia o ZIP pelo Finder e abra **GT Files.app**. Use uma pasta com cópias de teste. **Excluir é permanente** e não envia arquivos à Lixeira.
 
 O pacote tem assinatura local ad hoc. O macOS pode bloquear a abertura porque o aplicativo não tem assinatura Developer ID nem notarização da Apple. Consulte as [orientações da Apple](https://support.apple.com/pt-br/102445) ou compile o aplicativo a partir dos fontes.
 
 ## Compilar no Mac
 
-Use a tag [`v0.0.18`](https://github.com/germanohs/gtfiles/tree/v0.0.18) para compilar o aplicativo, com Rust estável instalado pelo rustup e as ferramentas de linha de comando do Xcode. Na pasta que contém `Cargo.toml`, execute os comandos abaixo. O primeiro instala as bibliotecas Rust das duas arquiteturas. O segundo executa os testes com o caminho físico da pasta temporária. O terceiro gera o pacote universal.
+Use a tag [`v0.0.17`](https://github.com/germanohs/gtfiles/tree/v0.0.17) para compilar o aplicativo, com Rust estável instalado pelo rustup e as ferramentas de linha de comando do Xcode. Na pasta que contém `Cargo.toml`, execute os comandos abaixo. O primeiro instala as bibliotecas Rust das duas arquiteturas. O segundo executa os testes com o caminho físico da pasta temporária. O terceiro gera o pacote universal.
 
 ```bash
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -22,7 +22,7 @@ TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" MACOSX_DEPLOYMENT_TARGET=12.0 cargo t
 bash scripts/build-macos.sh
 ```
 
-O script gera `target/macos/GTFiles-0.0.18-macos-universal.zip` e preserva o número da versão nas duas compilações.
+O script gera `target/macos/GTFiles-0.0.17-macos-universal.zip` e preserva o número da versão nas duas compilações.
 
 Para testar apenas na arquitetura do Mac atual, execute `MACOSX_DEPLOYMENT_TARGET=12.0 cargo run --locked` na raiz do projeto.
 
@@ -69,7 +69,7 @@ Em **Actions → macOS → Run workflow**, o [fluxo de compilação](../.github/
 
 ## English
 
-The [macOS release](https://github.com/germanohs/gtfiles/releases/tag/v0.0.18) targets macOS 12 or later on Apple Silicon and Intel. Download the universal ZIP and `SHA256SUMS` from that release. In the download folder, run `grep -F '  GTFiles-0.0.18-macos-universal.zip' SHA256SUMS | shasum -a 256 -c -`. Check for `OK`, extract the archive and open **GT Files.app**.
+The [macOS release](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17) targets macOS 12 or later on Apple Silicon and Intel. Download the universal ZIP and `SHA256SUMS` from that release. In the download folder, run `grep -F '  GTFiles-0.0.17-macos-universal.zip' SHA256SUMS | shasum -a 256 -c -`. Check for `OK`, extract the archive and open **GT Files.app**.
 
 The app has an ad hoc signature. It lacks a Developer ID signature and Apple notarization, so macOS may block it. See [Apple’s guidance](https://support.apple.com/en-us/102445). To build locally, install stable Rust with rustup and Xcode Command Line Tools. Run the commands under [Compilar no Mac](#compilar-no-mac) from the project root.
 

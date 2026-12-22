@@ -8,7 +8,7 @@
 
 O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 0.0.18** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-macos-universal.zip)
+**Baixar GT Files 0.0.18** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
 
 **Novidades da 0.0.18** · Movimentações e cópias como root mais seguras, pesquisa mais previsível e janela que não trava ao salvar ou colar. [Ver mudanças](#novidades-da-0018)
 
@@ -22,7 +22,7 @@ O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por
 |---|---|---|
 | Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-windows-x86_64.zip) | Abra `GTFiles.exe` |
 | Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-linux-x86_64.tar.gz) | Execute `./GTFiles` |
-| macOS 12+ · Universal | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
+| macOS 12+ · Universal (0.0.17) | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
 
 [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.18) · [Código-fonte das três plataformas · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.18/GTFiles-0.0.18-source.zip)
 
@@ -256,7 +256,7 @@ A versão 0.0.15 passou em [105 testes por arquitetura](https://github.com/germa
 
 ## Compilar a partir do código-fonte
 
-Para macOS, use a tag `v0.0.18` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
+Para macOS, use a tag `v0.0.17` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
 
 No Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Os comandos abaixo preservam o número da versão.
 
