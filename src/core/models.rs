@@ -362,6 +362,33 @@ pub fn format_integer(value: u64) -> String {
     out
 }
 
+/// "1 pasta", "2 pastas": o substantivo fica no singular só quando a contagem é 1.
+pub fn count_label(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", format_integer(n), if n == 1 { one } else { many })
+}
+
+/// Contagem de pastas e arquivos da barra de status.
+pub fn directory_counts(dirs: u64, files: u64) -> String {
+    let dirs = count_label(dirs, t!("pasta", "folder"), t!("pastas", "folders"));
+    let files = count_label(files, t!("arquivo", "file"), t!("arquivos", "files"));
+    format!("{dirs} · {files}")
+}
+
+/// O status é só a contagem de `directory_counts`, em qualquer idioma (sem aviso acrescentado)?
+pub fn is_directory_counts(status: &str) -> bool {
+    let count = |part: &str, words: [&str; 4]| {
+        part.split_once(' ').is_some_and(|(n, word)| {
+            words.contains(&word)
+                && n.bytes()
+                    .all(|b| b.is_ascii_digit() || b == b'.' || b == b',')
+        })
+    };
+    status.split_once(" · ").is_some_and(|(dirs, files)| {
+        count(dirs, ["pasta", "pastas", "folder", "folders"])
+            && count(files, ["arquivo", "arquivos", "file", "files"])
+    })
+}
+
 pub fn format_decimal(value: f64, decimals: usize) -> String {
     use std::fmt::Write;
     let mut out = String::with_capacity(26);
@@ -394,9 +421,10 @@ pub fn format_size(size: u64) -> String {
         out.push_str(" B");
         return out;
     }
-    let (unit, label, decimals) = if size < MB {
+    // A unidade sai do valor já arredondado: 1.048.575 B seria "1.024,0 KB".
+    let (unit, label, decimals) = if size < MB - KB / 20 {
         (KB, " KB", 1)
-    } else if size < GB {
+    } else if size < GB - MB / 20 {
         (MB, " MB", 1)
     } else {
         (GB, " GB", 2)

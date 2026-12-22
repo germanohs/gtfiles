@@ -1,6 +1,7 @@
 use crate::core::models::format_size;
 use crate::platform::types::StorageVolume;
 use crate::platform::windows::fs_ops::to_wide_null;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -151,6 +152,11 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
 
 /// Completa uma unidade antes de mostrar as propriedades: no Windows a listagem já traz tudo.
 pub fn complete_volume(_volume: &mut StorageVolume) {}
+
+/// O std já entrega pastas de montagem e junções como links, que a contagem não segue.
+pub fn mount_points() -> HashSet<PathBuf> {
+    HashSet::new()
+}
 
 pub fn mount_block_device(device_path: &Path) -> Result<PathBuf, String> {
     if device_path.is_dir() {

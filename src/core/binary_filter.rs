@@ -67,7 +67,9 @@ pub fn is_document_path(path: &Path) -> bool {
 #[inline(always)]
 fn is_disallowed_ascii_byte(b: u8) -> bool {
     // Sem tabela na memória: expressão bitwise/aritmética permite auto-vetorização AVX2/SSE2 pelo LLVM.
-    ((b < 0x20) & (b != b'\t') & (b != b'\n') & (b != b'\r') & (b != 0x0C)) | (b == 0x7F)
+    // ESC (0x1B) é texto: logs coloridos (ANSI) passariam de 1% e sumiriam da pesquisa.
+    ((b < 0x20) & (b != b'\t') & (b != b'\n') & (b != b'\r') & (b != 0x0C) & (b != 0x1B))
+        | (b == 0x7F)
 }
 
 #[inline]

@@ -3,7 +3,7 @@ use crate::app::directory::read_directory;
 use crate::app::search_service::FileSearchService;
 use crate::app::state::{AppState, UiEvent};
 use crate::core::matcher::FileSearchMatcher;
-use crate::core::models::{ExplorerItem, SortColumn, format_integer};
+use crate::core::models::{ExplorerItem, SortColumn, directory_counts, format_integer};
 use crate::core::network_models::{NetworkConnectRequest, parse_network_uri};
 use crate::core::operation_progress::CancelToken;
 use crate::core::paths::{expand_address, normalize_lexical};
@@ -11,15 +11,6 @@ use crate::core::search_query::{CompiledSearchQuery, SearchRequest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-
-fn directory_counts(dirs: usize, files: usize) -> String {
-    tf!(
-        "{} pastas · {} arquivos",
-        "{} folders · {} files",
-        format_integer(dirs as u64),
-        format_integer(files as u64)
-    )
-}
 
 // Somente os dados necessários para desfazer o último passo se a leitura falhar.
 enum Step {
@@ -164,6 +155,10 @@ impl ExplorerController {
     pub fn set_show_hidden(&mut self, show: bool) {
         if self.state.show_hidden != show {
             self.state.show_hidden = show;
+            // O botão vale também para a pesquisa avançada ativa; recarregar não mistura o global.
+            if let Some(req) = self.state.active_tab_mut().active_search_request.as_mut() {
+                req.show_hidden = show;
+            }
             self.reload();
         }
     }
@@ -171,6 +166,9 @@ impl ExplorerController {
     pub fn set_search_subfolders(&mut self, enabled: bool) {
         if self.state.settings.search_subfolders != enabled {
             self.state.settings.search_subfolders = enabled;
+            if let Some(req) = self.state.active_tab_mut().active_search_request.as_mut() {
+                req.search_subfolders = enabled;
+            }
             if !self.state.active_tab().search_text.trim().is_empty()
                 || self.state.active_tab().active_search_request.is_some()
             {
@@ -189,7 +187,7 @@ impl ExplorerController {
             self.state.recompute_visible();
             let text = self.state.active_tab().search_text.trim();
             self.state.status = if text.is_empty() {
-                directory_counts(self.state.dir_count, self.state.file_count)
+                directory_counts(self.state.dir_count as u64, self.state.file_count as u64)
             } else {
                 tf!(
                     "{} item(ns) encontrado(s) para \"{}\"",
@@ -201,9 +199,7 @@ impl ExplorerController {
         }
     }
 
-    pub fn start_advanced_search(&mut self, mut req: SearchRequest) -> Result<(), String> {
-        req.search_subfolders = self.state.settings.search_subfolders || req.search_subfolders;
-        req.show_hidden = self.state.show_hidden || req.show_hidden;
+    pub fn start_advanced_search(&mut self, req: SearchRequest) -> Result<(), String> {
         let query = CompiledSearchQuery::compile(&req).map_err(|err| err.to_string())?;
         self.state.active_tab_mut().search_text = req.name_query.clone();
         self.state.last_search_result = None;
@@ -260,8 +256,6 @@ impl ExplorerController {
         let active = if let Some(mut req) = self.state.active_tab().active_search_request.clone() {
             req.name_query
                 .clone_from(&self.state.active_tab().search_text);
-            req.search_subfolders |= self.state.settings.search_subfolders;
-            req.show_hidden |= self.state.show_hidden;
             match CompiledSearchQuery::compile(&req) {
                 Ok(query) => Some((req, query)),
                 Err(err) => {
@@ -430,7 +424,7 @@ impl ExplorerController {
                         return None;
                     }
                     let dirs = items.iter().filter(|item| item.is_directory).count();
-                    let mut status = directory_counts(dirs, items.len() - dirs);
+                    let mut status = directory_counts(dirs as u64, (items.len() - dirs) as u64);
                     if skipped > 0 {
                         status.push_str(&tf!(
                             " · {skipped} falhas de leitura",

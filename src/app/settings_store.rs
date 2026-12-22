@@ -15,6 +15,7 @@ use crate::core::settings::{ConfigLocation, ExplorerSettings};
 use crate::platform::fs_ops::dir_is_writable;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 fn exe_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -191,6 +192,69 @@ pub(crate) fn save_with_path(settings: &mut ExplorerSettings) -> io::Result<Path
         let _ = settings.save_to_with(&anchor, crate::platform::fs_ops::atomic_replace);
     }
     Ok(target)
+}
+
+/// Grava as preferências numa thread própria, na ordem dos pedidos. Os pedidos que chegam
+/// durante uma gravação se juntam: só o mais novo vai para o disco.
+pub(crate) struct SettingsWriter {
+    tx: mpsc::Sender<ExplorerSettings>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl SettingsWriter {
+    pub(crate) fn spawn(
+        mut write: impl FnMut(ExplorerSettings) + Send + 'static,
+    ) -> io::Result<Self> {
+        let (tx, rx) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("gt-settings".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    write(rx.try_iter().last().unwrap_or(first));
+                }
+            })?;
+        Ok(Self { tx, thread })
+    }
+
+    /// `false` se a thread parou: quem chamou grava direto.
+    pub(crate) fn send(&self, settings: ExplorerSettings) -> bool {
+        self.tx.send(settings).is_ok()
+    }
+
+    /// Fecha a fila e espera a última gravação.
+    pub(crate) fn finish(self) {
+        drop(self.tx);
+        let _ = self.thread.join();
+    }
+}
+
+#[test]
+fn settings_writer_keeps_order_and_skips_stale_pending_versions() {
+    use std::sync::{Arc, Mutex};
+    let (started, wait_started) = mpsc::channel();
+    let (release, wait_release) = mpsc::channel::<()>();
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&written);
+    let writer = SettingsWriter::spawn(move |s| {
+        log.lock().unwrap().push(s.last_active_tab);
+        // A primeira gravação fica presa até as próximas entrarem na fila.
+        if s.last_active_tab == 1 {
+            started.send(()).unwrap();
+            wait_release.recv().unwrap();
+        }
+    })
+    .unwrap();
+    let tab = |last_active_tab| ExplorerSettings {
+        last_active_tab,
+        ..Default::default()
+    };
+    assert!(writer.send(tab(1)));
+    wait_started.recv().unwrap();
+    assert!(writer.send(tab(2)));
+    assert!(writer.send(tab(3)));
+    release.send(()).unwrap();
+    writer.finish();
+    assert_eq!(*written.lock().unwrap(), vec![1, 3]);
 }
 
 #[test]

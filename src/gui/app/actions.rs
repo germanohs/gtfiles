@@ -104,11 +104,12 @@ impl GtApp {
                 as_root,
             })
         };
-        #[cfg(target_os = "linux")]
+        // No macOS a marca do recorte local fica na thread da interface (thread_local).
+        #[cfg(not(target_os = "macos"))]
         {
             self.paste_request = Request::start(ctx, read);
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         {
             let _ = ctx;
             self.paste_request = Request::Done(read());
@@ -306,8 +307,11 @@ impl GtApp {
     pub fn begin_rename_selected(&mut self) {
         if self.selected.len() == 1 {
             let idx = *self.selected.iter().next().unwrap();
-            if let Some(item) = self.ctrl.state.all_items.get(idx) {
+            // O editor só existe na linha desenhada: rola até ela; item fora da lista filtrada não abre.
+            let row = self.ctrl.state.visible.iter().position(|&v| v == idx);
+            if let (Some(item), Some(row)) = (self.ctrl.state.all_items.get(idx), row) {
                 self.rename = Some((idx, item.name.clone(), true));
+                self.scroll_to_row = Some(row);
             }
         }
     }

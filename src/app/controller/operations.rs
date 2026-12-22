@@ -529,7 +529,7 @@ impl ExplorerController {
                         dialog_error: Some(err.to_string()),
                     },
                     Ok(job) => {
-                        match job.run(
+                        let result = job.run(
                             &cancel,
                             Some(move |pct| {
                                 let _ = tx.send(UiEvent::ArchiveProgress {
@@ -538,7 +538,15 @@ impl ExplorerController {
                                     label: format!("{label} ({pct}%)"),
                                 });
                             }),
-                        ) {
+                        );
+                        // Cancelado (255) ou erro fatal (2+): o arquivo novo ficaria incompleto. O
+                        // destino não existia antes (nome livre ou recusado em `prepare_compression`).
+                        if action == ArchiveAction::Compress
+                            && matches!(result, Ok(code) if code >= 2)
+                        {
+                            let _ = std::fs::remove_file(&job.destination);
+                        }
+                        match result {
                             Ok(0) => UiEvent::ArchiveFinished {
                                 id,
                                 status: tf!(

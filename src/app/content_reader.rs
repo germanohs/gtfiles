@@ -13,7 +13,7 @@ use crate::core::search_query::ContentEncoding;
 pub use encoding::{
     ResolvedEncoding, StrictStreamDecoder, detect_encoding, resolve_encoding, try_detect_bom,
 };
-pub(super) use plain::{READ_BUFFER_SIZE, Source, with_encoding_fallback};
+pub(super) use plain::{READ_BUFFER_SIZE, Source, search_plain_text, with_encoding_fallback};
 use std::io;
 use std::path::Path;
 use thiserror::Error;

@@ -305,7 +305,17 @@ impl ExplorerSettings {
     pub fn load_from(path: &Path) -> Self {
         let mut settings = fs::read_to_string(path)
             .ok()
-            .and_then(|raw| serde_json::from_str::<ExplorerSettings>(&raw).ok())
+            .and_then(|raw| {
+                serde_json::from_str::<ExplorerSettings>(&raw)
+                    .inspect_err(|_| {
+                        // Arquivo de outra versão ou editado à mão: o próximo salvamento gravaria o
+                        // padrão por cima (favoritos, abas); uma cópia fica ao lado para recuperar.
+                        let mut backup = path.as_os_str().to_owned();
+                        backup.push(".bak");
+                        let _ = fs::write(backup, &raw);
+                    })
+                    .ok()
+            })
             .unwrap_or_default();
         settings.normalize();
         settings
@@ -439,12 +449,11 @@ impl ExplorerSettings {
             .and_then(|n| n.to_str())
             .unwrap_or("settings.json");
         let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", Uuid::new_v4().simple()));
-        {
-            let mut f = File::create(&tmp_path)?;
+        let written = File::create(&tmp_path).and_then(|mut f| {
             f.write_all(json.as_bytes())?;
-            f.sync_all()?;
-        }
-        if let Err(err) = replace_fn(&tmp_path, path) {
+            f.sync_all()
+        });
+        if let Err(err) = written.and_then(|()| replace_fn(&tmp_path, path)) {
             let _ = fs::remove_file(&tmp_path);
             return Err(err);
         }

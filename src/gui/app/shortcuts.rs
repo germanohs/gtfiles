@@ -6,6 +6,13 @@ use super::{GtApp, Modal, Page};
 
 impl GtApp {
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // Editor de nome que saiu da tela (rolagem, outra página) perde o foco sem ver o clique fora;
+        // termina do mesmo jeito, cancelando, para não travar os atalhos.
+        if self.rename.as_ref().is_some_and(|(_, _, focus)| !*focus) && !ctx.text_edit_focused() {
+            self.rename = None;
+            // O Esc que tirou o foco do editor só cancela o nome, sem limpar a seleção mais abaixo.
+            ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        }
         // Com um diálogo aberto nenhum atalho age por trás dele (a pasta atual não muda sob o diálogo).
         if self.modal.is_some()
             || (self.ctrl.state.is_loading && !self.ctrl.state.all_items.is_empty())
@@ -70,7 +77,7 @@ impl GtApp {
         };
         if show_hidden {
             let v = !self.ctrl.state.show_hidden;
-            self.ctrl.set_show_hidden(v);
+            self.set_show_hidden(v);
         }
         if consume(Modifiers::COMMAND | Modifiers::SHIFT, Key::N) {
             self.modal = Some(Modal::new_folder());
@@ -240,5 +247,46 @@ impl GtApp {
                 self.scroll_to_row = Some(row);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_de_nome_fora_da_tela_nao_trava_os_atalhos() {
+        let ctx = egui::Context::default();
+        let state = crate::app::state::AppState::with_settings(Default::default());
+        let mut app = GtApp::from_state(&eframe::CreationContext::_new_kittest(ctx.clone()), state);
+        let frame = |app: &mut GtApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.handle_shortcuts(ui.ctx()));
+            out.textures_delta.clear();
+        };
+        // Ainda esperando a linha aparecer para pedir o foco: continua aberto.
+        app.rename = Some((0, "a".into(), true));
+        frame(&mut app, vec![]);
+        assert!(app.rename.is_some());
+        // Já mostrado e sem foco (a linha saiu da tela): termina como um clique fora.
+        app.rename = Some((0, "a".into(), false));
+        frame(&mut app, vec![]);
+        assert!(app.rename.is_none());
+        // O Esc que fecha o editor não limpa a seleção.
+        app.rename = Some((0, "a".into(), false));
+        app.selected.insert(0);
+        let esc = egui::Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut app, vec![esc]);
+        assert!(app.rename.is_none());
+        assert!(app.selected.contains(&0));
     }
 }

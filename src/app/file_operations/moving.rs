@@ -9,7 +9,7 @@ use crate::core::paths::{
 };
 use crate::core::settings::OperationProfile;
 use crate::platform::copier::rename_noreplace;
-use crate::platform::fs_ops::{check_exact_path, volume_id};
+use crate::platform::fs_ops::{check_exact_path, flush_filesystem, volume_id};
 use crate::platform::paths::name_key;
 use std::collections::HashSet;
 use std::fs;
@@ -216,7 +216,13 @@ impl FileOperationService {
             final_progress = copy_res.final_progress;
             final_progress.completed_files += renamed;
             final_progress.total_files += renamed;
-            if copy_ok && let Some(plan) = plan {
+            // A origem só some depois que a cópia chegou ao disco: com ela ainda no cache, faltar
+            // energia ou tirar o pendrive logo depois perderia os dois lados.
+            let flushed = copy_ok
+                && flush_filesystem(&dest)
+                    .map_err(|err| errors.push(format!("{}: {err}", dest.display())))
+                    .is_ok();
+            if flushed && let Some(plan) = plan {
                 // Apaga só o que foi inventariado e copiado, conferindo cada arquivo com o inventário:
                 // um arquivo criado ou alterado na origem durante a cópia fica (e a pasta dele também).
                 let del_res = Self::delete_from_plan(

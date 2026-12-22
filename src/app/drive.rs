@@ -174,10 +174,11 @@ pub fn execute(
     cancel: &CancelToken,
     report: &(dyn Fn(Progress) + Sync),
 ) -> io::Result<Outcome> {
+    let mut claimed = None;
     let _guard = match &job {
         Job::Scheduled(plan) => {
             let file = lock()?;
-            plan.claim()?;
+            claimed = Some(plan.claim()?);
             Some(file)
         }
         Job::Forget | Job::Backup { .. } | Job::Connect(_) => Some(lock()?),
@@ -214,7 +215,12 @@ pub fn execute(
         }
         Job::Scheduled(plan) => {
             runner.use_remote(&plan.remote)?;
-            runner.backup(&plan.remote, &plan.sources, false)
+            let done = runner.backup(&plan.remote, &plan.sources, false)?;
+            // Se não gravar a nova data, o pior caso é repetir o backup dentro de uma hora.
+            if let Some((claimed, next)) = claimed {
+                let _ = claimed.finish(&next);
+            }
+            Ok(done)
         }
         Job::Backup {
             remote,

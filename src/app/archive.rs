@@ -327,7 +327,19 @@ impl SevenZipIntegration {
             } else {
                 format!("{trimmed}.{ext}")
             };
-            selection.common.join(file_name)
+            let path = selection.common.join(file_name);
+            // O 7-Zip acrescentaria a seleção dentro do arquivo que já existe.
+            if fs::symlink_metadata(&path).is_ok() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    tf!(
+                        "Já existe um item chamado {}.",
+                        "An item named {} already exists.",
+                        path.display()
+                    ),
+                ));
+            }
+            path
         } else {
             selection.suggest_path(options.format)
         };

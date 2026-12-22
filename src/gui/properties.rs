@@ -10,7 +10,7 @@ use super::background::Request;
 use crate::app::folder_stats::{FolderScanState, FolderStatistics, FolderStatisticsService};
 use crate::build_info;
 use crate::core::models::{
-    ExplorerItem, folder_display_name, format_datetime_full, format_elapsed_precise,
+    ExplorerItem, count_label, folder_display_name, format_datetime_full, format_elapsed_precise,
     format_integer, format_size,
 };
 use crate::core::operation_progress::CancelToken;
@@ -519,15 +519,17 @@ impl PropertiesWindow {
                             );
                         }
                         if self.scan.is_some() && scan_error.is_none() {
+                            let files =
+                                count_label(files, t!("arquivo", "file"), t!("arquivos", "files"));
+                            let folders = count_label(
+                                folders,
+                                t!("pasta", "folder"),
+                                t!("pastas", "folders"),
+                            );
                             fluent::kv_row(
                                 ui,
                                 t!("Conteúdo", "Contents"),
-                                &tf!(
-                                    "{} arquivos · {} pastas",
-                                    "{} files · {} folders",
-                                    format_integer(files),
-                                    format_integer(folders)
-                                ),
+                                &format!("{files} · {folders}"),
                             );
                         }
                         if let Some(it) = &props.item {
@@ -601,8 +603,12 @@ impl PropertiesWindow {
                                 if s.skipped_links > 0 {
                                     fluent::kv_row(
                                         ui,
-                                        t!("Links ignorados", "Links skipped"),
-                                        &format_integer(s.skipped_links),
+                                        t!("Ignorados", "Skipped"),
+                                        &count_label(
+                                            s.skipped_links,
+                                            t!("link ou montagem", "link or mount"),
+                                            t!("links ou montagens", "links or mounts"),
+                                        ),
                                     );
                                 }
                                 if s.errors > 0 {

@@ -7,6 +7,7 @@ pub use search::AdvancedSearchForm;
 use eframe::egui::{self, Align, Layout, RichText};
 
 use super::app::GtApp;
+use super::background::Request;
 use crate::fluent::icon as I;
 
 use crate::app::state::OperationKind;
@@ -267,6 +268,14 @@ impl GtApp {
         let on_x11 = self.on_x11;
         let mut changed = false;
         let mut kwin_request = false;
+        if let Some(result) = self.kwin_job.take_result() {
+            self.kwin_message = Some(match result {
+                Ok(true) => (false, t!("Vale para as próximas janelas: feche e abra o GT Files. O KDE cuida da posição; o tamanho é guardado pelo próprio app.", "Applies to the next windows: close and reopen GT Files. KDE handles the position; the size is saved by the app itself.").to_string()),
+                Ok(false) => (false, t!("A regra foi gravada, mas não consegui avisar o KWin. Ela passa a valer depois de encerrar a sessão e entrar de novo.", "The rule was written, but KWin could not be notified. It takes effect after you log out and back in.").to_string()),
+                Err(e) => (true, e),
+            });
+            self.kwin_rule = Some(super::desktop::kwin_rule_state());
+        }
         let kwin_rule = self
             .kwin_rule
             .get_or_insert_with(super::desktop::kwin_rule_state)
@@ -849,16 +858,14 @@ impl GtApp {
         if changed {
             self.ctrl.state.save_settings();
         }
-        if kwin_request {
+        // Os comandos do KDE levam centenas de ms: rodam fora do frame.
+        if kwin_request && !self.kwin_job.pending() {
             let st = &self.ctrl.state.settings;
             let (x, y) = (st.window_x.unwrap_or(200), st.window_y.unwrap_or(120));
             let title_prefix = format!("{} ·", build_info::APP_NAME);
-            kwin_message = Some(match super::desktop::create_kwin_rule(&title_prefix, x, y) {
-                Ok(true) => (false, t!("Vale para as próximas janelas: feche e abra o GT Files. O KDE cuida da posição; o tamanho é guardado pelo próprio app.", "Applies to the next windows: close and reopen GT Files. KDE handles the position; the size is saved by the app itself.").to_string()),
-                Ok(false) => (false, t!("A regra foi gravada, mas não consegui avisar o KWin. Ela passa a valer depois de encerrar a sessão e entrar de novo.", "The rule was written, but KWin could not be notified. It takes effect after you log out and back in.").to_string()),
-                Err(e) => (true, e),
+            self.kwin_job = Request::start(ui.ctx(), move || {
+                super::desktop::create_kwin_rule(&title_prefix, x, y)
             });
-            self.kwin_rule = Some(super::desktop::kwin_rule_state());
         }
         self.kwin_message = kwin_message;
     }

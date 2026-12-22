@@ -4,6 +4,7 @@ mod events;
 mod navigation;
 mod operations;
 mod sidebar;
+use crate::app::settings_store::{SettingsWriter, save_with_path};
 use crate::app::state::{AppState, UiEvent};
 #[cfg(feature = "gui")]
 pub(crate) use entry::EntryEdit;
@@ -111,6 +112,15 @@ impl ExplorerController {
 
     pub fn sender(&self) -> EventSender {
         self.tx.clone()
+    }
+
+    /// Grava as preferências numa thread própria; o resultado volta pelo canal de eventos.
+    pub fn start_settings_writer(&mut self) {
+        let tx = self.tx.clone();
+        self.state.settings_writer = SettingsWriter::spawn(move |mut settings| {
+            let _ = tx.send(UiEvent::SettingsSaved(save_with_path(&mut settings)));
+        })
+        .ok();
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

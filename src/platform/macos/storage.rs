@@ -1,6 +1,7 @@
 //! Volumes apresentados no Finder. A tabela do kernel inclui também as
 //! montagens internas do APFS, que não devem aparecer na barra lateral.
 use crate::platform::StorageVolume;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::ffi::OsStringExt;
@@ -54,21 +55,35 @@ fn mount(entry: &libc::statfs) -> Option<Mount> {
     })
 }
 
-pub(super) fn mounts() -> Vec<Mount> {
+/// Tabela inteira do kernel, com as montagens internas do APFS.
+fn mount_table() -> Vec<libc::statfs> {
     // O controlador consulta discos e rede em paralelo. getfsstat usa memória
     // do chamador, ao contrário de getmntinfo. MNT_NOWAIT evita esperar pelo NAS.
     let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
-    let mut volumes = Vec::new();
+    let mut entries = Vec::new();
     if count > 0 {
         // Margem para novos volumes montados entre as duas chamadas.
         let capacity = count as usize + 8;
         if let Ok(bytes) = i32::try_from(capacity * size_of::<libc::statfs>()) {
             // statfs do Darwin contém apenas inteiros e vetores de inteiros.
-            let mut entries = vec![unsafe { std::mem::zeroed::<libc::statfs>() }; capacity];
+            entries = vec![unsafe { std::mem::zeroed::<libc::statfs>() }; capacity];
             let n = unsafe { libc::getfsstat(entries.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
-            volumes.extend(entries.iter().take(n.max(0) as usize).filter_map(mount));
+            entries.truncate(n.max(0) as usize);
         }
     }
+    entries
+}
+
+/// st_dev não serve: /Users e outros firmlinks têm o dispositivo do volume Data.
+pub fn mount_points() -> HashSet<PathBuf> {
+    mount_table()
+        .iter()
+        .map(|entry| PathBuf::from(field(&entry.f_mntonname)))
+        .collect()
+}
+
+pub(super) fn mounts() -> Vec<Mount> {
+    let mut volumes: Vec<Mount> = mount_table().iter().filter_map(mount).collect();
     volumes.sort_by(|a, b| a.point.cmp(&b.point));
     if !volumes.first().is_some_and(|m| m.point == Path::new("/")) {
         volumes.insert(

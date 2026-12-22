@@ -3,8 +3,8 @@ use super::storage_parsers::{
     unescape_mount_path,
 };
 use crate::platform::types::StorageVolume;
-use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
@@ -70,6 +70,49 @@ pub fn list_storage_volumes() -> Vec<StorageVolume> {
 pub(super) fn mount_fields(line: &str) -> Option<(&str, &str, &str)> {
     let mut fields = line.split_whitespace();
     Some((fields.next()?, fields.next()?, fields.next()?))
+}
+
+/// Comparar st_dev pularia subvolumes Btrfs não montados, que são dados reais da pasta.
+pub fn mount_points() -> HashSet<PathBuf> {
+    // Com perda: um nome fora de UTF-8 invalida só a própria linha, não a tabela toda.
+    fs::read("/proc/self/mountinfo")
+        .map(|bytes| mount_point_set(&String::from_utf8_lossy(&bytes)))
+        .unwrap_or_default()
+}
+
+/// Pontos de montagem do mountinfo, menos a pasta montada sobre si mesma (/nix/store no
+/// NixOS, /usr no ostree): ali os dados são os da própria pasta e entram na conta.
+fn mount_point_set(text: &str) -> HashSet<PathBuf> {
+    let mounts: Vec<(&str, &str, &str, PathBuf, PathBuf)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.split_whitespace();
+            let (id, parent, dev) = (f.next()?, f.next()?, f.next()?);
+            let root = PathBuf::from(unescape_mount_path(f.next()?));
+            Some((
+                id,
+                parent,
+                dev,
+                root,
+                PathBuf::from(unescape_mount_path(f.next()?)),
+            ))
+        })
+        .collect();
+    let by_id: HashMap<&str, usize> = mounts.iter().enumerate().map(|(i, m)| (m.0, i)).collect();
+    mounts
+        .iter()
+        .filter(|(_, parent, dev, root, point)| {
+            let Some(p) = by_id.get(parent).map(|&i| &mounts[i]) else {
+                return true;
+            };
+            let self_bind = p.2 == *dev
+                && point
+                    .strip_prefix(&p.4)
+                    .is_ok_and(|rel| p.3.join(rel) == *root);
+            !self_bind
+        })
+        .map(|m| m.4.clone())
+        .collect()
 }
 
 fn fallback_mounted_local_volumes() -> Vec<StorageVolume> {
@@ -398,4 +441,25 @@ fn mount_entry(mount_point: &Path) -> Option<(String, String)> {
         .find_map(|(dev, mp, fs)| {
             (unescape_mount_path(mp) == want).then(|| (dev.to_owned(), fs.to_owned()))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mount_points_skip_self_binds_and_keep_escaped_spaces() {
+        let set = mount_point_set(concat!(
+            "1 0 0:35 /@ / rw - btrfs /dev/a rw\n",
+            "2 1 0:35 /@home /home rw - btrfs /dev/a rw\n",
+            "3 1 0:35 /@/nix/store /nix/store ro - btrfs /dev/a rw\n",
+            "4 1 0:35 /@/srv/dados /mnt/dados rw - btrfs /dev/a rw\n",
+            "5 1 0:50 / /mnt/meu\\040nas rw - cifs //nas/a\\040b rw\n",
+            "6 1 0:9 / /proc rw - proc proc rw\n\n",
+        ));
+        let mut got: Vec<_> = set.iter().map(|p| p.to_str().unwrap()).collect();
+        got.sort();
+        // /nix/store é a mesma pasta montada sobre si; /mnt/dados repetiria /srv/dados.
+        assert_eq!(got, ["/", "/home", "/mnt/dados", "/mnt/meu nas", "/proc"]);
+    }
 }

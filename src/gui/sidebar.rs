@@ -159,11 +159,34 @@ impl GtApp {
         !(collapsed ^ toggle)
     }
 
-    /// Pede (em segundo plano) as subpastas de `path` para a árvore.
-    pub fn tree_request(&mut self, path: &Path) {
-        if self.tree_children.contains_key(path) || self.tree_pending.values().any(|p| p == path) {
+    /// Ocultos valem também para a árvore: as pastas já lidas nela são relidas com o filtro novo.
+    pub fn set_show_hidden(&mut self, show: bool) {
+        if self.ctrl.state.show_hidden == show {
             return;
         }
+        self.ctrl.set_show_hidden(show);
+        // Os nós abertos mantêm a lista até a nova chegar; pedidos com o filtro antigo são descartados.
+        // shortcut: nós fechados perdem a lista e mostram a seta até serem abertos, reler também esses se incomodar.
+        self.tree_pending.clear();
+        self.tree_children
+            .retain(|k, _| self.tree_expanded.contains(k));
+        for path in self.tree_expanded.clone() {
+            self.tree_refresh(&path);
+        }
+    }
+
+    /// Pede (em segundo plano) as subpastas de `path` para a árvore.
+    pub fn tree_request(&mut self, path: &Path) {
+        if !self.tree_children.contains_key(path) && !self.tree_pending.values().any(|p| p == path)
+        {
+            self.tree_refresh(path);
+        }
+    }
+
+    /// Relê as subpastas de `path` sem apagar as atuais, que ficam na tela até a resposta (sem piscar).
+    /// Um pedido anterior ainda em andamento é descartado: pode ter lido a pasta antes da mudança.
+    pub fn tree_refresh(&mut self, path: &Path) {
+        self.tree_pending.retain(|_, p| p.as_path() != path);
         let id = self.ctrl.state.alloc_tree_node_id();
         self.tree_pending.insert(id, path.to_path_buf());
         self.ctrl.load_tree_children(id, path.to_path_buf());
@@ -806,5 +829,33 @@ impl GtApp {
                 ui.close();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ocultos_mantem_a_lista_dos_nos_abertos_ate_a_nova_chegar() {
+        let ctx = egui::Context::default();
+        let state = crate::app::state::AppState::with_settings(Default::default());
+        let mut app = GtApp::from_state(&eframe::CreationContext::_new_kittest(ctx), state);
+        let dir = tempfile::tempdir().unwrap();
+        let (open, closed) = (dir.path().join("aberta"), dir.path().join("fechada"));
+        let old = std::sync::Arc::new(vec![("velha".to_string(), open.join("velha"))]);
+        app.tree_expanded.insert(open.clone());
+        app.tree_children.insert(open.clone(), old.clone());
+        app.tree_children.insert(closed.clone(), Default::default());
+        // Já lido: tree_request não pede de novo.
+        app.tree_request(&open);
+        assert!(app.tree_pending.is_empty());
+        let show = !app.ctrl.state.show_hidden;
+        app.set_show_hidden(show);
+        app.tree_refresh(&open);
+        // O nó aberto mostra a lista antiga até a resposta e só o último pedido vale; o fechado é esquecido.
+        assert!(std::sync::Arc::ptr_eq(&app.tree_children[&open], &old));
+        assert!(!app.tree_children.contains_key(&closed));
+        assert_eq!(app.tree_pending.len(), 1);
     }
 }

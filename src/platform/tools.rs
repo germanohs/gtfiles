@@ -6,6 +6,8 @@ use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 /// Alocador usado pelo executável (ver main.rs).
 pub fn allocator_name() -> &'static str {
@@ -143,11 +145,24 @@ pub fn extract_pdf_text(
         PDFTOTEXT.get_or_init(|| path)
     };
     let mut cmd = Command::new(executable);
+    cmd.args(["-enc", "UTF-8", "-nopgbrk", "-q", "--"])
+        .arg(path)
+        .arg("-");
+    run_pdftotext(cmd, cancel, max_chars, PDFTOTEXT_TIMEOUT)
+}
+
+// Um PDF danificado pode prender o pdftotext; o limite deixa a pesquisa terminar.
+// shortcut: um PDF válido que leve mais de 5 min também vira erro, aumentar se houver relatos.
+const PDFTOTEXT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+fn run_pdftotext(
+    mut cmd: Command,
+    cancel: &CancelToken,
+    max_chars: usize,
+    timeout: Duration,
+) -> Result<String, PdfExtractError> {
     configure_background_command(&mut cmd);
     let mut child = match cmd
-        .args(["-enc", "UTF-8", "-nopgbrk", "-q", "--"])
-        .arg(path)
-        .arg("-")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -160,7 +175,7 @@ pub fn extract_pdf_text(
         Err(err) => return Err(PdfExtractError::Io(err)),
     };
 
-    let mut stdout = child.stdout.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
 
     let stderr_handle = std::thread::spawn(move || {
@@ -169,37 +184,48 @@ pub fn extract_pdf_text(
         s
     });
 
-    let mut raw = Vec::new();
-    let mut buf = [0u8; 32 * 1024];
     let max_bytes = max_chars.saturating_mul(4);
-    loop {
-        if cancel.is_cancelled() {
+    // O pdftotext costuma escrever só no fim; ler em outra thread deixa o laço ver o cancelamento.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut raw = Vec::new();
+        let read = stdout.take(max_bytes as u64).read_to_end(&mut raw);
+        let _ = tx.send(read.map(|_| raw));
+    });
+    let started = Instant::now();
+    let read = loop {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(read) => break read,
+            Err(RecvTimeoutError::Disconnected) => {
+                break Err(io::Error::from(io::ErrorKind::BrokenPipe));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let cancelled = cancel.is_cancelled();
+        if cancelled || started.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = stderr_handle.join();
-            return Err(PdfExtractError::Cancelled);
+            // Sem join: as threads de leitura terminam quando os pipes fecham.
+            return Err(if cancelled {
+                PdfExtractError::Cancelled
+            } else {
+                PdfExtractError::NotSupported(
+                    t!(
+                        "O pdftotext demorou demais para ler este PDF.",
+                        "pdftotext took too long to read this PDF."
+                    )
+                    .to_owned(),
+                )
+            });
         }
-        match stdout.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                raw.extend_from_slice(&buf[..n]);
-                if raw.len() >= max_bytes {
-                    let _ = child.kill();
-                    break;
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stderr_handle.join();
-                return Err(PdfExtractError::Io(e));
-            }
-        }
+    };
+    // Limite atingido ou erro de leitura: encerra sem esperar o resto do arquivo.
+    if !read.as_ref().is_ok_and(|raw| raw.len() < max_bytes) {
+        let _ = child.kill();
     }
-
     let status = child.wait().map_err(PdfExtractError::Io)?;
     let err_msg = stderr_handle.join().unwrap_or_default();
+    let raw = read.map_err(PdfExtractError::Io)?;
     if cancel.is_cancelled() {
         return Err(PdfExtractError::Cancelled);
     }
@@ -246,4 +272,40 @@ pub fn find_rclone() -> io::Result<PathBuf> {
             ),
         )
     })
+}
+
+// shortcut: `sleep` e `yes` do sistema fazem o papel do pdftotext, por isso só em Unix; portar se o CI rodar no Windows.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdftotext_runner_stops_on_cancel_timeout_and_limit() {
+        let silent = || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("30");
+            cmd
+        };
+        let started = Instant::now();
+        let cancel = CancelToken::new();
+        let result = run_pdftotext(silent(), &cancel, 1024, Duration::from_millis(200));
+        assert!(matches!(result, Err(PdfExtractError::NotSupported(_))));
+
+        let stopper = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            stopper.cancel();
+        });
+        let result = run_pdftotext(silent(), &cancel, 1024, Duration::from_secs(60));
+        assert!(matches!(result, Err(PdfExtractError::Cancelled)));
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        let endless = run_pdftotext(
+            Command::new("yes"),
+            &CancelToken::new(),
+            10,
+            Duration::from_secs(60),
+        );
+        assert_eq!(endless.unwrap(), "y\n".repeat(5));
+    }
 }

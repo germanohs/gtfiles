@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use super::{GtApp, NARROW_W};
 use crate::build_info;
-use crate::core::models::{ExplorerItem, format_integer, format_size};
+use crate::core::models::{
+    ExplorerItem, directory_counts, format_integer, format_size, is_directory_counts,
+};
 use crate::core::operation_progress::CancelToken;
 use crate::fluent::{self, icon as I};
 use crate::gui::background::Request;
@@ -137,8 +139,7 @@ impl GtApp {
             ui.label(RichText::new(I::LIGHTNING).font(fluent::icon_font(13.0)).color(fluent::accent().fill));
             let wide = ui.available_width() > NARROW_W;
             if wide || pending.is_some() {
-                let counts = (st.status.ends_with(" arquivos") && st.status.contains(" pastas · "))
-                    || (st.status.ends_with(" files") && st.status.contains(" folders · "));
+                let counts = is_directory_counts(&st.status);
                 let shown = if let Some(message) = pending {
                     message
                 } else if !st.is_loading && counts {
@@ -203,10 +204,9 @@ impl GtApp {
                     );
                 }
                 ui.label(
-                    RichText::new(tf!(
-                        "{} pastas · {} arquivos · {}", "{} folders · {} files · {}",
-                        format_integer(st.dir_count as u64),
-                        format_integer(st.file_count as u64),
+                    RichText::new(format!(
+                        "{} · {}",
+                        directory_counts(st.dir_count as u64, st.file_count as u64),
                         format_size(st.visible_bytes)
                     ))
                     .size(11.5)
@@ -234,7 +234,7 @@ impl GtApp {
                     ui.add_space(8.0);
                     fluent::icon_badge(ui, icon, color, 72.0);
                     ui.add_space(8.0);
-                    ui.add(egui::Label::new(RichText::new(&it.name).font(fluent::semibold_font(15.0)).color(p.text)).wrap());
+                    ui.add(egui::Label::new(crate::gui::controls::text_job(it.name.clone(), fluent::semibold_font(15.0), p.text)).wrap());
                     ui.label(RichText::new(it.type_label()).size(12.0).color(p.text_tertiary));
                 });
                 ui.add_space(12.0);

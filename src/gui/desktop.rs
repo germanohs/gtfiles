@@ -18,7 +18,9 @@ use windows as os;
 
 #[cfg(windows)]
 pub use os::drag_out_of_window;
-pub use os::{clipboard_copy_paths, clipboard_read_files, install_desktop_integration};
+pub use os::{
+    clipboard_copy_paths, clipboard_read_files, install_desktop_integration, script_font,
+};
 #[cfg(target_os = "linux")]
 pub use os::{create_kwin_rule, event_loop_hook, is_kde, kwin_rule_state, running_on_x11};
 

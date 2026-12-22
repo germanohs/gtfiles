@@ -157,6 +157,19 @@ pub(super) fn run_dialog(
 // O ícone e o identificador já vêm no pacote .app.
 pub fn install_desktop_integration() {}
 
+/// Fontes do sistema com hebraico e árabe, que a SF não tem.
+pub fn script_font(lang: &str) -> Option<PathBuf> {
+    let names: &[&str] = if lang == "he" {
+        &["SFHebrew.ttf", "ArialHB.ttc"]
+    } else {
+        &["SFArabic.ttf", "GeezaPro.ttc"]
+    };
+    names
+        .iter()
+        .map(|n| PathBuf::from("/System/Library/Fonts").join(n))
+        .find(|p| p.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

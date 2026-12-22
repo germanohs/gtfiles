@@ -373,7 +373,6 @@ impl GtApp {
             }
             if let Some(req) = start {
                 self.adv_search.error = None;
-                self.ctrl.state.settings.search_subfolders = req.search_subfolders;
                 match self.ctrl.start_advanced_search(req) {
                     Ok(()) => {
                         self.search_input = self.ctrl.state.active_tab().search_text.clone();
@@ -398,7 +397,10 @@ impl GtApp {
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(body_strong(t!("Resultados", "Results")));
-            ui.label(caption(&self.ctrl.state.status));
+            // Antes da primeira pesquisa o status ainda é o da pasta aberta no Explorador.
+            if has_req {
+                ui.label(caption(&self.ctrl.state.status));
+            }
         });
         if searching {
             if let Some(pr) = &self.ctrl.state.search_progress {

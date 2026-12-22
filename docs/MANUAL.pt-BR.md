@@ -156,7 +156,7 @@ O desfazer age só sobre os itens da própria operação. Exclusões não podem 
 
 **Pesquisa avançada.** `Ctrl+Shift+F` ou a página Pesquisa. Pressione `Enter` em qualquer campo dos critérios para pesquisar.
 
-- **Nome**, em três modos: curingas (`*.rs; *.toml`, com `;` ou `,` separando alternativas), booleano (`relatorio AND 2025`, com `AND`, `OR`, `NOT`, frases entre aspas e parênteses) ou expressão regular.
+- **Nome**, em três modos: curingas (`*.rs; *.toml`, com `;` ou `,` separando alternativas), booleano (`relatorio AND 2025`, com os operadores em maiúsculas `AND`, `OR`, `NOT`, frases entre aspas e parênteses) ou expressão regular.
 - **Conteúdo**, em três modos: texto literal, booleano ou expressão regular. A expressão regular tem tempo de execução linear e não trava com padrões maliciosos.
 - **Codificação** do texto: Auto (UTF-8 → ISO-8859-1), o padrão, que lê cada arquivo como UTF-8 e, se não for UTF-8 válido, como Latin-1 (lido como Windows-1252); ou automática, UTF-8, ISO-8859-1, Windows-1252 ou IBM850 (DOS).
 - **Opções**: Subpastas, Diferenciar maiúsculas, Palavra inteira, Ocultos e DOCX/XLSX/PPTX/PDF (procura também dentro desses documentos).
@@ -301,7 +301,6 @@ Atenção: `cargo clean` apaga a pasta `target/` e, com ela, o `GTFiles.conf` qu
 - A exclusão é sempre permanente. Não há lixeira.
 - A interface existe só em português e inglês. As datas aparecem sempre como dia/mês/ano.
 - No Explorador, os arquivos de outro programa caem na pasta atual, mesmo quando soltos sobre uma subpasta.
-- A opção **Subpastas** da pesquisa avançada e o botão **Pesquisar também nas subpastas** da busca rápida são a mesma preferência.
 - No Wayland, lembrar a posição da janela depende de uma regra do KDE ou de abrir via X11.
 - No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.
 

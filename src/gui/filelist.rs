@@ -163,7 +163,16 @@ impl GtApp {
                 );
             }
             if resp.clicked() {
+                // As linhas trocam de lugar: cursor e âncora (Shift) seguem os itens.
+                let item_at = |row: Option<usize>, v: &[usize]| row.and_then(|r| v.get(r).copied());
+                let cursor = item_at(self.cursor_row, &self.ctrl.state.visible);
+                let anchor = item_at(self.anchor_row, &self.ctrl.state.visible);
                 self.ctrl.toggle_sort(col);
+                let visible = &self.ctrl.state.visible;
+                let row_of =
+                    |item: Option<usize>| item.and_then(|i| visible.iter().position(|&v| v == i));
+                self.cursor_row = row_of(cursor);
+                self.anchor_row = row_of(anchor);
             }
             x += w;
         };
@@ -337,11 +346,17 @@ impl GtApp {
                     } else {
                         p.text
                     };
-                    let galley = ui.painter().layout_no_wrap(
-                        item.name.clone(),
+                    // Uma quebra de linha no nome (válida no Linux) dividiria a linha em duas.
+                    let shown = if item.name.contains(char::is_control) {
+                        item.name.replace(char::is_control, "?")
+                    } else {
+                        item.name.clone()
+                    };
+                    let galley = ui.painter().layout_job(super::controls::text_job(
+                        shown,
                         egui::FontId::proportional(13.0),
                         name_color,
-                    );
+                    ));
                     let painter = ui.painter().with_clip_rect(name_rect);
                     painter.galley(
                         Pos2::new(name_x, cy - galley.size().y / 2.0),
@@ -1171,7 +1186,7 @@ impl GtApp {
         )
         .clicked()
         {
-            self.ctrl.set_show_hidden(!hidden);
+            self.set_show_hidden(!hidden);
             ui.close();
         }
         let here = self.ctrl.state.active_tab().current_path.clone();

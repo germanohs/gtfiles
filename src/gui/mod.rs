@@ -204,6 +204,33 @@ pub(crate) fn install_theme(ctx: &egui::Context, mode: crate::core::settings::Th
         Some(PHOSPHOR),
     );
     crate::fluent::install_fill_icons(ctx);
+    ctx.add_font_provider(Arc::new(rtl_font));
+}
+
+/// Fonte do sistema para hebraico e árabe. O egui só pergunta quando nenhuma fonte instalada tem
+/// a letra e põe a fonte achada no fim da família que pediu, sem trocar as outras.
+fn rtl_font(request: &egui::FallbackRequest<'_>) -> Option<egui::FontInsert> {
+    // Lida uma vez por escrita: o egui pergunta de novo para cada família e cada letra que faltar.
+    static FONTS: [std::sync::OnceLock<Option<egui::FontInsert>>; 2] =
+        [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    // shortcut: só hebraico e árabe, ligar `system_fonts` do eframe se outras escritas precisarem.
+    let c = request
+        .cluster
+        .chars()
+        .next()
+        .filter(|&c| controls::is_rtl(c))?;
+    let hebrew = c <= '\u{05FF}' || ('\u{FB1D}'..='\u{FB4F}').contains(&c);
+    FONTS[usize::from(!hebrew)]
+        .get_or_init(|| {
+            let path = desktop::script_font(if hebrew { "he" } else { "ar" })?;
+            let data = egui::FontData::from_owned(std::fs::read(&path).ok()?);
+            Some(egui::FontInsert::new(
+                &path.to_string_lossy(),
+                data,
+                Vec::new(),
+            ))
+        })
+        .clone()
 }
 
 impl GtApp {

@@ -167,14 +167,10 @@ pub fn share_for_path(path: &Path) -> Result<Option<UserShare>, String> {
         .find(|s| s.path == path || s.path == canon))
 }
 
-/// Cria ou altera (mesmo nome) o compartilhamento. Se o nome mudou, `old_name` é removido antes.
+/// Cria ou altera (mesmo nome) o compartilhamento. Se o nome mudou, `old_name` só é removido
+/// depois que o novo existe: um `add` recusado não pode apagar o compartilhamento que já havia.
 pub fn apply_share(share: &UserShare, old_name: Option<&str>) -> Result<(), String> {
     validate_share_name(&share.name)?;
-    if let Some(old) = old_name
-        && old != share.name
-    {
-        remove_share(old)?;
-    }
     let acl = build_acl(&share.acl);
     let guest = if share.guest_ok {
         "guest_ok=y"
@@ -190,7 +186,14 @@ pub fn apply_share(share: &UserShare, old_name: Option<&str>) -> Result<(), Stri
         guest.into(),
     ];
     let refs: Vec<&std::ffi::OsStr> = args.iter().map(|a| a.as_os_str()).collect();
-    net(&refs).map(|_| ())
+    net(&refs)?;
+    // O Samba guarda o nome em minúsculas: "Docs" → "docs" é o mesmo compartilhamento.
+    if let Some(old) = old_name
+        && old.to_lowercase() != share.name.trim().to_lowercase()
+    {
+        remove_share(old)?;
+    }
+    Ok(())
 }
 
 pub fn remove_share(name: &str) -> Result<(), String> {

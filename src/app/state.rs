@@ -249,12 +249,16 @@ pub enum UiEvent {
         dialog_error: Option<String>,
         refresh: bool,
     },
+    /// Resultado da gravação das preferências em segundo plano.
+    SettingsSaved(std::io::Result<PathBuf>),
 }
 
 /// 100% UI-agnostic application state (egui frontend in v4; any future frontend).
 pub struct AppState {
     pub settings: ExplorerSettings,
     pub config_path: PathBuf,
+    /// Thread que grava as preferências; sem ela, grava direto.
+    pub(crate) settings_writer: Option<settings_store::SettingsWriter>,
     pub places: Vec<Place>,
     pub favorites: Vec<Place>,
     pub storage_volumes: Vec<StorageVolume>,
@@ -324,6 +328,7 @@ impl AppState {
         Self {
             settings,
             config_path,
+            settings_writer: None,
             places,
             favorites,
             storage_volumes: Vec::new(),
@@ -479,7 +484,20 @@ impl AppState {
     }
 
     pub fn save_settings(&mut self) {
-        match settings_store::save_with_path(&mut self.settings) {
+        // A interface vê os mesmos valores normalizados que vão para o disco.
+        self.settings.normalize();
+        if let Some(writer) = &self.settings_writer
+            && writer.send(self.settings.clone())
+        {
+            return;
+        }
+        let result = settings_store::save_with_path(&mut self.settings);
+        self.settings_saved(result);
+    }
+
+    /// Resultado de uma gravação: o caminho em uso ou o erro na barra de status.
+    pub fn settings_saved(&mut self, result: std::io::Result<PathBuf>) {
+        match result {
             Ok(path) => self.config_path = path,
             Err(err) => {
                 self.status = tf!(
@@ -487,6 +505,13 @@ impl AppState {
                     "Could not save preferences: {err}"
                 )
             }
+        }
+    }
+
+    /// Espera a última gravação (ao fechar); depois as preferências são gravadas direto.
+    pub fn finish_settings_writer(&mut self) {
+        if let Some(writer) = self.settings_writer.take() {
+            writer.finish();
         }
     }
 

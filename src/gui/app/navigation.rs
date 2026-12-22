@@ -152,11 +152,8 @@ impl GtApp {
     /// Recarrega a pasta mantendo a seleção atual (por caminho).
     pub fn reload_keep_selection(&mut self) {
         self.restore_offset = self.saved_offset();
-        self.reselect = self
-            .selection()
-            .take(20_000)
-            .map(|i| i.full_path.clone())
-            .collect();
+        // Sem limite: Ctrl+A numa pasta enorme voltaria só com parte dos itens selecionada.
+        self.reselect = self.selection().map(|i| i.full_path.clone()).collect();
         self.selected.clear();
         self.selection_totals_cache = None;
         self.ctrl.reload();

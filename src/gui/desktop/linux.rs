@@ -27,12 +27,19 @@ pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
     if is_wayland() && wayland_copy_multi(paths, &uris, cut) {
         return true;
     }
-    let attempts: Vec<(&str, Vec<&str>)> = vec![
+    // Estas ferramentas oferecem um só tipo. Só o formato do GNOME leva o "cut": com a lista
+    // de URIs pura, colar um recorte (aqui, no Nautilus ou no Thunar) copiaria em vez de mover.
+    let (mime, data) = if cut {
         (
-            "xclip",
-            vec!["-selection", "clipboard", "-t", "text/uri-list", "-i"],
-        ),
-        ("wl-copy", vec!["--type", "text/uri-list"]),
+            "x-special/gnome-copied-files",
+            gnome_copied_files(&uris, true),
+        )
+    } else {
+        ("text/uri-list", uris.clone())
+    };
+    let attempts: Vec<(&str, Vec<&str>)> = vec![
+        ("xclip", vec!["-selection", "clipboard", "-t", mime, "-i"]),
+        ("wl-copy", vec!["--type", mime]),
     ];
     for (cmd, args) in attempts {
         if !has_command(cmd) {
@@ -46,7 +53,7 @@ pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
             .spawn()
         {
             if let Some(mut stdin) = child.stdin.take()
-                && stdin.write_all(uris.as_bytes()).is_err()
+                && stdin.write_all(data.as_bytes()).is_err()
             {
                 drop(stdin);
                 let _ = child.wait();
@@ -61,19 +68,24 @@ pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
     false
 }
 
-fn wayland_copy_multi(paths: &[PathBuf], uris: &str, cut: bool) -> bool {
-    use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
-    let bytes = |s: &str| Source::Bytes(s.as_bytes().to_vec().into_boxed_slice());
+/// `x-special/gnome-copied-files`: "cut" ou "copy" e um URI por linha.
+fn gnome_copied_files(uris: &str, cut: bool) -> String {
     let uri_lines: Vec<&str> = uris
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    let gnome = format!(
+    format!(
         "{}\n{}",
         if cut { "cut" } else { "copy" },
         uri_lines.join("\n")
-    );
+    )
+}
+
+fn wayland_copy_multi(paths: &[PathBuf], uris: &str, cut: bool) -> bool {
+    use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
+    let bytes = |s: &str| Source::Bytes(s.as_bytes().to_vec().into_boxed_slice());
+    let gnome = gnome_copied_files(uris, cut);
     let plain = paths
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
@@ -268,11 +280,20 @@ pub(super) fn run_dialog(
         };
         let outcome = match output {
             Some(out) if out.status.success() => {
-                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if s.is_empty() {
+                // Só a quebra de linha final sai: espaços nas pontas e bytes fora do UTF-8
+                // fazem parte do nome escolhido.
+                use std::os::unix::ffi::OsStringExt;
+                let mut bytes = out.stdout;
+                while bytes.last().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
+                    bytes.pop();
+                }
+                if bytes.is_empty() {
                     DialogOutcome::Cancelled
                 } else {
-                    DialogOutcome::Picked(purpose, PathBuf::from(s))
+                    DialogOutcome::Picked(
+                        purpose,
+                        PathBuf::from(std::ffi::OsString::from_vec(bytes)),
+                    )
                 }
             }
             _ => DialogOutcome::Cancelled,
@@ -297,6 +318,12 @@ fn write_if_changed(path: &Path, bytes: &[u8]) {
 const ICON_SVG: &[u8] = include_bytes!("../../../assets/icons/br.gt.Files.svg");
 const ICON_256: &[u8] = include_bytes!("../../../assets/icons/br.gt.Files-256.png");
 const ICON_64: &[u8] = include_bytes!("../../../assets/icons/br.gt.Files-64.png");
+
+/// Arquivo da fonte que o fontconfig escolhe para o idioma (`he`, `ar`).
+pub fn script_font(lang: &str) -> Option<PathBuf> {
+    // shortcut: sem `fc-match` não há fonte extra, procurar caminhos conhecidos se faltar.
+    run_capture("fc-match", &["-f", "%{file}", &format!(":lang={lang}")]).map(PathBuf::from)
+}
 
 /// Instala o ícone no tema hicolor do usuário e o lançador `.desktop` (só para o binário release).
 /// Roda em segundo plano para não atrasar a abertura da janela.

@@ -199,8 +199,12 @@ impl DrivePanel {
             return None;
         }
         let task = self.task.take()?;
-        if self.schedule.as_ref().is_some_and(Schedule::due) {
-            self.last_poll = None;
+        // Relê o plano para mostrar a nova data. Não antecipa a próxima conferência: se o agendado
+        // nem começou (backup em curso noutra janela), tentaria de novo a cada quadro.
+        if self.schedule.as_ref().is_some_and(Schedule::due)
+            && let Ok(plan) = Schedule::load()
+        {
+            self.schedule = plan;
         }
         let result = task.handle.join().unwrap_or_else(|_| {
             Err(io::Error::other(t!(

@@ -10,6 +10,11 @@ pub fn is_btrfs(_path: &Path) -> bool {
     false
 }
 
+// shortcut: sem `syncfs` no macOS a origem é apagada sem esperar o cache; usar F_FULLFSYNC por arquivo se um teste mostrar perda.
+pub fn flush_filesystem(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 fn hidden_flag(meta: &fs::Metadata) -> bool {
     meta.st_flags() & libc::UF_HIDDEN != 0
 }

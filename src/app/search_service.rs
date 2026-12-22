@@ -1,6 +1,6 @@
 pub use super::export::{DirectoryTreeExportStats, export_directory_tree, export_search_results};
 use crate::app::content_reader::{
-    ContentReadError, TextContentReader, is_binary_skip_error, is_document_path,
+    ContentReadError, TextContentReader, is_binary_skip_error, is_document_path, search_plain_text,
 };
 use crate::app::find_text_worker::FindTextContentWorker;
 use crate::core::binary_filter::is_skippable_binary_extension;
@@ -513,6 +513,10 @@ impl SearchRun<'_> {
             };
             return Ok((summary.matching_lines > 0).then_some(summary));
         }
+        // Só regex que atravessa linhas (ou frase booleana com quebra) precisa do arquivo inteiro.
+        let spans_lines = regex_buffer.is_none()
+            && (self.request.contents_mode == ContentSearchMode::RegularExpression
+                || self.request.contents_query.contains(['\r', '\n']));
         if let Some(buffer) = regex_buffer
             && file.length >= 1024 * 1024
             && !is_document_path(path)
@@ -521,8 +525,10 @@ impl SearchRun<'_> {
         {
             return Ok((summary.matching_lines > 0).then_some(summary));
         }
-        let text = read()?;
-        Ok(query.preview_if_matched(&text))
+        if is_document_path(path) {
+            return Ok(query.preview_if_matched(&read()?));
+        }
+        search_plain_text(path, encoding, query, spans_lines, self.cancel)
     }
 
     /// Sem filtro de conteúdo o próprio leitor da pasta acumula os resultados.

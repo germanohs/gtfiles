@@ -158,7 +158,7 @@ Undo acts only on the items of that operation. Deletions cannot be undone.
 
 **Advanced search.** `Ctrl+Shift+F` or the Search page. Press `Enter` in any criteria field to search.
 
-- **Name**, in three modes: wildcards (`*.rs; *.toml`, with `;` or `,` separating alternatives), boolean (`report AND 2025`, with `AND`, `OR`, `NOT`, quoted phrases and parentheses) or regular expression.
+- **Name**, in three modes: wildcards (`*.rs; *.toml`, with `;` or `,` separating alternatives), boolean (`report AND 2025`, with the uppercase operators `AND`, `OR`, `NOT`, quoted phrases and parentheses) or regular expression.
 - **Content**, in three modes: literal text, boolean or regular expression. The regular expression runs in linear time and does not hang on malicious patterns.
 - **Encoding** of the text: Auto (UTF-8 → ISO-8859-1), the default, which reads each file as UTF-8 and falls back to Latin-1 (read as Windows-1252) when it is not valid UTF-8; or automatic, UTF-8, ISO-8859-1, Windows-1252 or IBM850 (DOS).
 - **Options**: Subfolders, Match case, Whole word, Hidden files and DOCX/XLSX/PPTX/PDF (also searches inside those documents).
@@ -303,7 +303,6 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 - Deletion is always permanent. There is no trash.
 - The interface is available in Portuguese and English only. Dates are always shown as day/month/year.
 - In Explorer, files dragged from another program land in the current folder, even when dropped on a subfolder.
-- The **Subfolders** option of the advanced search and the **Also search in subfolders** button of the quick search are the same preference.
 - On Wayland, remembering the window position depends on a KDE rule or on opening through X11.
 - On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.
 

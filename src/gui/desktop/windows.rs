@@ -143,7 +143,7 @@ pub fn clipboard_copy_paths(paths: &[PathBuf], cut: bool) -> bool {
 /// Lê arquivos da área de transferência (só `CF_HDROP`; texto comum nunca vira cópia de arquivo
 /// por engano). Detecta "Recortar" do Explorador pelo "Preferred DropEffect".
 pub fn clipboard_read_files() -> ClipboardFiles {
-    let Some(_clipboard) = Clipboard::open() else {
+    let Some(clipboard) = Clipboard::open() else {
         return ClipboardFiles {
             paths: Vec::new(),
             cut: false,
@@ -172,6 +172,8 @@ pub fn clipboard_read_files() -> ClipboardFiles {
             }
         }
     }
+    // Libera a área de transferência antes de tocar em caminhos de rede lentos.
+    drop(clipboard);
     paths.retain(|p| p.exists());
     ClipboardFiles {
         paths,
@@ -306,6 +308,13 @@ fn write_shortcut(link: &Path, exe: &Path) -> ComResult<()> {
         }
         file.Save(&HSTRING::from(link), true)
     }
+}
+
+/// A Segoe UI tem hebraico e árabe (só é pedida quando a fonte principal não tem).
+pub fn script_font(_lang: &str) -> Option<PathBuf> {
+    let windir =
+        std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    Some(windir.join("Fonts").join("segoeui.ttf"))
 }
 
 /// Atalho "GT Files" no Menu Iniciar de quem abriu o programa (só para o binário release). Roda

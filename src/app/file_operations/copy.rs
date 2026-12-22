@@ -47,6 +47,7 @@ impl FileOperationService {
                     match create_destination_dir(target) {
                         Ok(created) => {
                             if created {
+                                restrict_dir_mode(target, dir.mode);
                                 log.created.commit(&dir.source);
                             } else {
                                 // Até uma mescla inesperada abaixo da raiz torna o desfazer inseguro.
@@ -225,6 +226,26 @@ fn ensure_destination_dir(target: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// A pasta nova nasce com o padrão do sistema (0777 menos a umask); uma origem fechada (0700) não
+/// pode virar 0755 na cópia. Só restringe: nunca alarga e mantém o dono com acesso para preenchê-la.
+#[cfg(unix)]
+fn restrict_dir_mode(target: &Path, source_mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = fs::symlink_metadata(target)
+        && meta.is_dir()
+    {
+        // Os bits especiais (setgid herdado da pasta mãe) ficam como estão.
+        let current = meta.permissions().mode() & 0o7777;
+        let wanted = current & (source_mode | 0o7700);
+        if wanted != current {
+            let _ = fs::set_permissions(target, fs::Permissions::from_mode(wanted));
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn restrict_dir_mode(_target: &Path, _source_mode: u32) {}
 
 /// Cria uma pasta de destino cuja mãe já existe (a criação vai nível por nível). A mãe é aberta
 /// com recusa de link em qualquer componente e a pasta nasce dentro dela: um link trocado no

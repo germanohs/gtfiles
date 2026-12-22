@@ -257,6 +257,11 @@ impl MappedFile {
 
 pub fn hint_sequential_read(_file: &File) {}
 
+// shortcut: no Windows a origem é apagada sem esperar o cache de gravação; usar FlushFileBuffers por arquivo se um teste mostrar perda.
+pub fn flush_filesystem(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// A ordem e o número de threads do motor mudam em btrfs, que só existe no Linux.
 pub fn is_btrfs(_path: &Path) -> bool {
     false

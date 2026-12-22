@@ -2,6 +2,9 @@
 use super::*;
 use jiff::{Span, Timestamp, ZonedDateTime, tz::TimeZone};
 
+/// Espera até tentar de novo um backup agendado que falhou.
+const RETRY_SECONDS: i64 = 3600;
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frequency {
     Daily,
@@ -104,14 +107,26 @@ impl Schedule {
     }
 
     // Sob o bloqueio do backup. Evita duplicação em duas janelas e repetição em loop após falha.
-    pub(super) fn claim(&self) -> io::Result<()> {
+    // Uma falha (rede ainda fora depois do sono, app fechado no meio) tenta de novo em uma hora,
+    // não no próximo dia, semana ou mês. Devolve o plano gravado agora e o que `finish` grava.
+    pub(super) fn claim(&self) -> io::Result<(Self, Self)> {
         self.ensure_current()?;
         if !self.due() {
             return Err(invalid());
         }
-        let mut next = self.clone();
-        next.advance(ZonedDateTime::now())?;
-        next.save(true)
+        // A próxima data conta do início: do fim, a duração do backup se somaria a cada vez.
+        let mut done = self.clone();
+        done.advance(ZonedDateTime::now())?;
+        let mut retry = self.clone();
+        retry.next = Timestamp::now().as_second() + RETRY_SECONDS;
+        retry.save(true)?;
+        Ok((retry, done))
+    }
+
+    /// Depois de um backup concluído. Um plano alterado noutra janela no meio fica como está.
+    pub(super) fn finish(&self, done: &Self) -> io::Result<()> {
+        self.ensure_current()?;
+        done.save(true)
     }
 }
 

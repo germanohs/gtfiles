@@ -279,13 +279,14 @@ impl GtApp {
                 );
             }
             let is_last = i == last;
-            let label = RichText::new(&c.name).size(13.0).color(if is_last {
-                p.text
-            } else {
-                p.text_secondary
-            });
+            let color = if is_last { p.text } else { p.text_secondary };
+            let label = crate::gui::controls::text_job(
+                c.name.clone(),
+                egui::FontId::proportional(13.0),
+                color,
+            );
             let r = child.add(
-                egui::Button::new(if is_last { label.strong() } else { label })
+                egui::Button::new(label)
                     .frame(false)
                     .min_size(Vec2::new(0.0, 22.0)),
             );
@@ -432,11 +433,11 @@ impl GtApp {
             let tabs = self.ctrl.state.tabs();
             for (i, tab) in tabs.iter().enumerate() {
                 let is_active = i == active;
-                let galley = ui.painter().layout_no_wrap(
+                let galley = ui.painter().layout_job(crate::gui::controls::text_job(
                     crate::core::models::folder_display_name(&tab.current_path),
                     egui::FontId::proportional(12.5),
                     p.text,
-                );
+                ));
                 let w = (galley.size().x + 70.0).clamp(140.0, 240.0);
                 let (slot, resp) = ui.allocate_exact_size(Vec2::new(w, 44.0), Sense::click());
                 // Abas do Windows 11: encostadas embaixo, cantos superiores de 8 px; a ativa tem a
@@ -718,7 +719,7 @@ impl GtApp {
         )
         .clicked()
         {
-            self.ctrl.set_show_hidden(!hidden);
+            self.set_show_hidden(!hidden);
         }
         let sub = self.ctrl.state.settings.search_subfolders;
         if fluent::icon_toggle(

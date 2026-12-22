@@ -6,8 +6,10 @@ mod preview;
 use crate::core::matcher::{FileSearchMatcher, NeedleMatcher, SinglePattern};
 use crate::core::models::ContentSearchSummary;
 use jiff::tz::TimeZone;
+pub(crate) use preview::{
+    BlockSearch, count_line_breaks, preview_line, preview_range, suffix_start,
+};
 use preview::{build_preview_for_lines, merge_spans};
-pub(crate) use preview::{count_line_breaks, preview_line, preview_range, suffix_start};
 use regex::{Regex, RegexBuilder};
 use std::time::SystemTime;
 use thiserror::Error;
@@ -326,7 +328,11 @@ impl CompiledSearchQuery {
             )),
             ContentMatcher::Boolean(expr) => {
                 let mut positive_terms = Vec::new();
-                expr.collect_positive_terms(&mut positive_terms);
+                expr.for_each_term(true, &mut |term, positive| {
+                    if positive {
+                        positive_terms.push(term);
+                    }
+                });
                 Some(build_preview_for_lines(
                     content,
                     max_lines,
@@ -385,8 +391,12 @@ pub(crate) fn validate_literal(text: &str) -> Result<(), SearchQueryError> {
 
 fn compile_regex(pattern: &str, match_case: bool, field: &str) -> Result<Regex, SearchQueryError> {
     // Rust's regex crate guarantees O(n) linear-time matching — immune to ReDoS/catastrophic backtracking.
+    // `^` e `$` valem por linha, como na prévia (linha a linha) e no grep; `crlf` cobre arquivos do
+    // Windows. Nome com quebra de linha é raro; nele `^` e `$` também valem por linha.
     RegexBuilder::new(pattern)
         .case_insensitive(!match_case)
+        .multi_line(true)
+        .crlf(true)
         .size_limit(32 * 1024 * 1024)
         .build()
         .map_err(|err| {
@@ -515,15 +525,26 @@ impl BooleanExpr {
         }
     }
 
-    fn collect_positive_terms<'a>(&'a self, out: &mut Vec<&'a TermMatcher>) {
+    /// Cada termo, com `positive` falso dentro de NOT, na ordem que `eval` consome.
+    fn for_each_term<'a>(&'a self, positive: bool, f: &mut impl FnMut(&'a TermMatcher, bool)) {
         match self {
-            BooleanExpr::Term(t) => out.push(t),
-            BooleanExpr::Not(_) => {}
+            BooleanExpr::Term(t) => f(t, positive),
+            BooleanExpr::Not(inner) => inner.for_each_term(false, f),
             BooleanExpr::And(items) | BooleanExpr::Or(items) => {
                 for it in items {
-                    it.collect_positive_terms(out);
+                    it.for_each_term(positive, f);
                 }
             }
+        }
+    }
+
+    /// Avalia pela presença de cada termo; percorre tudo para manter a ordem de `for_each_term`.
+    fn eval(&self, seen: &mut std::slice::Iter<'_, bool>) -> bool {
+        match self {
+            BooleanExpr::Term(_) => seen.next() == Some(&true),
+            BooleanExpr::Not(inner) => !inner.eval(seen),
+            BooleanExpr::And(items) => items.iter().fold(true, |all, e| e.eval(seen) & all),
+            BooleanExpr::Or(items) => items.iter().fold(false, |any, e| e.eval(seen) | any),
         }
     }
 }
@@ -785,7 +806,8 @@ impl BooleanParser {
             self.pos += 1;
         }
         let term: String = self.chars[start..self.pos].iter().collect();
-        let kind = match term.to_ascii_uppercase().as_str() {
+        // Só operadores em maiúsculas, como no manual: "not found" minúsculo é texto.
+        let kind = match term.as_str() {
             "AND" => TokenKind::And,
             "OR" => TokenKind::Or,
             "NOT" => TokenKind::Not,

@@ -283,6 +283,24 @@ fn test_compiled_search_query_boolean_regex_literal_and_dates() {
     assert!(q_semi.matches_name("a.p;b.prg"));
     assert!(!q_semi.matches_name("a.p"));
 
+    // Operadores só em maiúsculas: "not" e "or" minúsculos são termos comuns.
+    let q_lower = CompiledSearchQuery::compile(&SearchRequest {
+        contents_query: "not found".into(),
+        contents_mode: ContentSearchMode::Boolean,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(q_lower.matches_content("it was not found"));
+    assert!(!q_lower.matches_content("it was found"));
+    let q_or = CompiledSearchQuery::compile(&SearchRequest {
+        name_query: "or".into(),
+        name_mode: FileNameSearchMode::Boolean,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(q_or.matches_name("ordem.txt"));
+    assert!(!q_or.matches_name("nota.txt"));
+
     // Invalid boolean queries rejected.
     for bad in [
         "AND Nota",
@@ -328,6 +346,16 @@ fn test_compiled_search_query_boolean_regex_literal_and_dates() {
     let t0 = Instant::now();
     assert!(!evil_re.matches_content(&format!("{}!", "a".repeat(10_000))));
     assert!(t0.elapsed() < Duration::from_millis(100));
+
+    // `^` e `$` valem por linha no conteúdo, também com quebras CRLF.
+    let line_re = CompiledSearchQuery::compile(&SearchRequest {
+        contents_query: "^import .*;$".into(),
+        contents_mode: ContentSearchMode::RegularExpression,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(line_re.matches_content("package a;\r\nimport java.util.List;\r\nclass A {}"));
+    assert!(!line_re.matches_content("// import java.util.List;"));
 
     // Dates inclusive & inverted rejection.
     let d1 = Date::constant(2025, 1, 1);
@@ -1873,6 +1901,51 @@ fn test_network_uri_discovery_smb_parsers_and_bookmark_persistence() {
     assert_eq!(legacy.network_bookmarks[0].host, "192.168.1.92");
 }
 
+/// JSON inválido carrega o padrão, mas o original fica em `.bak` (favoritos, abas).
+#[test]
+fn invalid_settings_json_is_kept_as_bak() {
+    let tmp = TempDir::new().unwrap();
+    let cfg = tmp.path().join("settings.json");
+    fs::write(&cfg, r#"{"Favorites": ["#).unwrap();
+    assert_eq!(ExplorerSettings::load_from(&cfg).scanners, 32);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("settings.json.bak")).unwrap(),
+        r#"{"Favorites": ["#
+    );
+}
+
+/// Pasta só do dono (0700) continua só do dono na cópia.
+#[cfg(unix)]
+#[test]
+fn copied_private_folder_keeps_owner_only_mode() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("privada");
+    fs::create_dir_all(src.join("sub")).unwrap();
+    fs::write(src.join("sub/a.txt"), "x").unwrap();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o700)).unwrap();
+    let dst = tmp.path().join("destino");
+    fs::create_dir(&dst).unwrap();
+    // No Linux a pasta nova herda o setgid da mãe (pasta de grupo), e ele fica.
+    let setgid = if cfg!(target_os = "linux") { 0o2000 } else { 0 };
+    fs::set_permissions(&dst, fs::Permissions::from_mode(0o755 | setgid)).unwrap();
+    let res = FileOperationService::copy::<fn(_)>(
+        std::slice::from_ref(&src),
+        &dst,
+        1,
+        1,
+        CancelToken::new(),
+        1,
+        CopyConflictMode::Rename,
+        None,
+    );
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    let mode = fs::metadata(dst.join("privada"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o700 | setgid);
+}
+
 #[test]
 fn test_sort_places_ci_alphabetical_case_insensitive() {
     let mut favs = vec![
@@ -1970,6 +2043,9 @@ fn test_binary_filter_three_layers_and_document_exceptions() {
     let (chars, ctrl) = count_disallowed_utf8_controls("Ação\r\n\tOK\x07\u{0085}");
     assert_eq!(chars, 11);
     assert_eq!(ctrl, 2); // \x07 e C1 U+0085
+    // ESC de logs coloridos (ANSI) conta como texto, no caminho ASCII e no misto.
+    assert_eq!(count_disallowed_utf8_controls("\x1b[31mERRO\x1b[0m").1, 0);
+    assert_eq!(count_disallowed_utf8_controls("\x1b[31mAção\x1b[0m").1, 0);
 }
 
 #[test]
@@ -2151,6 +2227,95 @@ fn test_search_service_binary_skip_previews_for_regex_boolean_and_export() {
     let list_txt = fs::read_to_string(&out_list).unwrap();
     assert!(!list_txt.contains("\tLinha 1:"));
     assert!(list_txt.contains("nota.txt"));
+}
+
+#[test]
+fn test_boolean_and_regex_search_large_file_in_line_blocks() {
+    let tmp = TempDir::new().unwrap();
+    // Uns 2,2 MB em CRLF: `alfa` e `beta` caem em blocos de 1 MiB diferentes.
+    let mut text = String::from("alfa inicio\r\n");
+    text.push_str(&"linha comum de texto\r\n".repeat(100_000));
+    text.push_str("beta fim\n");
+    fs::write(tmp.path().join("grande.log"), &text).unwrap();
+    for (query, mode, expected) in [
+        ("alfa AND beta", ContentSearchMode::Boolean, 1),
+        ("alfa AND NOT beta", ContentSearchMode::Boolean, 0),
+        ("alfa AND NOT gama", ContentSearchMode::Boolean, 1),
+        ("gama OR delta OR beta", ContentSearchMode::Boolean, 1),
+        ("^beta", ContentSearchMode::RegularExpression, 1),
+        ("^fim", ContentSearchMode::RegularExpression, 0),
+        (r"inicio\s+linha", ContentSearchMode::RegularExpression, 1),
+    ] {
+        let req = SearchRequest {
+            contents_query: query.into(),
+            contents_mode: mode,
+            content_workers: 2,
+            ..Default::default()
+        };
+        let res =
+            FileSearchService::search::<fn(_)>(tmp.path(), &req, CancelToken::new(), None).unwrap();
+        assert_eq!((res.errors, res.files.len()), (0, expected), "{query}");
+        // O arquivo inteiro na memória é a referência de acerto e de prévia.
+        let whole = CompiledSearchQuery::compile(&req).unwrap();
+        assert_eq!(
+            usize::from(whole.matches_content(&text)),
+            expected,
+            "{query}"
+        );
+        if let Some(hit) = res.files.first() {
+            assert_eq!(
+                hit.content_matches,
+                whole.extract_content_preview(&text),
+                "{query}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_content_search_over_text_limit_searches_instead_of_failing() {
+    let tmp = TempDir::new().unwrap();
+    // Acima de MAX_TEXT_CHARACTERS a booleana e a regex multilinha contavam erro sem pesquisar.
+    let mut text = String::from("alfa\n");
+    text.push_str(
+        &"linha comum de texto\n".repeat(gt_files::app::content_reader::MAX_TEXT_CHARACTERS / 20),
+    );
+    text.push_str("beta\n");
+    fs::write(tmp.path().join("enorme.log"), &text).unwrap();
+    for (query, mode) in [
+        ("alfa AND beta", ContentSearchMode::Boolean),
+        (r"texto\s+beta", ContentSearchMode::RegularExpression),
+    ] {
+        let req = SearchRequest {
+            contents_query: query.into(),
+            contents_mode: mode,
+            content_workers: 2,
+            ..Default::default()
+        };
+        let res =
+            FileSearchService::search::<fn(_)>(tmp.path(), &req, CancelToken::new(), None).unwrap();
+        assert_eq!((res.errors, res.files.len()), (0, 1), "{query}");
+    }
+}
+
+#[test]
+fn test_multiline_regex_limit_counts_characters_not_utf8_bytes() {
+    let tmp = TempDir::new().unwrap();
+    // 16,5 M caracteres Latin-1 viram 33 MB em UTF-8: o bloco não pode cortar na quebra.
+    let mut bytes = vec![0xE9u8; 15_000_000];
+    bytes.extend_from_slice(b"fim\ninicio");
+    bytes.extend(std::iter::repeat_n(0xE9u8, 1_500_000));
+    fs::write(tmp.path().join("latin1.log"), &bytes).unwrap();
+    let req = SearchRequest {
+        contents_query: r"fim\s+inicio".into(),
+        contents_mode: ContentSearchMode::RegularExpression,
+        content_encoding: ContentEncoding::AutoUtf8OrLatin1,
+        content_workers: 1,
+        ..Default::default()
+    };
+    let res =
+        FileSearchService::search::<fn(_)>(tmp.path(), &req, CancelToken::new(), None).unwrap();
+    assert_eq!((res.errors, res.files.len()), (0, 1));
 }
 
 #[test]
@@ -2522,6 +2687,53 @@ fn test_root_copy_and_delete_arg_builders_and_safety_guards() {
     assert!(build_root_delete_args(&[tricky, PathBuf::new()]).is_err());
 }
 
+/// "Manter ambos" como root segue o motor normal: o item existente fica e o novo vira "nome (2)".
+#[cfg(target_os = "linux")]
+#[test]
+fn root_keep_both_keeps_the_existing_item_and_renames_the_incoming_one() {
+    use gt_files::app::file_operations::build_root_copy_args;
+    use gt_files::platform::elevation::build_root_move_args;
+
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("src");
+    let dest = tmp.path().join("dest");
+    fs::create_dir_all(src.join("pasta")).unwrap();
+    fs::create_dir_all(dest.join("pasta")).unwrap();
+    fs::write(src.join("pasta").join("novo.txt"), "novo").unwrap();
+    fs::write(src.join("nota.txt"), "novo").unwrap();
+    fs::write(dest.join("nota.txt"), "antigo").unwrap();
+    // Executa o comando montado sem o pkexec, como o usuário atual.
+    let run = |args: Vec<std::ffi::OsString>| {
+        let status = std::process::Command::new(&args[0])
+            .args(&args[1..])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    let sources = [src.join("nota.txt"), src.join("pasta")];
+
+    let args = build_root_copy_args(&sources, &dest, CopyConflictMode::Rename).unwrap();
+    assert_eq!(args[0], "sh");
+    run(args);
+    assert_eq!(fs::read_to_string(dest.join("nota.txt")).unwrap(), "antigo");
+    assert_eq!(
+        fs::read_to_string(dest.join("nota (2).txt")).unwrap(),
+        "novo"
+    );
+    assert!(!dest.join("pasta").join("novo.txt").exists());
+    assert!(dest.join("pasta (2)").join("novo.txt").exists());
+
+    run(build_root_move_args(&sources, &dest, CopyConflictMode::Rename).unwrap());
+    assert!(!src.join("nota.txt").exists() && !src.join("pasta").exists());
+    assert_eq!(
+        fs::read_to_string(dest.join("nota (3).txt")).unwrap(),
+        "novo"
+    );
+    assert!(dest.join("pasta (3)").join("novo.txt").exists());
+    // Nenhuma cópia de segurança "nome.~1~" do GNU.
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 6);
+}
+
 #[test]
 fn window_geometry_persists_in_settings() {
     let tmp = TempDir::new().unwrap();
@@ -2798,4 +3010,17 @@ fn archive_name_cannot_be_a_path_or_special_component() {
             "{name:?}"
         );
     }
+    // Nome que já existe: o 7-Zip acrescentaria a seleção ao arquivo antigo.
+    let ext = CompressionOptions::default().format.extension();
+    fs::write(tmp.path().join(format!("pronto.{ext}")), "antigo").unwrap();
+    let options = CompressionOptions {
+        archive_name: Some("pronto".into()),
+        ..Default::default()
+    };
+    let result = SevenZipIntegration::prepare_compression(
+        std::slice::from_ref(&source),
+        Some("7z".into()),
+        &options,
+    );
+    assert!(matches!(result, Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists));
 }

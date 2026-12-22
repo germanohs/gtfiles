@@ -2,7 +2,9 @@ use crate::core::operation_progress::{CancelToken, PeriodicReporter};
 use crate::core::parallel::{IoJob, ScanErrors, WalkDecision, walk_roots};
 use crate::core::paths::absolute_path;
 use crate::platform::fs_ops::{file_mode, is_link_or_reparse};
+use crate::platform::storage::mount_points;
 use jiff::Timestamp;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,6 +33,7 @@ pub struct FolderStatistics {
     pub files: u64,
     pub folders: u64,
     pub bytes: u64,
+    /// Links e pontos de montagem que a contagem não seguiu.
     pub skipped_links: u64,
     pub errors: u64,
     pub error_samples: Vec<String>,
@@ -117,6 +120,29 @@ impl FolderStatisticsService {
     where
         F: Fn(FolderStatistics) + Send + Sync + 'static,
     {
+        // Lida uma vez por varredura; entrar em /proc, /run ou na rede infla o total ou trava.
+        Self::scan_within(
+            paths,
+            &mount_points(),
+            workers,
+            cancel,
+            refresh_interval_seconds,
+            on_progress,
+        )
+    }
+
+    /// Corpo de `scan_roots` com a tabela de montagens recebida, para os testes.
+    fn scan_within<F>(
+        paths: Vec<PathBuf>,
+        mounts: &HashSet<PathBuf>,
+        workers: usize,
+        cancel: CancelToken,
+        refresh_interval_seconds: u64,
+        on_progress: Option<F>,
+    ) -> FolderStatistics
+    where
+        F: Fn(FolderStatistics) + Send + Sync + 'static,
+    {
         let job = IoJob::start();
         let started_at = Timestamp::now();
         let clock = Instant::now();
@@ -187,6 +213,9 @@ impl FolderStatisticsService {
             if link {
                 stats.links.fetch_add(1, Ordering::Relaxed);
             } else if meta.is_dir() {
+                // Montagens têm caminho real; no Windows não há tabela e canonicalize daria \\?\.
+                #[cfg(unix)]
+                let path = path.canonicalize().unwrap_or(path);
                 dirs.push(path);
             } else {
                 stats.add_file(&meta);
@@ -230,7 +259,10 @@ impl FolderStatisticsService {
             |dir| stats.enter(dir),
             |entry, local: &mut LocalCounts| {
                 let mut decision = WalkDecision::Skip;
-                if entry.file_type.is_symlink() {
+                // Montagens contam como links, como já acontece no Windows.
+                if entry.file_type.is_symlink()
+                    || (entry.file_type.is_dir() && mounts.contains(&entry.path()))
+                {
                     local.links += 1;
                 } else if entry.file_type.is_dir() {
                     local.folders += 1;
@@ -313,5 +345,30 @@ mod tests {
         assert_eq!(stats.state, FolderScanState::Cancelled);
         assert_eq!((stats.files, stats.errors), (0, 0));
         assert!(stats.metadata.is_none());
+    }
+
+    #[test]
+    fn mounts_inside_the_selection_are_not_counted() {
+        let temp = tempfile::tempdir().unwrap();
+        // A varredura usa o caminho real (no macOS, /private/var).
+        let root = temp.path().canonicalize().unwrap();
+        let mount = root.join("montagem");
+        fs::create_dir(&mount).unwrap();
+        fs::write(mount.join("file"), b"abc").unwrap();
+        fs::write(root.join("own"), b"ab").unwrap();
+        // A própria raiz também é ponto de montagem e continua contada.
+        let mounts = HashSet::from([root.clone(), mount]);
+        let stats = FolderStatisticsService::scan_within::<fn(_)>(
+            vec![root],
+            &mounts,
+            2,
+            CancelToken::new(),
+            1,
+            None,
+        );
+        assert_eq!(
+            (stats.files, stats.folders, stats.bytes, stats.skipped_links),
+            (1, 0, 2, 1)
+        );
     }
 }

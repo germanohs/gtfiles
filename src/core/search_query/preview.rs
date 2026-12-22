@@ -1,5 +1,8 @@
-//! Contagem de linhas e recorte de prévias em limites UTF-8.
-use super::{MAX_PREVIEW_CHARACTERS, PREVIEW_CONTEXT};
+//! Contagem de linhas, recorte de prévias em limites UTF-8 e pesquisa em blocos de linhas.
+use super::{
+    CompiledSearchQuery, ContentMatcher, MAX_PREVIEW_CHARACTERS, MAX_PREVIEW_LINES,
+    PREVIEW_CONTEXT, TermMatcher,
+};
 use crate::core::models::{ContentMatchLine, ContentSearchSummary};
 use std::ops::Range;
 
@@ -165,5 +168,81 @@ where
         matching_lines,
         lines,
         preview_truncated,
+    }
+}
+
+/// Pesquisa em blocos que terminam em `\n`, sem o arquivo inteiro na memória. A booleana
+/// marca os termos vistos e decide no fim; a prévia de cada bloco é colhida antes disso.
+pub(crate) struct BlockSearch<'a> {
+    query: &'a CompiledSearchQuery,
+    /// Termos da booleana com `positive`, na ordem de `BooleanExpr::eval`.
+    terms: Vec<(&'a TermMatcher, bool)>,
+    seen: Vec<bool>,
+    matched: bool,
+    line: u64,
+    summary: ContentSearchSummary,
+}
+
+impl<'a> BlockSearch<'a> {
+    pub(crate) fn new(query: &'a CompiledSearchQuery) -> Self {
+        let mut terms = Vec::new();
+        // A OR de `or_scan` decide bloco a bloco, como a regex.
+        if let ContentMatcher::Boolean(expr) = &query.content
+            && query.or_scan.is_none()
+        {
+            expr.for_each_term(true, &mut |term, positive| terms.push((term, positive)));
+        }
+        Self {
+            query,
+            seen: vec![false; terms.len()],
+            terms,
+            matched: false,
+            line: 0,
+            summary: ContentSearchSummary {
+                matching_lines: 0,
+                lines: Vec::new(),
+                preview_truncated: false,
+            },
+        }
+    }
+
+    /// Termos e regex de linha não cruzam a divisa, que fica logo após um `\n`.
+    pub(crate) fn feed(&mut self, block: &str) {
+        let hit = if self.terms.is_empty() {
+            let hit = self.query.matches_content(block);
+            self.matched |= hit;
+            hit
+        } else {
+            // Sem termo positivo, a prévia avalia a expressão em cada linha.
+            let mut hit = !self.terms.iter().any(|&(_, positive)| positive);
+            for (&(term, positive), seen) in self.terms.iter().zip(&mut self.seen) {
+                if !*seen || (positive && !hit) {
+                    let found = term.is_match(block);
+                    *seen |= found;
+                    hit |= found && positive;
+                }
+            }
+            hit
+        };
+        let remaining = MAX_PREVIEW_LINES - self.summary.lines.len();
+        if hit && let Some(mut part) = self.query.extract_preview(block, remaining) {
+            for item in &mut part.lines {
+                item.line_number += self.line;
+            }
+            self.summary.matching_lines += part.matching_lines;
+            self.summary.preview_truncated |= part.preview_truncated;
+            self.summary.lines.extend(part.lines);
+        }
+        self.line += count_line_breaks(block.as_bytes());
+    }
+
+    pub(crate) fn finish(self) -> Option<ContentSearchSummary> {
+        let matched = match &self.query.content {
+            ContentMatcher::Boolean(expr) if !self.terms.is_empty() => {
+                expr.eval(&mut self.seen.iter())
+            }
+            _ => self.matched,
+        };
+        matched.then_some(self.summary)
     }
 }

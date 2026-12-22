@@ -98,3 +98,13 @@ pub fn hint_sequential_read(file: &File) {
         libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_SEQUENTIAL);
     }
 }
+
+/// Grava no disco o que ainda está no cache do sistema de arquivos de `dir` (`syncfs`).
+pub fn flush_filesystem(dir: &Path) -> std::io::Result<()> {
+    let dir = File::open(dir)?;
+    // SAFETY: descritor aberto durante a chamada.
+    if unsafe { libc::syncfs(dir.as_raw_fd()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}

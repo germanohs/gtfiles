@@ -212,6 +212,7 @@ fn controller_keeps_filter_and_order_on_reload_and_recursive_search() {
     ctrl.start_advanced_search(SearchRequest {
         name_query: "*.txt".into(),
         contents_query: "one".into(),
+        search_subfolders: true,
         ..Default::default()
     })
     .unwrap();
@@ -222,6 +223,51 @@ fn controller_keeps_filter_and_order_on_reload_and_recursive_search() {
     wait(&mut ctrl);
     assert_eq!((ctrl.state.dir_count, ctrl.state.file_count), (1, 3));
     assert!(ctrl.state.result_rows.is_empty());
+}
+
+#[test]
+fn advanced_search_uses_form_hidden_and_subfolders_as_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("a.txt"), "one").unwrap();
+    fs::write(root.join(".oculto.txt"), "one").unwrap();
+    fs::write(root.join("sub/m.txt"), "one").unwrap();
+    let mut ctrl = ExplorerController::new();
+    ctrl.state.settings.search_subfolders = true;
+    ctrl.state.show_hidden = true;
+    ctrl.navigate(root.clone(), false);
+    wait(&mut ctrl);
+    let names = |ctrl: &ExplorerController| {
+        let mut n: Vec<_> = ctrl
+            .state
+            .all_items
+            .iter()
+            .map(|i| i.name.clone())
+            .collect();
+        n.sort();
+        n
+    };
+    ctrl.start_advanced_search(SearchRequest {
+        contents_query: "one".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(wait(&mut ctrl).search_finished);
+    assert_eq!(names(&ctrl), ["a.txt"]);
+    // Recarregar repete o pedido sem misturar os valores globais.
+    ctrl.reload();
+    wait(&mut ctrl);
+    assert_eq!(names(&ctrl), ["a.txt"]);
+    // Os botões da barra valem para a pesquisa ativa.
+    ctrl.set_show_hidden(false);
+    ctrl.set_show_hidden(true);
+    wait(&mut ctrl);
+    assert_eq!(names(&ctrl), [".oculto.txt", "a.txt"]);
+    ctrl.set_search_subfolders(false);
+    ctrl.set_search_subfolders(true);
+    wait(&mut ctrl);
+    assert_eq!(names(&ctrl), [".oculto.txt", "a.txt", "m.txt"]);
 }
 
 #[test]

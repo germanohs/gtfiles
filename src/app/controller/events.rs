@@ -392,6 +392,7 @@ impl ExplorerController {
                 self.finish_sidebar_refresh();
             }
             UiEvent::SidebarUnchanged => self.finish_sidebar_refresh(),
+            UiEvent::SettingsSaved(result) => self.state.settings_saved(result),
             UiEvent::DirectoryTreeExported {
                 status,
                 dialog_error,

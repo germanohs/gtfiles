@@ -1,6 +1,9 @@
 use crate::core::file_snapshot::CopyConflictMode;
+use crate::core::paths::unique_path;
 use crate::platform::files::{deletion_paths, transfer_paths};
+use std::collections::HashSet;
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -38,16 +41,46 @@ fn transfer_args(
     moving: bool,
 ) -> Result<Vec<OsString>, String> {
     let (paths, dest) = transfer_paths(sources, dest_dir, moving)?;
-    let mut args: Vec<OsString> = if moving {
-        vec!["mv".into()]
-    } else {
-        vec!["cp".into(), "-a".into()]
+    let tool = if moving { "mv" } else { "cp -a" };
+    let flag = match conflict_mode {
+        CopyConflictMode::Replace => "-f",
+        // shortcut: conflito invisível ao usuário vira "nome.~1~" (sem perda); revisar se for comum.
+        CopyConflictMode::Rename => "--backup=numbered",
     };
-    args.push(match conflict_mode {
-        CopyConflictMode::Replace => "-f".into(),
-        CopyConflictMode::Rename => "--backup=numbered".into(),
-    });
+    if conflict_mode == CopyConflictMode::Rename {
+        let mut reserved = HashSet::new();
+        let targets: Vec<PathBuf> = paths
+            .iter()
+            .map(|path| {
+                let is_dir = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+                let name = path.file_name().unwrap_or_default();
+                unique_path(&dest.join(name), is_dir, &mut reserved)
+            })
+            .collect();
+        if paths
+            .iter()
+            .zip(&targets)
+            .any(|(p, t)| p.file_name() != t.file_name())
+        {
+            // Como o motor normal: o item existente fica e o novo recebe "nome (2)", um comando por par.
+            let script = format!(
+                r#"s=0; while [ "$#" -gt 1 ]; do {tool} {flag} -T -- "$1" "$2" || s=1; shift 2; done; exit $s"#
+            );
+            let mut args: Vec<OsString> = vec![
+                "sh".into(),
+                "-c".into(),
+                script.into(),
+                "gt-root-transfer".into(),
+            ];
+            for (path, target) in paths.into_iter().zip(targets) {
+                args.extend([path.into_os_string(), target.into_os_string()]);
+            }
+            return Ok(args);
+        }
+    }
+    let mut args: Vec<OsString> = tool.split(' ').map(OsString::from).collect();
     args.extend([
+        flag.into(),
         "--target-directory".into(),
         dest.into_os_string(),
         "--".into(),

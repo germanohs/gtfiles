@@ -8,7 +8,7 @@ use crate::{
         CompiledSearchQuery, ContentEncoding, MAX_PREVIEW_LINES, count_line_breaks,
     },
 };
-use regex_syntax::hir::{Class, Hir, HirKind};
+use regex_syntax::hir::{Class, Hir, HirKind, Look};
 use std::{fs::File, io::Read, path::Path};
 
 pub fn line_local(pattern: &str, case: bool) -> bool {
@@ -23,12 +23,16 @@ pub fn line_local(pattern: &str, case: bool) -> bool {
             HirKind::Class(Class::Bytes(c)) => !c
                 .iter()
                 .any(|r| b"\r\n".iter().any(|v| r.start() <= *v && *v <= r.end())),
-            HirKind::Look(_) => false,
+            // Linhas e blocos começam logo após `\n`: só `\A` e `\z` olham o arquivo inteiro.
+            HirKind::Look(look) => !matches!(look, Look::Start | Look::End),
             _ => h.kind().subs().iter().all(safe),
         }
     }
     regex_syntax::ParserBuilder::new()
         .case_insensitive(!case)
+        // Mesmos `m` e `R` de `compile_regex`: `^`/`$` por linha e `.` sem `\r`.
+        .multi_line(true)
+        .crlf(true)
         .build()
         .parse(pattern)
         .is_ok_and(|h| h.properties().minimum_len().is_some_and(|n| n > 0) && safe(&h))
@@ -102,4 +106,18 @@ pub fn scan(
         return Err(ContentReadError::BinaryFile);
     }
     Ok(Some(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line_local;
+
+    #[test]
+    fn line_anchors_word_boundaries_and_dot_are_line_local() {
+        assert!(line_local(r"^import .*;$", true));
+        assert!(line_local(r"\bfoo\b", false));
+        assert!(!line_local(r"\Afoo", true));
+        assert!(!line_local(r"foo\s+bar", true));
+        assert!(!line_local("^$", true));
+    }
 }

@@ -112,6 +112,8 @@ pub struct GtApp {
     pub kwin_rule: Option<super::desktop::KwinRule>,
     /// Resultado da última tentativa de criar a regra: (deu erro?, mensagem).
     pub kwin_message: Option<(bool, String)>,
+    /// Criação da regra em andamento: os comandos do KDE rodam fora do frame.
+    pub(super) kwin_job: Request<bool>,
     /// Posição pedida ao abrir e a diferença que o gerenciador de janelas aplicou (barra de título).
     requested_pos: Option<(f32, f32)>,
     pos_delta: Option<(f32, f32)>,
@@ -167,7 +169,9 @@ impl GtApp {
                 state.switch_tab(active);
             }
         }
-        let ctrl = ExplorerController::from_state(state);
+        let mut ctrl = ExplorerController::from_state(state);
+        // Gravar as preferências (com fsync) fica fora da thread da interface.
+        ctrl.start_settings_writer();
         super::install_theme(&cc.egui_ctx, ctrl.state.settings.theme_mode);
         let ctrl_x11 = ctrl.state.settings.window_use_x11;
         let ctrl_pos = match (ctrl.state.settings.window_x, ctrl.state.settings.window_y) {
@@ -250,6 +254,7 @@ impl GtApp {
             on_x11: super::running_on_x11(ctrl_x11),
             kwin_rule: None,
             kwin_message: None,
+            kwin_job: Request::Idle,
             requested_pos: ctrl_pos,
             pos_delta: None,
             io_threads: recommended_io_threads(),
@@ -324,10 +329,10 @@ impl GtApp {
         if out.directory_loaded {
             self.clear_selection_cache();
             self.cargo_dir_cache = None;
-            // A árvore reflete pastas novas/removidas da pasta recarregada.
+            // A árvore reflete pastas novas/removidas da pasta recarregada; a lista antiga fica até a nova chegar.
             let cur = self.ctrl.state.active_tab().current_path.clone();
-            if self.tree_children.remove(&cur).is_some() && self.tree_expanded.contains(&cur) {
-                self.tree_request(&cur);
+            if self.tree_children.contains_key(&cur) {
+                self.tree_refresh(&cur);
             }
             // A lista mudou: índices antigos deixam de valer. Re-seleciona por caminho quando pedido.
             self.selected.clear();
@@ -433,11 +438,17 @@ impl GtApp {
             );
         }
         if let Some((title, body)) = out.dialog_error {
-            self.modal = Some(Modal::Message {
-                title,
-                body,
-                error: true,
-            });
+            // Um diálogo aberto (conflito de cópia, exclusão, nome digitado) não pode sumir por
+            // causa de um erro que chegou em segundo plano: o conflito descartado nunca seria copiado.
+            if self.modal.is_some() {
+                self.toast(format!("{title} — {body}"), ToastKind::Error);
+            } else {
+                self.modal = Some(Modal::Message {
+                    title,
+                    body,
+                    error: true,
+                });
+            }
         }
         for change in out.transfers {
             self.undo.record_transfer(change);
@@ -1035,5 +1046,7 @@ impl eframe::App for GtApp {
             self.remember_session();
             self.ctrl.state.save_settings();
         }
+        // O processo termina logo após on_exit: espera a última gravação.
+        self.ctrl.state.finish_settings_writer();
     }
 }
