@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 0.0.18** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md).
+Este manual cobre o **GT Files 0.0.19** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md).
 
 ## Sumário
 
@@ -27,7 +27,7 @@ Este manual cobre o **GT Files 0.0.18** no Windows e no Linux (Wayland e X11). P
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 0.0.18](https://github.com/germanohs/gtfiles/releases/tag/v0.0.18) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 0.0.19](https://github.com/germanohs/gtfiles/releases/tag/v0.0.19) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Na raiz do código-fonte, execute os comandos abaixo.
 
@@ -250,6 +250,7 @@ Todas as opções valem na hora, sem botão Salvar.
 |---|---|
 | Aparência | tema claro, escuro ou o do sistema; idioma (português, inglês ou o do sistema); altura das linhas da lista |
 | Painel de detalhes | mostrar ou esconder o painel à direita |
+| Atualizações (Windows e Linux) | procurar versão nova no GitHub ao abrir; se houver, a barra de status mostra um link para a página de download |
 | Colunas da lista de arquivos | mostrar ou esconder Modificado em, Tipo e Tamanho |
 | Janela | lembrar posição e tamanho; abrir via X11/XWayland |
 | Desempenho (threads de E/S) | scanners e workers de cópia e exclusão, perfis prontos, modo de gravação no Linux e intervalo de atualização do progresso |
