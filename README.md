@@ -4,33 +4,37 @@
 
 <p align="center"><strong>A Rust file manager for Windows, Linux and macOS</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v0.0.19](https://github.com/germanohs/gtfiles/releases/tag/v0.0.19) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Windows, Linux (Wayland and X11) and macOS**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 0.0.19** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.19/GTFiles-0.0.19-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.19/GTFiles-0.0.19-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
+**Download GT Files 0.0.20** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
 
-**New in 0.0.19** · GT Files tells you when a newer version is available on Windows and Linux. [See changes](#what-changed-in-0019)
+**New in 0.0.20** · Fixes for 7-Zip, dragging on X11 and keyboard selection. [See changes](#what-changed-in-0020)
 
 ![GT Files 0.0.15 with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-0019) · [What changed](#what-changed-in-0019) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
+**On this page** · [Download](#download-0020) · [What changed](#what-changed-in-0020) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
 
-## Download 0.0.19
+## Download 0.0.20
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.19/GTFiles-0.0.19-windows-x86_64.zip) | Run `GTFiles.exe` |
-| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.19/GTFiles-0.0.19-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) | Run `GTFiles.exe` |
+| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) | Run `./GTFiles` |
 | macOS 12+ · Universal (0.0.17) | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.19/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.19) · [Source for all platforms · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.19/GTFiles-0.0.19-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Source for all platforms · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-source.zip)
 
 The Windows and Linux archives include English and Portuguese manuals. The Windows executable was cross-compiled on Linux with MinGW-w64. The macOS app has an ad hoc signature and lacks Apple notarization.
 
-## What changed in 0.0.19
+## What changed in 0.0.20
 
-- **Updates.** On Windows and Linux, GT Files checks GitHub for a newer release when it opens. If one has a package for your system, the status bar shows **Version X available**, which opens the download page. Turn it off in Settings → Updates.
+- **7-Zip.** Cancelling a 7-Zip operation no longer reports it as completed.
+- **Dragging on X11.** Files dropped onto another GT Files window are now copied there. Before, nothing happened.
+- **Keyboard selection.** `Shift` with the arrow keys keeps the whole selection when the computer is busy.
+- **Interface.** Text in the address and search boxes is vertically centered. In Portuguese, the status bar time uses a decimal comma.
+- **Search.** The message about old `.doc`, `.xls` and `.ppt` files no longer mentions Linux on other systems.
 
 ## Performance
 
@@ -259,7 +263,7 @@ For macOS, check out `v0.0.17` and follow the [universal build instructions](doc
 On Linux, install stable Rust, Clang, LLD and OpenGL development libraries. The following commands preserve the release number.
 
 ```bash
-git clone --branch v0.0.19 https://github.com/germanohs/gtfiles.git
+git clone --branch v0.0.20 https://github.com/germanohs/gtfiles.git
 cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
