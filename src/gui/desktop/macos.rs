@@ -1,5 +1,4 @@
 //! Integração com o Finder e os painéis de arquivo do AppKit.
-use super::{ClipboardFiles, DialogKind, DialogOutcome, DialogPurpose};
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::runtime::ProtocolObject;
@@ -11,6 +10,8 @@ use objc2_foundation::{NSArray, NSString, NSURL};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::mpsc;
+
+use super::{ClipboardFiles, DialogKind, DialogOutcome, DialogPurpose};
 
 thread_local! {
     // O Finder escolhe copiar ou mover ao colar. O recorte é local ao GT Files e

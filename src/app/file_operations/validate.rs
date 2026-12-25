@@ -1,4 +1,9 @@
 //! Validação de caminhos e conferência do inventário antes de publicar ou excluir.
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
 use super::{CopyConflictMode, FileSnapshot, PlannedFile};
 use crate::core::operation_progress::CancelToken;
 use crate::core::paths::{is_filesystem_root, is_same_or_child, normalize_lexical};
@@ -7,10 +12,6 @@ use crate::platform::fs_ops::{
     check_exact_path, file_snapshot_from_metadata, file_snapshot_with_id, is_link_or_reparse,
     same_path,
 };
-use std::ffi::OsStr;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 /// Uma renomeação pode mover o próprio link. A varredura recusa links logo após esta consulta.
 pub(super) fn source_metadata(source: &Path) -> io::Result<fs::Metadata> {

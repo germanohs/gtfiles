@@ -43,7 +43,7 @@ Os pacotes de Windows e Linux incluem os manuais em português e inglês. O exec
 | Ordenar 100 mil itens por localização | 44,797 ms | 20,257 ms | 54,8% |
 | Montar 199.999 linhas de resultados | 42,141 ms | 21,229 ms | 49,6% |
 
-Medianas de cinco execuções com dados sintéticos no Linux, sem interface e com otimizações para a CPU local. A comparação usa o código de `c23c9a3` e a revisão incorporada à 0.0.15. Os tempos de listagem, cópia e exclusão ficaram próximos dos anteriores. [Método e limites](docs/benchmark/revisao-2026-12-18.md) · [Dados por rodada](docs/benchmark/revisao-2026-12-18.csv)
+Medianas de cinco execuções com dados sintéticos no Linux, sem interface e com otimizações para a CPU local. A comparação usa o código de `c23c9a3` e a revisão incorporada à 0.0.15. Os tempos de listagem, cópia e exclusão ficaram próximos dos anteriores. [Método e limites](docs/benchmark/estudos/revisao-2026-12-18.md) · [Dados por rodada](docs/benchmark/estudos/revisao-2026-12-18.csv)
 
 As comparações com outros gerenciadores de arquivos nas três seções seguintes foram feitas com a **0.0.14**.
 
@@ -266,7 +266,7 @@ GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-O pacote Linux publicado usa o alvo x86-64 genérico. A compilação local usa as instruções da CPU do próprio computador. Para gerar o executável Windows x64 a partir do Linux, instale o MinGW-w64 e execute os comandos abaixo.
+O pacote Linux publicado usa o alvo x86-64 genérico. A compilação local usa as instruções da CPU do próprio computador. No Linux, [`scripts/release/build.sh`](scripts/release/build.sh) gera os executáveis publicados para Linux e Windows. Para gerar o executável Windows x64 a partir do Linux, instale o MinGW-w64 e execute os comandos abaixo.
 
 ```bash
 rustup target add x86_64-pc-windows-gnu

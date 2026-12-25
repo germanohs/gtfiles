@@ -1,12 +1,18 @@
 //! Plano local por usuário. Nunca executar instruções de upload de um GTFiles.conf portátil.
-use super::*;
 use jiff::{Span, Timestamp, ZonedDateTime, tz::TimeZone};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+use super::{Remote, invalid, lock, private_dir};
 
 /// Espera até tentar de novo um backup agendado que falhou.
 const RETRY_SECONDS: i64 = 3600;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Frequency {
+    #[default]
     Daily,
     Weekly,
     Monthly,
@@ -132,6 +138,7 @@ impl Schedule {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Kind;
     use super::*;
 
     #[test]

@@ -1,6 +1,8 @@
-use crate::platform::paths::home_dir;
+//! Pastas de configuração e regras de caminho do Windows.
 use std::env;
 use std::path::{Path, PathBuf};
+
+use crate::platform::paths::home_dir;
 
 /// A raiz do disco do sistema (`C:\` em quase toda instalação).
 pub fn fallback_root() -> PathBuf {

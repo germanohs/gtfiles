@@ -1,34 +1,15 @@
 //! Aba "Compartilhar" das Propriedades de pasta: compartilhamento Samba (usershare) na rede
 //! local, com as mesmas funções da aba Compartilhar do Dolphin.
-use super::background::Request;
+mod dialogs;
+mod fields;
+
+use eframe::egui;
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align, Layout, RichText};
-
+use self::dialogs::Dialog;
+use super::background::Request;
 use crate::fluent;
-use crate::fluent::icon as I;
 use crate::platform::samba::{self, PermissionIssue, ShareAccess, UserShare};
-
-fn access_labels() -> [&'static str; 4] {
-    [
-        t!("Sem acesso definido", "No access set"),
-        t!("Somente leitura", "Read only"),
-        t!("Controle total", "Full control"),
-        t!("Negado", "Denied"),
-    ]
-}
-const ACCESS_W: f32 = 200.0;
-
-const ACCESS: [ShareAccess; 4] = [
-    ShareAccess::None,
-    ShareAccess::Read,
-    ShareAccess::Full,
-    ShareAccess::Deny,
-];
-
-fn access_index(access: ShareAccess) -> usize {
-    ACCESS.iter().position(|&a| a == access).unwrap_or(0)
-}
 
 struct Snapshot {
     share: Result<Option<UserShare>, String>,
@@ -64,36 +45,18 @@ enum Task {
     },
 }
 
-#[derive(Default)]
-enum Dialog {
-    #[default]
-    None,
-    Addresses(Vec<(String, String)>),
-    Password {
-        user: String,
-        pw: String,
-        confirm: String,
-        error: Option<String>,
-    },
-    Status {
-        rows: Vec<(String, String, bool)>,
-        connections: Option<Result<String, String>>,
-    },
-}
-
 struct AccessRow {
     user: String,
-    initial: usize,
-    selected: usize,
+    initial: ShareAccess,
+    selected: ShareAccess,
 }
 
 impl AccessRow {
     fn new(user: String, access: ShareAccess) -> Self {
-        let index = access_index(access);
         Self {
             user,
-            initial: index,
-            selected: index,
+            initial: access,
+            selected: access,
         }
     }
 }
@@ -161,7 +124,7 @@ impl ShareForm {
                 for (who, acc) in &s.acl {
                     match rows.iter_mut().find(|r| r.user.eq_ignore_ascii_case(who)) {
                         Some(r) => {
-                            r.initial = access_index(*acc);
+                            r.initial = *acc;
                             r.selected = r.initial;
                         }
                         None => rows.push(AccessRow::new(who.clone(), *acc)),
@@ -175,9 +138,9 @@ impl ShareForm {
                 self.guest_ok = false;
                 for r in rows.iter_mut() {
                     if r.user == "Everyone" {
-                        r.selected = access_index(ShareAccess::Read);
+                        r.selected = ShareAccess::Read;
                     } else if r.user == self.me {
-                        r.selected = access_index(ShareAccess::Full);
+                        r.selected = ShareAccess::Full;
                     }
                 }
             }
@@ -215,8 +178,8 @@ impl ShareForm {
             acl: self
                 .rows
                 .iter()
-                .filter(|row| row.selected != 0)
-                .map(|row| (row.user.clone(), ACCESS[row.selected]))
+                .filter(|row| row.selected != ShareAccess::None)
+                .map(|row| (row.user.clone(), row.selected))
                 .collect(),
             guest_ok: self.guest_ok,
         }
@@ -330,8 +293,8 @@ impl ShareForm {
                 self.notice = Some(t!("Senha do Samba definida.", "Samba password set.").into());
             }
             Task::Password(Err(e)) => {
-                if let Dialog::Password { error, .. } = &mut self.dialog {
-                    *error = Some(e);
+                if let Dialog::Password(form) = &mut self.dialog {
+                    form.error = Some(e);
                 } else {
                     self.error = Some(e);
                 }
@@ -341,24 +304,7 @@ impl ShareForm {
                 apply_after,
             } => {
                 self.setup = remaining;
-                if !self.setup.is_empty() {
-                    self.error = Some(tf!(
-                        "O preparo terminou, mas ainda falta: {}.",
-                        "The setup finished, but this is still needed: {}.",
-                        self.setup.join("; ")
-                    ));
-                } else if apply_after {
-                    self.apply(ctx);
-                } else {
-                    self.reload(ctx, false);
-                    self.notice = Some(
-                        t!(
-                            "Este computador está pronto para compartilhar pastas.",
-                            "This computer is ready to share folders."
-                        )
-                        .into(),
-                    );
-                }
+                self.setup_finished(ctx, apply_after);
             }
             Task::Status(rows) => {
                 self.dialog = Dialog::Status {
@@ -372,6 +318,27 @@ impl ShareForm {
                     *connections = Some(r);
                 }
             }
+        }
+    }
+
+    fn setup_finished(&mut self, ctx: &egui::Context, apply_after: bool) {
+        if !self.setup.is_empty() {
+            self.error = Some(tf!(
+                "O preparo terminou, mas ainda falta: {}.",
+                "The setup finished, but this is still needed: {}.",
+                self.setup.join("; ")
+            ));
+        } else if apply_after {
+            self.apply(ctx);
+        } else {
+            self.reload(ctx, false);
+            self.notice = Some(
+                t!(
+                    "Este computador está pronto para compartilhar pastas.",
+                    "This computer is ready to share folders."
+                )
+                .into(),
+            );
         }
     }
 
@@ -398,457 +365,18 @@ impl ShareForm {
         fluent::enabled_if(ui, !busy, |ui| self.fields(ui, &ctx));
         if let Some((_, label)) = &self.busy {
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                fluent::progress_ring(ui, None, 16.0);
-                ui.label(fluent::caption(*label));
-            });
+            busy_row(ui, label);
         }
         self.dialogs(ui.ctx());
     }
+}
 
-    fn fields(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let p = fluent::pal();
-        if !self.setup.is_empty() {
-            fluent::info_bar(
-                ui,
-                fluent::Severity::Warning,
-                t!(
-                    "Este computador ainda não está pronto para compartilhar",
-                    "This computer is not ready to share yet"
-                ),
-                &tf!(
-                    "Falta {}. Ao aplicar, isso é feito automaticamente: pede a senha de administrador uma vez e libera o Samba no firewall, se houver um ativo.",
-                    "Still needed: {}. When you apply, this is done automatically: it asks for the administrator password once and allows Samba through the firewall, if one is active.",
-                    self.setup.join("; ")
-                ),
-                false,
-            );
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if fluent::button(
-                        ui,
-                        fluent::BtnKind::Standard,
-                        Some(I::KEY),
-                        t!("Preparar agora (root)", "Prepare now (root)"),
-                    )
-                    .clicked()
-                    {
-                        self.start_setup(ctx, false);
-                    }
-                });
-            });
-            ui.add_space(fluent::SP_S);
-        }
-        if self.enabled && !self.issues.is_empty() {
-            let list: Vec<String> = self
-                .issues
-                .iter()
-                .take(4)
-                .map(|i| i.path.to_string_lossy().into_owned())
-                .collect();
-            let more = if self.issues.len() > 4 {
-                tf!(" e mais {}", " and {} more", self.issues.len() - 4)
-            } else {
-                String::new()
-            };
-            fluent::info_bar(
-                ui,
-                fluent::Severity::Warning,
-                t!(
-                    "Esta pasta necessita permissões extras para o compartilhamento funcionar",
-                    "This folder needs extra permissions for sharing to work"
-                ),
-                &tf!(
-                    "Outros usuários e convidados precisam poder entrar em: {}{more}.",
-                    "Other users and guests need to be able to enter: {}{more}.",
-                    list.join(", ")
-                ),
-                false,
-            );
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let needs_root = self.issues.iter().any(|i| !i.owned_by_me);
-                    let label = if needs_root {
-                        t!("Corrigir permissões (root)", "Fix permissions (root)")
-                    } else {
-                        t!("Corrigir permissões", "Fix permissions")
-                    };
-                    if fluent::button(ui, fluent::BtnKind::Standard, Some(I::KEY), label).clicked()
-                    {
-                        let issues = self.issues.clone();
-                        let path = self.path.clone();
-                        self.start(
-                            ctx,
-                            t!("Corrigindo permissões…", "Fixing permissions…"),
-                            move || {
-                                samba::fix_permissions(&issues)?;
-                                Ok(Task::Permissions(samba::permission_issues(&path)))
-                            },
-                        );
-                    }
-                });
-            });
-            ui.add_space(8.0);
-        }
-
-        fluent::checkbox(
-            ui,
-            &mut self.enabled,
-            t!(
-                "Compartilhar esta pasta com outros computadores na rede local",
-                "Share this folder with other computers on the local network"
-            ),
-        );
-        ui.add_space(8.0);
-
-        let enabled = self.enabled;
-        fluent::enabled_if(ui, enabled, |ui| {
-            fluent::card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(fluent::body(t!("Nome", "Name")));
-                    ui.add_space(fluent::SP_S);
-                    let btn_w = 150.0;
-                    let w = (ui.available_width() - btn_w - fluent::SP_S).max(120.0);
-                    fluent::text_box(
-                        ui,
-                        &mut self.name,
-                        t!("Nome do compartilhamento", "Share name"),
-                        w,
-                    );
-                    if fluent::button(
-                        ui,
-                        fluent::BtnKind::Standard,
-                        Some(I::LINK),
-                        t!("Ver endereços", "View addresses"),
-                    )
-                    .clicked()
-                    {
-                        let name = self.name.trim().to_string();
-                        self.start(
-                            ctx,
-                            t!("Lendo endereços…", "Reading addresses…"),
-                            move || Ok(Task::Addresses(samba::share_addresses(&name))),
-                        );
-                    }
-                });
-                if let Err(e) = samba::validate_share_name(&self.name) {
-                    ui.label(RichText::new(e).size(12.0).color(p.critical));
-                }
-                ui.add_space(4.0);
-                fluent::checkbox(
-                    ui,
-                    &mut self.guest_ok,
-                    t!(
-                        "Permitir que convidados se conectem",
-                        "Allow guests to connect"
-                    ),
-                );
-                ui.add_space(8.0);
-                fluent::divider(ui);
-                ui.add_space(4.0);
-                ui.label(fluent::caption(t!(
-                    "Permissões de acesso",
-                    "Access permissions"
-                )));
-                ui.add_space(4.0);
-                let me = &self.me;
-                let mut open_pw = false;
-                for (i, row) in self.rows.iter_mut().enumerate() {
-                    let who = &row.user;
-                    ui.horizontal(|ui| {
-                        ui.set_min_height(fluent::CONTROL_H + 4.0);
-                        let shown = if who == "Everyone" {
-                            t!("Todos (Everyone)", "Everyone")
-                        } else {
-                            who.as_str()
-                        };
-                        let icon = if who == "Everyone" { I::GLOBE } else { I::USER };
-                        // Rótulo com largura fixa: o resto da linha (senha + acesso) vem da direita.
-                        let label_w = (ui.available_width() - ACCESS_W - 170.0).max(120.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(label_w, fluent::CONTROL_H),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.set_width(label_w);
-                                ui.label(fluent::icon_text(icon, 16.0).color(p.text_secondary));
-                                ui.add(egui::Label::new(fluent::body(shown)).truncate());
-                            },
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            fluent::combo_box(
-                                ui,
-                                &format!("share-acc-{i}"),
-                                &mut row.selected,
-                                &access_labels(),
-                                ACCESS_W,
-                            );
-                            if who == me
-                                && fluent::button(
-                                    ui,
-                                    fluent::BtnKind::Standard,
-                                    Some(I::LOCK),
-                                    t!("Alterar senha…", "Change password…"),
-                                )
-                                .clicked()
-                            {
-                                open_pw = true;
-                            }
-                        });
-                    });
-                }
-                if open_pw {
-                    self.dialog = Dialog::Password {
-                        user: me.clone(),
-                        pw: String::new(),
-                        confirm: String::new(),
-                        error: None,
-                    };
-                }
-            });
-        });
-
-        ui.add_space(8.0);
-        let w = ui.available_width();
-        if fluent::button_sized(
-            ui,
-            fluent::BtnKind::Standard,
-            Some(I::INFO),
-            t!("Mostrar o status do Samba", "Show Samba status"),
-            w,
-        )
-        .clicked()
-        {
-            self.open_status(ctx);
-        }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let valid = !self.enabled || samba::validate_share_name(&self.name).is_ok();
-                let dirty = self.dirty();
-                let can = dirty && valid;
-                if fluent::enabled_if(ui, can, |ui| {
-                    fluent::button(
-                        ui,
-                        fluent::BtnKind::Accent,
-                        Some(I::CHECK),
-                        t!("Aplicar", "Apply"),
-                    )
-                })
-                .clicked()
-                {
-                    self.apply(ctx);
-                }
-                if fluent::enabled_if(ui, dirty, |ui| {
-                    fluent::button(ui, fluent::BtnKind::Standard, None, t!("Desfazer", "Undo"))
-                })
-                .clicked()
-                {
-                    self.reload(ctx, false);
-                }
-            });
-        });
-    }
-
-    fn dialogs(&mut self, ctx: &egui::Context) {
-        let p = fluent::pal();
-        let busy = self.busy.is_some();
-        let mut close = false;
-        let mut start_pw: Option<(String, String)> = None;
-        let mut start_conn = false;
-        match &mut self.dialog {
-            Dialog::None => {}
-            Dialog::Addresses(addrs) => {
-                let r = fluent::content_dialog(
-                    ctx,
-                    t!("Endereços do compartilhamento", "Share addresses"),
-                    None,
-                    None,
-                    t!("Fechar", "Close"),
-                    fluent::DialogResult::Close,
-                    |ui| {
-                        ui.label(fluent::caption(t!(
-                            "Use um destes endereços em outro computador da rede:",
-                            "Use one of these addresses on another computer on the network:"
-                        )));
-                        ui.add_space(8.0);
-                        for (label, addr) in addrs.iter() {
-                            ui.horizontal(|ui| {
-                                ui.add_sized(
-                                    [110.0, 20.0],
-                                    egui::Label::new(fluent::caption(label)),
-                                );
-                                ui.add(egui::Label::new(fluent::body(addr)).truncate());
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if fluent::icon_button(ui, I::COPY, t!("Copiar", "Copy"))
-                                        .clicked()
-                                    {
-                                        ui.ctx().copy_text(addr.clone());
-                                    }
-                                });
-                            });
-                        }
-                    },
-                );
-                close = r.is_some();
-            }
-            Dialog::Password {
-                user,
-                pw,
-                confirm,
-                error,
-            } => {
-                let title = tf!("Senha do Samba de {user}", "Samba password for {user}");
-                let mut submit = false;
-                let r = fluent::content_dialog(
-                    ctx,
-                    &title,
-                    Some(t!("Definir senha", "Set password")),
-                    None,
-                    t!("Cancelar", "Cancel"),
-                    fluent::DialogResult::Primary,
-                    |ui| {
-                        ui.label(fluent::caption(t!("Outros computadores usam esta senha para entrar no compartilhamento. Ela é separada da senha de login. Pede a senha de administrador.", "Other computers use this password to access the share. It is separate from the login password. Asks for the administrator password.")));
-                        ui.add_space(8.0);
-                        ui.label(fluent::body(t!("Nova senha", "New password")));
-                        let w = ui.available_width();
-                        fluent::text_field(
-                            ui,
-                            egui::TextEdit::singleline(pw)
-                                .password(true)
-                                .desired_width(w),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(fluent::body(t!("Confirmar senha", "Confirm password")));
-                        let r = fluent::text_field(
-                            ui,
-                            egui::TextEdit::singleline(confirm)
-                                .password(true)
-                                .desired_width(w),
-                        );
-                        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            submit = true;
-                        }
-                        if let Some(e) = error.as_ref() {
-                            ui.add_space(6.0);
-                            ui.label(RichText::new(e).size(12.0).color(p.critical));
-                        }
-                        if busy {
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                fluent::progress_ring(ui, None, 16.0);
-                                ui.label(fluent::caption(t!(
-                                    "Aguardando a autenticação de administrador…",
-                                    "Waiting for administrator authentication…"
-                                )));
-                            });
-                        }
-                    },
-                );
-                match r {
-                    Some(fluent::DialogResult::Primary) => submit = true,
-                    Some(_) => close = true,
-                    None => {}
-                }
-                if submit && !busy {
-                    if pw.is_empty() {
-                        *error = Some(t!("Informe a senha.", "Enter the password.").into());
-                    } else if pw != confirm {
-                        *error = Some(
-                            t!("As senhas não conferem.", "The passwords do not match.").into(),
-                        );
-                    } else {
-                        *error = None;
-                        start_pw = Some((user.clone(), pw.clone()));
-                    }
-                }
-            }
-            Dialog::Status { rows, connections } => {
-                let r = fluent::content_dialog(
-                    ctx,
-                    t!("Status do Samba", "Samba status"),
-                    Some(t!("Ver conexões (root)", "View connections (root)")),
-                    None,
-                    t!("Fechar", "Close"),
-                    fluent::DialogResult::Close,
-                    |ui| {
-                        for (label, value, ok) in rows.iter() {
-                            ui.horizontal_top(|ui| {
-                                let (icon, col) = if *ok {
-                                    (I::CHECK_CIRCLE, p.success)
-                                } else {
-                                    (I::WARNING, p.caution)
-                                };
-                                ui.label(fluent::icon_text(icon, 16.0).color(col));
-                                ui.add_sized(
-                                    [210.0, 20.0],
-                                    egui::Label::new(fluent::caption(label)),
-                                );
-                                ui.add(egui::Label::new(fluent::body(value)).wrap());
-                            });
-                        }
-                        match connections {
-                            Some(Ok(t)) => {
-                                ui.add_space(8.0);
-                                ui.label(fluent::body_strong(t!(
-                                    "Conexões ativas",
-                                    "Active connections"
-                                )));
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(if t.is_empty() {
-                                            t!("Nenhuma.", "None.")
-                                        } else {
-                                            t.as_str()
-                                        })
-                                        .monospace()
-                                        .size(11.0),
-                                    )
-                                    .wrap(),
-                                );
-                            }
-                            Some(Err(e)) => {
-                                ui.add_space(8.0);
-                                ui.label(RichText::new(e.as_str()).size(12.0).color(p.critical));
-                            }
-                            None if busy => {
-                                ui.add_space(8.0);
-                                ui.horizontal(|ui| {
-                                    fluent::progress_ring(ui, None, 16.0);
-                                    ui.label(fluent::caption(t!(
-                                        "Aguardando a autenticação de administrador…",
-                                        "Waiting for administrator authentication…"
-                                    )));
-                                });
-                            }
-                            None => {}
-                        }
-                    },
-                );
-                match r {
-                    Some(fluent::DialogResult::Primary) => start_conn = !busy,
-                    Some(_) => close = true,
-                    None => {}
-                }
-            }
-        }
-        if close {
-            self.dialog = Dialog::None;
-        }
-        if let Some((user, pw)) = start_pw {
-            self.start(
-                ctx,
-                t!("Definindo a senha do Samba…", "Setting the Samba password…"),
-                move || Ok(Task::Password(samba::set_samba_password(&user, &pw))),
-            );
-        }
-        if start_conn {
-            self.start(
-                ctx,
-                t!("Lendo conexões…", "Reading connections…"),
-                || Ok(Task::Connections(samba::samba_connections())),
-            );
-        }
-    }
+/// Anel de andamento com o que está sendo feito.
+fn busy_row(ui: &mut egui::Ui, label: &str) {
+    ui.horizontal(|ui| {
+        fluent::progress_ring(ui, None, 16.0);
+        ui.label(fluent::caption(label));
+    });
 }
 
 /// Nome sugerido: o nome da pasta sem caracteres que o Samba não aceita.
@@ -893,13 +421,13 @@ mod tests {
             setup: vec![],
         });
         assert!(!form.dirty());
-        form.rows[1].selected = access_index(ShareAccess::Deny);
+        form.rows[1].selected = ShareAccess::Deny;
         assert!(form.dirty());
-        form.rows[1].selected = access_index(ShareAccess::None);
+        form.rows[1].selected = ShareAccess::None;
         assert!(form.dirty());
-        form.rows[1].selected = access_index(ShareAccess::Full);
+        form.rows[1].selected = ShareAccess::Full;
         assert!(!form.dirty());
-        form.rows[2].selected = access_index(ShareAccess::Deny);
+        form.rows[2].selected = ShareAccess::Deny;
         assert!(form.dirty());
         assert_eq!(form.wanted().acl.len(), 3);
     }

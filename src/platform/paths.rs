@@ -1,10 +1,9 @@
 //! Caminhos comuns e regras de cada sistema.
-pub use super::native::paths::*;
-#[cfg(not(target_os = "macos"))]
-use crate::core::models::Place;
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
+
+pub use super::native::paths::*;
 
 #[cfg(unix)]
 pub fn fallback_root() -> PathBuf {
@@ -25,12 +24,4 @@ pub fn uri_path(path: &Path) -> String {
 #[cfg(unix)]
 pub fn path_from_uri(decoded: &str) -> PathBuf {
     PathBuf::from(decoded)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn default_places() -> Vec<Place> {
-    vec![Place {
-        name: t!("Início", "Home").to_string(),
-        path: home_dir(),
-    }]
 }

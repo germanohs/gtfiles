@@ -1,8 +1,9 @@
 //! Detecção de codificação e decodificação estrita em blocos.
+use encoding_rs::Encoding;
+
 use super::ContentReadError;
 use crate::core::binary_filter::has_binary_magic;
 use crate::core::search_query::ContentEncoding;
-use encoding_rs::Encoding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedEncoding {

@@ -1,11 +1,12 @@
 //! Volumes apresentados no Finder. A tabela do kernel inclui também as
 //! montagens internas do APFS, que não devem aparecer na barra lateral.
-use crate::platform::StorageVolume;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+
+use crate::platform::StorageVolume;
 
 pub(super) struct Mount {
     pub point: PathBuf,
@@ -59,14 +60,16 @@ fn mount(entry: &libc::statfs) -> Option<Mount> {
 fn mount_table() -> Vec<libc::statfs> {
     // O controlador consulta discos e rede em paralelo. getfsstat usa memória
     // do chamador, ao contrário de getmntinfo. MNT_NOWAIT evita esperar pelo NAS.
+    // SAFETY: com ponteiro nulo o sistema só informa quantos volumes há.
     let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
     let mut entries = Vec::new();
     if count > 0 {
         // Margem para novos volumes montados entre as duas chamadas.
         let capacity = count as usize + 8;
         if let Ok(bytes) = i32::try_from(capacity * size_of::<libc::statfs>()) {
-            // statfs do Darwin contém apenas inteiros e vetores de inteiros.
+            // SAFETY: statfs do Darwin contém apenas inteiros e vetores de inteiros.
             entries = vec![unsafe { std::mem::zeroed::<libc::statfs>() }; capacity];
+            // SAFETY: `entries` tem o tamanho informado em `bytes`.
             let n = unsafe { libc::getfsstat(entries.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
             entries.truncate(n.max(0) as usize);
         }

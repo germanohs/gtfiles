@@ -1,4 +1,4 @@
-//! Coordenação das operações de arquivo, progresso e compatibilidade da API pública.
+//! Coordenação das operações de arquivo e do progresso delas.
 mod copy;
 mod copy_schedule;
 mod created;
@@ -7,39 +7,29 @@ mod moving;
 mod plan;
 mod validate;
 
-pub use copy::copy_planned_file;
-use plan::OperationPlan;
-pub use plan::{PlannedDirectory, PlannedFile};
-pub use validate::{capture_destination_file, validate_destination_path};
-
-pub use crate::core::file_snapshot::{CopyConflictMode, FileSnapshot};
-pub use crate::core::paths::{
-    detect_paste_conflicts, is_filesystem_root, is_same_or_child, normalize_lexical,
-    normalize_roots, unique_path,
-};
-use crate::core::settings::OperationProfile;
-#[cfg(target_os = "linux")]
-pub use crate::platform::elevation::{build_root_copy_args, build_root_delete_args};
-pub use crate::platform::elevation::{
-    elevation_label, run_root_copy, run_root_delete, run_root_move,
-};
-pub use crate::platform::fs_ops::{is_btrfs, safe_rename, same_path};
-
-use crate::core::operation_progress::{
-    CancelToken, OperationMetrics, OperationPhase, OperationProgress, OperationReporter,
-    OperationResult, ProgressCallback,
-};
-use crate::core::parallel::IoJob;
-use crate::core::paths::validate_operation_paths;
-use created::CreatedRoots;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+pub use self::copy::copy_planned_file;
+use self::created::CreatedRoots;
+use self::plan::OperationPlan;
+pub use self::plan::PlannedFile;
+pub use self::validate::capture_destination_file;
+pub use crate::core::file_snapshot::CopyConflictMode;
+use crate::core::file_snapshot::FileSnapshot;
+use crate::core::operation_progress::{
+    CancelToken, OperationMetrics, OperationPhase, OperationProgress, OperationReporter,
+    OperationResult, ProgressCallback,
+};
+use crate::core::parallel::IoJob;
+use crate::core::paths::{normalize_lexical, validate_operation_paths};
+use crate::core::settings::OperationProfile;
+
 /// Máximo de mensagens de erro detalhadas mantidas em memória por operação.
-pub const MAX_ERROR_MESSAGES: usize = 2_000;
+const MAX_ERROR_MESSAGES: usize = 2_000;
 
 /// Progresso e amostras de erro de uma etapa, compartilhados pelos leitores e executores.
 struct OperationLog {

@@ -1,9 +1,10 @@
-pub use crate::platform::files::safe_rename;
-pub use crate::platform::unix_fs_ops::*;
-
+//! Consultas ao sistema de arquivos do Linux.
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;
 use std::path::Path;
+
+pub use crate::platform::files::safe_rename;
+pub use crate::platform::unix_fs_ops::*;
 
 /// `true` em btrfs: lá cada criação/remoção é uma transação na árvore de metadados e a
 /// localidade (arquivos da mesma pasta juntos, poucas threads na exclusão) é o que rende.
@@ -37,8 +38,8 @@ pub(crate) fn thread_read_from_disk() -> bool {
 
 /// Contador acumulado. Um executor pode processar mais de um arquivo.
 pub(super) fn thread_input_blocks() -> Option<libc::c_long> {
-    // SAFETY: getrusage inicializa o registro no sucesso. A falha só dispensa a dica.
     let mut usage = std::mem::MaybeUninit::uninit();
+    // SAFETY: getrusage inicializa o registro no sucesso. A falha só dispensa a dica.
     unsafe {
         (libc::getrusage(libc::RUSAGE_THREAD, usage.as_mut_ptr()) == 0)
             .then(|| usage.assume_init().ru_inblock)
@@ -54,8 +55,16 @@ pub(crate) fn hint_read_soon(file: &File, len: u64) {
 
 /// Confere o arquivo já aberto. Uma subpasta pode estar em outra montagem.
 fn file_fs_type(file: &File) -> Option<u32> {
+    // SAFETY: `statfs` só tem inteiros, e zero é um valor válido.
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: o arquivo está aberto e `st` é um buffer do tamanho certo.
     (unsafe { libc::fstatfs(file.as_raw_fd(), &mut st) } == 0).then_some(st.f_type as u32)
+}
+
+/// Usuário com as permissões que valem para este processo.
+pub(crate) fn effective_uid() -> u32 {
+    // SAFETY: a chamada não recebe nada e nunca falha.
+    unsafe { libc::geteuid() }
 }
 
 pub(super) fn is_local_disk(file: &File) -> bool {
@@ -80,7 +89,9 @@ fn disk_fs(kind: u32) -> bool {
 fn fs_type(path: &Path) -> Option<u32> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `statfs` só tem inteiros, e zero é um valor válido.
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` é uma string C válida e `st` é um buffer do tamanho certo.
     (unsafe { libc::statfs(c.as_ptr(), &mut st) } == 0).then_some(st.f_type as u32)
 }
 
@@ -94,6 +105,7 @@ pub fn is_hidden_entry(name: &str, _meta: Option<&fs::Metadata>) -> bool {
 }
 
 pub fn hint_sequential_read(file: &File) {
+    // SAFETY: o arquivo está aberto, e isto é só uma dica ao cache.
     unsafe {
         libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_SEQUENTIAL);
     }

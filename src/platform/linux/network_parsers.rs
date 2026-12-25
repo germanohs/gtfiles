@@ -1,6 +1,7 @@
 //! Formatos de saída do avahi-browse e smbclient.
-use crate::core::network_models::{DiscoveredHost, NetworkProtocol, NetworkShare};
 use std::collections::BTreeMap;
+
+use crate::core::network_models::{DiscoveredHost, NetworkProtocol, NetworkShare};
 
 pub(super) fn merge_discovered_host(
     map: &mut BTreeMap<String, DiscoveredHost>,

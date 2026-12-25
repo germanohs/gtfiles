@@ -1,13 +1,15 @@
-use crate::core::operation_progress::CancelToken;
-use crate::platform::types::PdfExtractError;
+//! Programas externos: 7-Zip, pdftotext e rclone.
 use std::env;
 use std::io::{self, Read};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+use crate::core::operation_progress::CancelToken;
+use crate::platform::types::PdfExtractError;
 
 /// Alocador usado pelo executável (ver main.rs).
 pub fn allocator_name() -> &'static str {
@@ -162,22 +164,17 @@ fn run_pdftotext(
     timeout: Duration,
 ) -> Result<String, PdfExtractError> {
     configure_background_command(&mut cmd);
-    let mut child = match cmd
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-    {
-        Ok(c) => c,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Err(missing_pdftotext());
-        }
-        Err(err) => return Err(PdfExtractError::Io(err)),
-    };
-
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::NotFound => missing_pdftotext(),
+            _ => PdfExtractError::Io(err),
+        })?;
     let stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
-
     let stderr_handle = std::thread::spawn(move || {
         let mut s = String::new();
         let _ = stderr.read_to_string(&mut s);
@@ -185,19 +182,50 @@ fn run_pdftotext(
     });
 
     let max_bytes = max_chars.saturating_mul(4);
-    // O pdftotext costuma escrever só no fim; ler em outra thread deixa o laço ver o cancelamento.
+    let read = read_or_kill(&mut child, stdout.take(max_bytes as u64), cancel, timeout)?;
+    // Limite atingido ou erro de leitura: encerra sem esperar o resto do arquivo.
+    if !read.as_ref().is_ok_and(|raw| raw.len() < max_bytes) {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(PdfExtractError::Io)?;
+    let err_msg = stderr_handle.join().unwrap_or_default();
+    let raw = read.map_err(PdfExtractError::Io)?;
+    if cancel.is_cancelled() {
+        return Err(PdfExtractError::Cancelled);
+    }
+    if !status.success() && raw.is_empty() {
+        return Err(extraction_failed(err_msg.trim()));
+    }
+    let mut text = String::from_utf8(raw)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+    if text.len() > max_chars
+        && let Some((end, _)) = text.char_indices().nth(max_chars)
+    {
+        text.truncate(end);
+    }
+    Ok(text)
+}
+
+/// O pdftotext costuma escrever só no fim. Ler em outra thread deixa o laço ver o cancelamento
+/// e o tempo limite, que encerram o processo.
+fn read_or_kill(
+    child: &mut Child,
+    mut output: impl Read + Send + 'static,
+    cancel: &CancelToken,
+    timeout: Duration,
+) -> Result<io::Result<Vec<u8>>, PdfExtractError> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut raw = Vec::new();
-        let read = stdout.take(max_bytes as u64).read_to_end(&mut raw);
+        let read = output.read_to_end(&mut raw);
         let _ = tx.send(read.map(|_| raw));
     });
     let started = Instant::now();
-    let read = loop {
+    loop {
         match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(read) => break read,
+            Ok(read) => return Ok(read),
             Err(RecvTimeoutError::Disconnected) => {
-                break Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                return Ok(Err(io::ErrorKind::BrokenPipe.into()));
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
@@ -218,40 +246,22 @@ fn run_pdftotext(
                 )
             });
         }
-    };
-    // Limite atingido ou erro de leitura: encerra sem esperar o resto do arquivo.
-    if !read.as_ref().is_ok_and(|raw| raw.len() < max_bytes) {
-        let _ = child.kill();
     }
-    let status = child.wait().map_err(PdfExtractError::Io)?;
-    let err_msg = stderr_handle.join().unwrap_or_default();
-    let raw = read.map_err(PdfExtractError::Io)?;
-    if cancel.is_cancelled() {
-        return Err(PdfExtractError::Cancelled);
-    }
-    if !status.success() && raw.is_empty() {
-        let reason = err_msg.trim();
-        return Err(PdfExtractError::NotSupported(if reason.is_empty() {
-            t!(
-                "Não foi possível extrair texto do arquivo PDF.",
-                "Could not extract text from the PDF file."
-            )
-            .to_string()
-        } else {
-            tf!(
-                "Não foi possível extrair texto do arquivo PDF: {reason}",
-                "Could not extract text from the PDF file: {reason}"
-            )
-        }));
-    }
-    let mut text = String::from_utf8(raw)
-        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
-    if text.len() > max_chars
-        && let Some((end, _)) = text.char_indices().nth(max_chars)
-    {
-        text.truncate(end);
-    }
-    Ok(text)
+}
+
+fn extraction_failed(reason: &str) -> PdfExtractError {
+    PdfExtractError::NotSupported(if reason.is_empty() {
+        t!(
+            "Não foi possível extrair texto do arquivo PDF.",
+            "Could not extract text from the PDF file."
+        )
+        .to_string()
+    } else {
+        tf!(
+            "Não foi possível extrair texto do arquivo PDF: {reason}",
+            "Could not extract text from the PDF file: {reason}"
+        )
+    })
 }
 
 /// Use apenas diretórios absolutos, nunca a pasta em que o usuário está navegando.

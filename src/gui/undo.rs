@@ -1,12 +1,13 @@
 //! Histórico de alterações confirmadas. O motor informa os destinos publicados.
 //! Nenhuma pasta precisa ser listada para descobrir o que uma operação criou.
+use eframe::egui;
+use std::path::PathBuf;
+
 use super::app::{GtApp, ToastKind};
 use super::background::Request;
 use super::modals::{Modal, PromptKind};
 use crate::app::controller::EntryEdit;
 use crate::app::state::TransferChange;
-use eframe::egui;
-use std::path::PathBuf;
 
 enum UndoAction {
     Edit(EntryEdit),
@@ -123,52 +124,10 @@ impl GtApp {
         let tab = self.ctrl.state.active_tab();
         let same_view = tab.id == task.tab && tab.current_path == task.folder;
         if let Some(position) = task.undo_position {
-            let label = task.label();
-            match result {
-                Ok(()) => {
-                    self.toast(
-                        tf!("Desfeito: {label}", "Undone: {label}"),
-                        ToastKind::Success,
-                    );
-                    if same_view {
-                        self.reload_keep_selection();
-                    }
-                }
-                Err(err) => {
-                    self.undo.insert(position, UndoAction::Edit(task.edit));
-                    self.toast(
-                        tf!(
-                            "Não foi possível desfazer {label}: {err}",
-                            "Could not undo {label}: {err}"
-                        ),
-                        ToastKind::Error,
-                    );
-                }
-            }
-            return;
+            return self.finish_undo(task, position, result, same_view);
         }
         if let Err(err) = result {
-            if same_view && self.modal.is_none() && !matches!(task.edit, EntryEdit::Rename { .. }) {
-                self.modal = Some(Modal::Prompt {
-                    kind: if matches!(task.edit, EntryEdit::Folder(_)) {
-                        PromptKind::NewFolder
-                    } else {
-                        PromptKind::NewFile
-                    },
-                    value: task
-                        .edit
-                        .target()
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    error: Some(err),
-                    focus: true,
-                });
-            } else {
-                self.toast(err, ToastKind::Error);
-            }
-            return;
+            return self.edit_failed(&task.edit, err, same_view);
         }
         let status = task.edit.status();
         if matches!(task.edit, EntryEdit::Rename { .. }) {
@@ -189,6 +148,60 @@ impl GtApp {
         }
         self.undo
             .insert(self.undo.actions.len(), UndoAction::Edit(task.edit));
+    }
+
+    fn finish_undo(
+        &mut self,
+        task: PendingEdit,
+        position: usize,
+        result: Result<(), String>,
+        same_view: bool,
+    ) {
+        let label = task.label();
+        match result {
+            Ok(()) => {
+                self.toast(
+                    tf!("Desfeito: {label}", "Undone: {label}"),
+                    ToastKind::Success,
+                );
+                if same_view {
+                    self.reload_keep_selection();
+                }
+            }
+            Err(err) => {
+                self.undo.insert(position, UndoAction::Edit(task.edit));
+                self.toast(
+                    tf!(
+                        "Não foi possível desfazer {label}: {err}",
+                        "Could not undo {label}: {err}"
+                    ),
+                    ToastKind::Error,
+                );
+            }
+        }
+    }
+
+    /// Reabre o diálogo com o nome digitado, se ainda estiver na mesma pasta.
+    fn edit_failed(&mut self, edit: &EntryEdit, err: String, same_view: bool) {
+        if same_view && self.modal.is_none() && !matches!(edit, EntryEdit::Rename { .. }) {
+            self.modal = Some(Modal::Prompt {
+                kind: if matches!(edit, EntryEdit::Folder(_)) {
+                    PromptKind::NewFolder
+                } else {
+                    PromptKind::NewFile
+                },
+                value: edit
+                    .target()
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                error: Some(err),
+                focus: true,
+            });
+        } else {
+            self.toast(err, ToastKind::Error);
+        }
     }
 
     pub(super) fn undo_last(&mut self, ctx: &egui::Context) {

@@ -1,10 +1,11 @@
-pub use crate::platform::files::safe_rename;
-pub use crate::platform::unix_fs_ops::*;
-
+//! Consultas ao sistema de arquivos do macOS.
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;
 use std::os::macos::fs::MetadataExt;
 use std::path::Path;
+
+pub use crate::platform::files::safe_rename;
+pub use crate::platform::unix_fs_ops::*;
 
 pub fn is_btrfs(_path: &Path) -> bool {
     false
@@ -45,8 +46,8 @@ mod tests {
         let file = File::create(dir.path().join("item")).unwrap();
         assert!(is_hidden_entry(".item", None));
         assert!(!is_hidden_entry("item", Some(&file.metadata().unwrap())));
-        // SAFETY: altera apenas o arquivo temporário aberto por este teste.
         assert_eq!(
+            // SAFETY: altera apenas o arquivo temporário aberto por este teste.
             unsafe { libc::fchflags(file.as_raw_fd(), libc::UF_HIDDEN) },
             0
         );

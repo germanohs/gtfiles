@@ -1,10 +1,4 @@
-use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
-use crate::core::paths::normalize_lexical;
-use crate::platform::files::scan_dir_plain;
-pub use crate::platform::files::{atomic_replace, is_link_or_reparse, safe_rename};
-pub use crate::platform::types::DiskSpace;
-use crate::platform::windows::copier::on_local_disk;
-use crate::platform::windows::nt;
+//! Consultas ao sistema de arquivos do Windows.
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::{self, File};
 use std::io;
@@ -21,6 +15,14 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
     GetDiskFreeSpaceExW, GetFileInformationByHandle, GetFileInformationByHandleEx, SYNCHRONIZE,
 };
+
+use crate::core::file_snapshot::{EntryKind, FileSnapshot, ScanEntry};
+use crate::core::paths::normalize_lexical;
+use crate::platform::files::scan_dir_plain;
+pub use crate::platform::files::{atomic_replace, is_link_or_reparse, safe_rename};
+pub use crate::platform::types::DiskSpace;
+use crate::platform::windows::copier::on_local_disk;
+use crate::platform::windows::nt;
 
 pub(crate) fn to_wide_null(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
@@ -52,7 +54,8 @@ pub(crate) fn to_wide_long_path(path: &Path) -> Vec<u16> {
 }
 
 pub(crate) fn file_id_for_handle(file: &File) -> Option<(u64, u64)> {
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: o arquivo está aberto e `info` é a estrutura que a chamada preenche.
     let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
     if ok == 0 {
         return None;
@@ -270,6 +273,7 @@ pub fn is_btrfs(_path: &Path) -> bool {
 pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
     let wide = to_wide_long_path(path);
     let (mut available, mut total, mut free) = (0u64, 0u64, 0u64);
+    // SAFETY: `wide` termina em NUL e os contadores são variáveis locais.
     if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -319,6 +323,7 @@ pub fn scan_dir(dir: &Path, each: &mut dyn FnMut(io::Result<ScanEntry>) -> bool)
     let mut block = vec![0u64; BLOCK_BYTES / 8];
     let mut class = FileIdBothDirectoryRestartInfo;
     loop {
+        // SAFETY: `block` tem `BLOCK_BYTES` bytes e o alinhamento que a estrutura pede.
         let ok = unsafe {
             GetFileInformationByHandleEx(
                 handle.as_raw_handle(),

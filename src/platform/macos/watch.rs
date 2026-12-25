@@ -23,6 +23,7 @@ impl Watch {
         if raw < 0 {
             return None;
         }
+        // SAFETY: o descritor acabou de ser aberto e passa a pertencer a `queue`.
         let queue = unsafe { OwnedFd::from_raw_fd(raw) };
         // SAFETY: a fila permanece aberta e o terceiro argumento de F_SETFD é inteiro.
         if unsafe { libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {

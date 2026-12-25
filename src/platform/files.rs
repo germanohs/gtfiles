@@ -1,4 +1,9 @@
 //! Regras de cópia e renomeação compartilhadas pelos sistemas de arquivos.
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
 use super::copier::{NativeCopier, rename_noreplace};
 use super::fs_ops::same_path;
 use crate::core::file_snapshot::{EntryKind, ScanEntry};
@@ -8,10 +13,6 @@ use crate::core::{
     operation_progress::CancelToken,
     paths::{is_filesystem_root, normalize_lexical, validate_operation_paths},
 };
-use std::fs::{self, File};
-use std::io;
-use std::path::{Path, PathBuf};
-use uuid::Uuid;
 
 /// Cada copiador guarda um único descritor para arquivos consecutivos da mesma pasta.
 #[derive(Default)]

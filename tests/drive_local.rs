@@ -1,11 +1,14 @@
 //! Login simulado e teste opcional com o rclone real sobre um crypt local.
 //! O subprocesso recebe HOME e caminhos de configuração temporários.
 #![cfg(target_os = "linux")]
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
+
 use gt_files::app::drive::{Frequency, Job, Kind, Login, Outcome, Progress, Schedule, execute};
 use gt_files::core::operation_progress::CancelToken;
-use std::{
-    fs, os::unix::fs::PermissionsExt, path::Path, process::Command, sync::atomic::AtomicBool,
-};
 
 fn isolated(test: &str, home: &Path) {
     fs::write(home.join("isolated-drive-fixture"), test).unwrap();

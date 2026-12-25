@@ -5,20 +5,18 @@
 //! GT_BENCH_FLUSH=parallel initializes the Rayon pool before timing the copy.
 //! COPY_LIST_MS and COPY_FDATASYNC_MS show the two costs after return.
 //! GT_BENCH_SELECTION=1 selects each file in a flat source directory individually.
-use gt_files::{
-    app::directory::read_directory_parallel,
-    app::file_operations::{CopyConflictMode, FileOperationService},
-    app::search_service::FileSearchService,
-    core::operation_progress::CancelToken,
-    core::search_query::{ContentSearchMode, SearchRequest},
-    core::settings::OperationProfile,
-};
-use std::{
-    env,
-    hash::{Hash, Hasher},
-    path::PathBuf,
-    time::Instant,
-};
+use std::env;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::time::Instant;
+
+use gt_files::app::directory::read_directory_parallel;
+use gt_files::app::file_operations::{CopyConflictMode, FileOperationService};
+use gt_files::app::search_service::FileSearchService;
+use gt_files::core::operation_progress::CancelToken;
+use gt_files::core::search_query::{ContentSearchMode, SearchRequest};
+use gt_files::core::settings::OperationProfile;
+
 #[test]
 #[ignore]
 fn release_comparison() {

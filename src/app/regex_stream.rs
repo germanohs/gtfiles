@@ -1,15 +1,18 @@
 //! Bounded-memory fast path for regexes proven independent of line separators.
-use crate::{
-    app::content_reader::{ContentReadError, READ_BUFFER_SIZE, ResolvedEncoding, resolve_encoding},
-    core::binary_filter::TextStats,
-    core::models::ContentSearchSummary,
-    core::operation_progress::CancelToken,
-    core::search_query::{
-        CompiledSearchQuery, ContentEncoding, MAX_PREVIEW_LINES, count_line_breaks,
-    },
-};
 use regex_syntax::hir::{Class, Hir, HirKind, Look};
-use std::{fs::File, io::Read, path::Path};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+use crate::app::content_reader::{
+    ContentReadError, READ_BUFFER_SIZE, ResolvedEncoding, resolve_encoding,
+};
+use crate::core::binary_filter::TextStats;
+use crate::core::models::ContentSearchSummary;
+use crate::core::operation_progress::CancelToken;
+use crate::core::search_query::{
+    CompiledSearchQuery, ContentEncoding, MAX_PREVIEW_LINES, count_line_breaks,
+};
 
 pub fn line_local(pattern: &str, case: bool) -> bool {
     fn safe(h: &Hir) -> bool {

@@ -1,36 +1,26 @@
 # GT Files · Benchmarks
 
-**English** · [Português](README.pt-BR.md) · [GT Files](../../README.md) · [0.0.13 technical report in Portuguese](../RELEASE-0.0.13.md)
+**English** · [Português](README.pt-BR.md) · [GT Files](../../README.md) · [0.0.13 technical report in Portuguese](../releases/v0.0.13.md)
 
-[Lowering the Btrfs writeback threshold from 64 to 32 MiB (Portuguese)](limite-32-mib-btrfs-2026-12-20.md) · [Raw measurements](limite-32-mib-btrfs-2026-12-20.csv)
+## Linux studies
 
-[Lowering the Btrfs writeback threshold from 96 to 64 MiB (Portuguese)](limite-64-mib-btrfs-2026-12-20.md) · [Raw measurements](limite-64-mib-btrfs-2026-12-20.csv)
-
-[Retesting the 44.8% time reduction on Samsung with Btrfs (Portuguese)](reteste-gravacao-btrfs-2026-12-20.md) · [Raw measurements](reteste-gravacao-btrfs-2026-12-20.csv)
-
-[Copying several large files to Samsung with Btrfs (Portuguese)](lotes-grandes-btrfs-2026-12-20.md) · [Raw measurements](lotes-grandes-btrfs-2026-12-20.csv)
-
-[Large files from Kingston to Samsung with Btrfs (Portuguese)](arquivos-grandes-btrfs-2026-12-20.md) · [Raw measurements](arquivos-grandes-btrfs-2026-12-20.csv)
-
-[Copying from Kingston to Samsung with Btrfs (Portuguese)](copia-btrfs-2026-12-20.md) · [Raw measurements](copia-btrfs-2026-12-20.csv)
-
-[Copying thousands of small files between SSDs (Portuguese)](arquivos-pequenos-ssd-2026-12-20.md) · [Raw measurements](arquivos-pequenos-ssd-2026-12-20.csv)
-
-[Copying between two NVMe SSDs in both directions (Portuguese)](copia-ssd-2026-12-20.md) · [Raw measurements](copia-ssd-2026-12-20.csv)
-
-[Copy performance, Properties and Undo on Linux (Portuguese)](copia-desfazer-2026-12-20.md) · [UI timings](copia-interface-2026-12-20.csv) · [Engine timings](copia-motor-2026-12-20.csv)
-
-[Refactoring, search and in-memory copies on Linux (Portuguese)](refatoracao-2026-12-20.md) · [Raw measurements](refatoracao-2026-12-20.csv)
-
-[Continuous writing across two Linux SSDs (Portuguese)](io-2026-12-19.md) · [Raw measurements](io-2026-12-19.csv)
-
-[Scheduling copies by file count and size (Portuguese)](fila-copia-2026-12-19.md) · [Raw measurements](fila-copia-2026-12-19.csv)
-
-[Linux changes included in 0.0.15](../../README.md#performance) · [Raw data](revisao-2026-12-18.csv) · [Method in Portuguese](revisao-2026-12-18.md)
+- [Lowering the Btrfs writeback threshold from 64 to 32 MiB (Portuguese)](estudos/limite-32-mib-btrfs-2026-12-20.md) · [Raw measurements](estudos/limite-32-mib-btrfs-2026-12-20.csv)
+- [Lowering the Btrfs writeback threshold from 96 to 64 MiB (Portuguese)](estudos/limite-64-mib-btrfs-2026-12-20.md) · [Raw measurements](estudos/limite-64-mib-btrfs-2026-12-20.csv)
+- [Retesting the 44.8% time reduction on Samsung with Btrfs (Portuguese)](estudos/reteste-gravacao-btrfs-2026-12-20.md) · [Raw measurements](estudos/reteste-gravacao-btrfs-2026-12-20.csv)
+- [Copying several large files to Samsung with Btrfs (Portuguese)](estudos/lotes-grandes-btrfs-2026-12-20.md) · [Raw measurements](estudos/lotes-grandes-btrfs-2026-12-20.csv)
+- [Large files from Kingston to Samsung with Btrfs (Portuguese)](estudos/arquivos-grandes-btrfs-2026-12-20.md) · [Raw measurements](estudos/arquivos-grandes-btrfs-2026-12-20.csv)
+- [Copying from Kingston to Samsung with Btrfs (Portuguese)](estudos/copia-btrfs-2026-12-20.md) · [Raw measurements](estudos/copia-btrfs-2026-12-20.csv)
+- [Copying thousands of small files between SSDs (Portuguese)](estudos/arquivos-pequenos-ssd-2026-12-20.md) · [Raw measurements](estudos/arquivos-pequenos-ssd-2026-12-20.csv)
+- [Copying between two NVMe SSDs in both directions (Portuguese)](estudos/copia-ssd-2026-12-20.md) · [Raw measurements](estudos/copia-ssd-2026-12-20.csv)
+- [Copy performance, Properties and Undo on Linux (Portuguese)](estudos/copia-desfazer-2026-12-20.md) · [UI timings](estudos/copia-interface-2026-12-20.csv) · [Engine timings](estudos/copia-motor-2026-12-20.csv)
+- [Refactoring, search and in-memory copies on Linux (Portuguese)](estudos/refatoracao-2026-12-20.md) · [Raw measurements](estudos/refatoracao-2026-12-20.csv)
+- [Continuous writing across two Linux SSDs (Portuguese)](estudos/io-2026-12-19.md) · [Raw measurements](estudos/io-2026-12-19.csv)
+- [Scheduling copies by file count and size (Portuguese)](estudos/fila-copia-2026-12-19.md) · [Raw measurements](estudos/fila-copia-2026-12-19.csv)
+- [Linux changes included in 0.0.15](../../README.md#performance) · [Raw data](estudos/revisao-2026-12-18.csv) · [Method in Portuguese](estudos/revisao-2026-12-18.md)
 
 ## macOS · 0.0.14
 
-[Reproduce these tests](../macOS.md#reproduce-the-benchmarks) · [48 copy measurements](v0.0.14/macos.csv) · [12 search measurements](v0.0.14/macos-search.csv) · [Chart generator](../../scripts/plot-macos.py)
+[Reproduce these tests](../macOS.md#reproduce-the-benchmarks) · [48 copy measurements](v0.0.14/macos.csv) · [12 search measurements](v0.0.14/macos-search.csv) · [Chart generator](../../scripts/macos/plot-macos.py)
 
 ### Small files
 
@@ -81,7 +71,7 @@ Medians in milliseconds, with the minimum and maximum time in parentheses.
 
 Both commands returned the same 100 paths from 10,000 text files. GT Files scanned the contents in **33.92 ms** and Spotlight queried its existing index in **120.34 ms**.
 
-The [search test](../../scripts/benchmark-spotlight.command) used 100 folders with 100 plain text files of 4 KiB each. It verified all 10,000 indexed paths using a control word before querying `cobaltharvest`. Each query had to return the exact set of 100 matching paths. The [helper](../../examples/bench_macos_search.rs) calls the unindexed GT Files literal search engine. The `mdfind` command queries Spotlight. Timings include process startup and collecting the paths. Index construction and the Finder interface are excluded. The figures are medians of six alternating rounds after warm-up.
+The [search test](../../scripts/macos/benchmark-spotlight.command) used 100 folders with 100 plain text files of 4 KiB each. It verified all 10,000 indexed paths using a control word before querying `cobaltharvest`. Each query had to return the exact set of 100 matching paths. The [helper](../../examples/bench_macos_search.rs) calls the unindexed GT Files literal search engine. The `mdfind` command queries Spotlight. Timings include process startup and collecting the paths. Index construction and the Finder interface are excluded. The figures are medians of six alternating rounds after warm-up.
 
 ## Linux · 0.0.13
 
@@ -129,7 +119,7 @@ Windows Server 2025 virtual machine (10 cores, 8 GB), copying within the virtual
 | `rsync -a` | 8.77 s (7.90 to 8.94) | |
 | Dolphin | 247.95 s (227.03 to 267.11) | 1.34 s (1.34 to 1.91) |
 
-Same Samsung 9100 PRO with Btrfs, so every program except `rsync` cloned the blocks: about 165 MB of new space per copy, against 1.5 GB for `rsync`. Warm read cache, 3 runs with the order changing every run, in a private D-Bus session with a virtual KWin screen, so no window appeared on the desktop. Nautilus and Dolphin were driven over D-Bus, and their time ends when the copy is complete or the folder is gone. Every copy was checked, byte by byte in the first run and by count and size in the others, and the source stayed untouched. Script: [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). [Copy](v0.0.14/linux-copy.tsv) · [Delete](v0.0.14/linux-delete.tsv)
+Same Samsung 9100 PRO with Btrfs, so every program except `rsync` cloned the blocks: about 165 MB of new space per copy, against 1.5 GB for `rsync`. Warm read cache, 3 runs with the order changing every run, in a private D-Bus session with a virtual KWin screen, so no window appeared on the desktop. Nautilus and Dolphin were driven over D-Bus, and their time ends when the copy is complete or the folder is gone. Every copy was checked, byte by byte in the first run and by count and size in the others, and the source stayed untouched. Script: [`scripts/linux/benchmark-outros.sh`](../../scripts/linux/benchmark-outros.sh). [Copy](v0.0.14/linux-copy.tsv) · [Delete](v0.0.14/linux-delete.tsv)
 
 ## Same-volume copy
 
@@ -153,14 +143,16 @@ These synthetic 4 KiB random reads measure the SSD separately from GT Files. At 
 
 ## Historical tests
 
-[0.0.12 · Linux](../RELEASE-0.0.12.md) · [0.0.11 · Linux](../RELEASE-0.0.11.md)
+[0.0.12 · Linux](../releases/v0.0.12.md) · [0.0.11 · Linux](../releases/v0.0.11.md)
+
+Reports in Portuguese: [0.0.10](../releases/v0.0.10.md) · [0.0.9](../releases/v0.0.9.md) · [0.0.8](../releases/v0.0.8.md) · [0.0.7](../releases/v0.0.7.md) · [0.0.7 × 0.0.6](v0.0.7/README.pt-BR.md)
 
 <details>
 <summary>Windows · GT Files 0.0.11 × RustyFiles</summary>
 
 Windows Server 2025 VM, GT Files 0.0.11 and RustyFiles c1114dd. Each engine ran three times on the same virtual disk. The delete test permanently removed the test copy.
 
-![Windows · GT Files 0.0.11 × RustyFiles](windows-vs-rustyfiles.svg)
+![Windows · GT Files 0.0.11 × RustyFiles](imagens/windows-vs-rustyfiles.svg)
 
 [CSV](dados/windows-0.0.11-rustyfiles.csv) · [RustyFiles](https://github.com/gelenmedya/rustyfiles)
 
@@ -199,7 +191,7 @@ The Fontes folder (122,996 files, 1,742 folders, 3.6 GB) copied and then deleted
 
 ### Copy
 
-![Time to copy the Fontes folder with every program](other-tools-0.0.4.svg)
+![Time to copy the Fontes folder with every program](imagens/other-tools-0.0.4.svg)
 
 | Program | Run 1 | Run 2 | Run 3 | **Median** |
 |---|---:|---:|---:|---:|
@@ -211,7 +203,7 @@ The Fontes folder (122,996 files, 1,742 folders, 3.6 GB) copied and then deleted
 
 ### Delete
 
-![Time to delete the Fontes folder with every program](delete-benchmark-0.0.4.svg)
+![Time to delete the Fontes folder with every program](imagens/delete-benchmark-0.0.4.svg)
 
 | Program | Run 1 | Run 2 | Run 3 | **Median** |
 |---|---:|---:|---:|---:|
@@ -229,9 +221,9 @@ The Fontes folder (122,996 files, 1,742 folders, 3.6 GB) copied and then deleted
 
 The Operations page at the end of the last run of each (the program was in Portuguese; the clock is the engine's):
 
-![GT Files 0.0.4, copy](gt-operacoes-copia-0.0.4.png)
+![GT Files 0.0.4, copy](imagens/gt-operacoes-copia-0.0.4.png)
 
-![GT Files 0.0.4, delete](gt-operacoes-exclusao-0.0.4.png)
+![GT Files 0.0.4, delete](imagens/gt-operacoes-exclusao-0.0.4.png)
 
 ## GT Files 0.0.4 on Windows (December 9, 2026)
 
@@ -239,9 +231,9 @@ The first series on Windows, with the code of version 0.0.4. Two folders were co
 
 ### Destination on the virtual disk (C:): 40,000 small files (400 folders, 313 MiB)
 
-![Time to copy on Windows, destination C:](windows-copy.svg)
+![Time to copy on Windows, destination C:](imagens/windows-copy.svg)
 
-![Time to delete on Windows, destination C:](windows-delete.svg)
+![Time to delete on Windows, destination C:](imagens/windows-delete.svg)
 
 | Program | Copy | Delete | GT Files is (copy / delete) |
 |---|---:|---:|---:|
@@ -256,9 +248,9 @@ The delete column of the `robocopy` rows is `rd /s /q` on the copy that `robocop
 
 ### Destination in the shared folder (Z:): 40,000 small files
 
-![Time to copy on Windows, destination Z:](windows-z-copy.svg)
+![Time to copy on Windows, destination Z:](imagens/windows-z-copy.svg)
 
-![Time to delete on Windows, destination Z:](windows-z-delete.svg)
+![Time to delete on Windows, destination Z:](imagens/windows-z-delete.svg)
 
 | Program | Run 1 | Run 2 | Run 3 | **Median** (copy) | **Median** (delete) |
 |---|---:|---:|---:|---:|---:|
@@ -296,9 +288,9 @@ With large files there is no clear winner on either disk: `robocopy /MT:8` was 8
 
 The Operations page at the end of a copy and of a delete through the window, to C: (the program was in Portuguese):
 
-![GT Files 0.0.4 on Windows, copy: 40,000 files in 4.615 s](windows-operacoes-copia.png)
+![GT Files 0.0.4 on Windows, copy: 40,000 files in 4.615 s](imagens/windows-operacoes-copia.png)
 
-![GT Files 0.0.4 on Windows, delete: 40,000 files in 2.006 s](windows-operacoes-exclusao.png)
+![GT Files 0.0.4 on Windows, delete: 40,000 files in 2.006 s](imagens/windows-operacoes-exclusao.png)
 
 ## GT Files 0.0.3 against other programs (December 8, 2026)
 
@@ -306,7 +298,7 @@ The Fontes folder (122,996 files, 1,742 folders, 3.6 GB) copied and then deleted
 
 ### Copy
 
-![Time to copy the Fontes folder with every program](other-tools.svg)
+![Time to copy the Fontes folder with every program](imagens/other-tools.svg)
 
 | Program | Run 1 | Run 2 | Run 3 | **Median** | GT Files is |
 |---|---:|---:|---:|---:|---:|
@@ -322,7 +314,7 @@ Every copy was verified: byte by byte in run 1 and by count of files, folders an
 
 Each run deletes a fresh copy of the folder (permanent delete, not the trash).
 
-![Time to delete the Fontes folder with every program](delete-benchmark.svg)
+![Time to delete the Fontes folder with every program](imagens/delete-benchmark.svg)
 
 | Program | Run 1 | Run 2 | Run 3 | **Median** | GT Files is |
 |---|---:|---:|---:|---:|---:|
@@ -345,13 +337,13 @@ On December 8 GT Files 0.0.2 took 2.8 s for the same copy, against 1.6 s for `cp
 
 The Operations page at the end of a copy and of a delete (the program was in Portuguese; the clock is the engine's):
 
-![GT Files 0.0.3, copy](gt-operacoes-copia-0.0.3.png)
+![GT Files 0.0.3, copy](imagens/gt-operacoes-copia-0.0.3.png)
 
-![GT Files 0.0.3, delete](gt-operacoes-exclusao-0.0.3.png)
+![GT Files 0.0.3, delete](imagens/gt-operacoes-exclusao-0.0.3.png)
 
 ## The December 7 test with Dolphin (version 4.0.42)
 
-![Time to copy the Fontes folder](copy-benchmark.svg)
+![Time to copy the Fontes folder](imagens/copy-benchmark.svg)
 
 ### Result
 
@@ -383,7 +375,7 @@ A first series of the cloning scenario, run one hour earlier and without measuri
 
 ## How it was measured
 
-The test is the script [`scripts/benchmark-copia.sh`](../../scripts/benchmark-copia.sh). It guarantees the same conditions for both programs:
+The test is the script [`scripts/linux/benchmark-copia.sh`](../../scripts/linux/benchmark-copia.sh). It guarantees the same conditions for both programs:
 
 - **Same source and same destination disk.** The destination starts empty on every run.
 - **Warm read cache for both.** Before starting, the script reads every file of the source once. The test does not measure cold reads from the disk.
@@ -444,7 +436,7 @@ What these numbers say:
 
 The Operations page of GT Files at the end of run 3 (the program was in Portuguese; 2.790 s on the engine's clock):
 
-![GT Files, copy in the other-programs series](gt-operacoes-outros-programas.png)
+![GT Files, copy in the other-programs series](imagens/gt-operacoes-outros-programas.png)
 
 ## Small folder
 
@@ -460,7 +452,7 @@ To have a case anyone can repeat with the same files, the test was also run with
 
 The same copy of the Fontes folder (with cloning), GT Files only, changing the number of threads in **Configurações → Desempenho** (Settings → Performance). Median of 3 runs.
 
-![GT Files time by number of threads](thread-scaling.svg)
+![GT Files time by number of threads](imagens/thread-scaling.svg)
 
 | Scan threads / copy threads | Time | Gain over 1 thread |
 |---|---:|---:|
@@ -487,19 +479,19 @@ On Btrfs the program caps copy threads at 8 on its own. That is why the last row
 
 The Operations page of GT Files at the end of the copy, with cloning (run 2, 2.494 s on the program's clock):
 
-![GT Files, copy with cloning](gt-operacoes-clonagem.png)
+![GT Files, copy with cloning](imagens/gt-operacoes-clonagem.png)
 
 Without cloning, writing the data (run 2, 3.421 s):
 
-![GT Files, copy without cloning](gt-operacoes-gravacao.png)
+![GT Files, copy without cloning](imagens/gt-operacoes-gravacao.png)
 
 With a single thread (5.626 s):
 
-![GT Files, copy with 1 thread](gt-operacoes-1-thread.png)
+![GT Files, copy with 1 thread](imagens/gt-operacoes-1-thread.png)
 
 The destination of the copy made by Dolphin, opened in a new Dolphin window after run 3:
 
-![Dolphin, destination of the copy](dolphin-destino.png)
+![Dolphin, destination of the copy](imagens/dolphin-destino.png)
 
 The clock shown on the Operations page is the copy engine's. The times in the tables are slightly longer (3 to 11 ms) because they count from the copy request.
 
@@ -529,33 +521,33 @@ cargo build --release
 Cloning scenario, 3 runs:
 
 ```bash
-scripts/benchmark-copia.sh /path/to/folder 3
+scripts/linux/benchmark-copia.sh /path/to/folder 3
 ```
 
 Scenario without cloning (only makes a difference on Btrfs):
 
 ```bash
-SEM_REFLINK=1 scripts/benchmark-copia.sh /path/to/folder 3
+SEM_REFLINK=1 scripts/linux/benchmark-copia.sh /path/to/folder 3
 ```
 
 GT Files only, with 1 scan thread and 1 copy thread:
 
 ```bash
-SO_GT=1 GT_THREADS=1/1 scripts/benchmark-copia.sh /path/to/folder 3
+SO_GT=1 GT_THREADS=1/1 scripts/linux/benchmark-copia.sh /path/to/folder 3
 ```
 
 The script only reads the source folder. The copies go to `target/bench/copia/` and are deleted after being verified. The result is written to `target/bench/resultado.tsv` and the screenshots to `target/bench/shots/`. The Dolphin used in the test runs with a separate profile and does not touch your settings.
 
-The other-programs series uses [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). It needs `kwin_wayland`, `nautilus`, `dolphin`, `qdbus6`, `rsync` and Python with AT-SPI (`at-spi2-core`), and runs everything in a private D-Bus session with a virtual KWin screen, so no window appears:
+The other-programs series uses [`scripts/linux/benchmark-outros.sh`](../../scripts/linux/benchmark-outros.sh). It needs `kwin_wayland`, `nautilus`, `dolphin`, `qdbus6`, `rsync` and Python with AT-SPI (`at-spi2-core`), and runs everything in a private D-Bus session with a virtual KWin screen, so no window appears:
 
 ```bash
-dbus-run-session -- scripts/benchmark-outros.sh /path/to/folder . 3
+dbus-run-session -- scripts/linux/benchmark-outros.sh /path/to/folder . 3
 ```
 
 Delete series (each run deletes a fresh copy made in `target/bench/copia/`):
 
 ```bash
-MODO=exclusao dbus-run-session -- scripts/benchmark-outros.sh /path/to/folder . 3
+MODO=exclusao dbus-run-session -- scripts/linux/benchmark-outros.sh /path/to/folder . 3
 ```
 
 </details>

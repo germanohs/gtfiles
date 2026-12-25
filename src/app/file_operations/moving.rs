@@ -1,4 +1,11 @@
 //! Renomeação no próprio volume e cópia seguida de exclusão nos demais casos.
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
 use super::validate::{probe_destination_path, source_metadata};
 use super::{CopyConflictMode, FileOperationService, OperationLog, TransferNames};
 use crate::core::operation_progress::{
@@ -7,15 +14,21 @@ use crate::core::operation_progress::{
 use crate::core::paths::{
     normalize_lexical, normalize_roots, unique_path, validate_operation_paths,
 };
-use crate::core::settings::OperationProfile;
 use crate::platform::copier::rename_noreplace;
 use crate::platform::fs_ops::{check_exact_path, flush_filesystem, volume_id};
 use crate::platform::paths::name_key;
-use std::collections::HashSet;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+
+/// O que a renomeação resolveu e o que sobrou para a cópia.
+#[derive(Default)]
+struct Renames {
+    created: Vec<(PathBuf, PathBuf)>,
+    /// Itens de outro volume ou que precisam de mescla.
+    slow: Vec<PathBuf>,
+    /// A cópia dos itens restantes não pode substituir itens que já estão no destino
+    /// nem os que acabaram de ser renomeados por esta operação.
+    kept: HashSet<PathBuf>,
+    errors: Vec<String>,
+}
 
 impl FileOperationService {
     /// Move itens para `destination`.
@@ -125,147 +138,151 @@ impl FileOperationService {
         cb: Option<ProgressCallback>,
         mut names: TransferNames,
     ) -> OperationResult {
-        let OperationProfile {
-            workers,
-            refresh_interval_seconds,
-            ..
-        } = self.profile;
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         if let Err(error) = validate_operation_paths(paths, Some(destination)) {
-            return OperationLog::start(cb, refresh_interval_seconds).reject(error, &cancel);
+            return OperationLog::start(cb, self.profile.refresh_interval_seconds)
+                .reject(error, &cancel);
         }
         let dest = normalize_lexical(destination);
-        let mut errors: Vec<String> = Vec::new();
-        let mut created = Vec::new();
-        let mut slow: Vec<PathBuf> = Vec::new();
-        // A cópia dos itens restantes não pode substituir itens que já estão no destino
-        // nem os que acabaram de ser renomeados por esta operação.
-        let mut moved = HashSet::<PathBuf>::new();
-
-        let destination_meta = check_exact_path(&dest)
-            .and_then(|_| probe_destination_path(&dest, true))
-            .and_then(|meta| meta.ok_or_else(|| io::ErrorKind::NotFound.into()));
-        match destination_meta {
-            Err(err) => errors.push(format!("{}: {err}", dest.display())),
-            Ok(meta) => {
-                let dest_dev = volume_id(&dest, &meta);
-                for src in normalize_roots(paths) {
-                    if cancel.is_cancelled() {
-                        break;
-                    }
-                    if src.parent() == Some(dest.as_path()) {
-                        moved.insert(name_key(&src));
-                        errors.push(tf!(
-                            "{}: O item já está na pasta de destino.",
-                            "{}: The item is already in the destination folder.",
-                            src.display()
-                        ));
-                        continue;
-                    }
-                    match try_rename(&src, &dest, dest_dev, conflict_mode, &mut names) {
-                        Ok(Some(target)) => {
-                            moved.insert(name_key(&target));
-                            created.push((src, target));
-                        }
-                        Ok(None) => slow.push(src),
-                        Err(err) => errors.push(format!("{}: {err}", src.display())),
-                    }
-                }
-            }
-        }
+        let Renames {
+            mut created,
+            slow,
+            kept,
+            mut errors,
+        } = rename_items(paths, &dest, conflict_mode, &mut names, &cancel);
 
         let renamed = created.len() as u64;
-        let mut final_progress = OperationProgress {
-            phase: OperationPhase::Completed,
-            copy_workers: None,
-            total_files: renamed,
-            total_directories: 0,
-            total_bytes: 0,
-            completed_files: renamed,
-            completed_directories: 0,
-            completed_bytes: 0,
-            in_flight_bytes: 0,
-            errors: errors.len() as u64,
-            bytes_per_second: 0.0,
-            files_per_second: 0.0,
-            elapsed: started.elapsed(),
-            current_file: String::new(),
-        };
+        let mut progress = OperationProgress::default();
         let mut cancelled = cancel.is_cancelled();
-
         if !slow.is_empty() && !cancelled {
-            names.reserved = moved;
-            let (copy_res, plan) = self.run(
-                &slow,
-                Some(&dest),
-                &cancel,
-                conflict_mode,
-                cb.clone(),
-                names,
-            );
-            cancelled = copy_res.cancelled;
-            // Nunca remova a origem se a fila não concluiu todo o inventário.
-            let progress = &copy_res.final_progress;
-            let copy_ok = copy_res.errors.is_empty()
-                && progress.errors == 0
-                && progress.completed_files == progress.total_files
-                && progress.completed_directories == progress.total_directories
-                && progress.completed_bytes == progress.total_bytes
-                && !copy_res.cancelled;
-            errors.extend(copy_res.errors);
-            final_progress = copy_res.final_progress;
-            final_progress.completed_files += renamed;
-            final_progress.total_files += renamed;
-            // A origem só some depois que a cópia chegou ao disco: com ela ainda no cache, faltar
-            // energia ou tirar o pendrive logo depois perderia os dois lados.
-            let flushed = copy_ok
-                && flush_filesystem(&dest)
-                    .map_err(|err| errors.push(format!("{}: {err}", dest.display())))
-                    .is_ok();
-            if flushed && let Some(plan) = plan {
-                // Apaga só o que foi inventariado e copiado, conferindo cada arquivo com o inventário:
-                // um arquivo criado ou alterado na origem durante a cópia fica (e a pasta dele também).
-                let del_res = Self::delete_from_plan(
-                    plan,
-                    copy_res.created,
-                    workers,
-                    &cancel,
-                    refresh_interval_seconds,
-                    cb.clone(),
-                );
-                cancelled = del_res.cancelled;
-                created.extend(del_res.created);
-                errors.extend(
-                    del_res
-                        .errors
-                        .into_iter()
-                        .map(|e| tf!("(origem não removida) {e}", "(source not removed) {e}")),
-                );
-                final_progress.errors += del_res.final_progress.errors;
-            } else if !cancelled {
-                errors.push(t!("A cópia teve ocorrências: as origens foram mantidas intactas (nada foi apagado).", "The copy had issues: the sources were kept intact (nothing was deleted).").to_string());
-            }
+            names.reserved = kept;
+            let result =
+                self.copy_then_delete(&slow, &dest, &cancel, conflict_mode, cb.clone(), names);
+            cancelled = result.cancelled;
+            created.extend(result.created);
+            errors.extend(result.errors);
+            progress = result.final_progress;
         }
 
-        final_progress.phase = if cancelled {
+        progress.completed_files += renamed;
+        progress.total_files += renamed;
+        progress.phase = if cancelled {
             OperationPhase::Cancelled
         } else {
             OperationPhase::Completed
         };
-        final_progress.elapsed = started.elapsed();
-        final_progress.errors = final_progress.errors.max(errors.len() as u64);
-        if let Some(ref f) = cb {
-            f(final_progress.clone());
+        progress.elapsed = started.elapsed();
+        progress.errors = progress.errors.max(errors.len() as u64);
+        if let Some(notify) = &cb {
+            notify(progress.clone());
         }
         OperationResult {
             created,
-            processed: final_progress.completed_files + final_progress.completed_directories,
-            bytes: final_progress.completed_bytes,
+            processed: progress.completed_files + progress.completed_directories,
+            bytes: progress.completed_bytes,
             cancelled,
             errors,
-            final_progress,
+            final_progress: progress,
         }
     }
+
+    /// Copia e só então apaga as origens. Qualquer ocorrência na cópia mantém todas elas.
+    fn copy_then_delete(
+        &self,
+        paths: &[PathBuf],
+        dest: &Path,
+        cancel: &CancelToken,
+        conflict_mode: CopyConflictMode,
+        cb: Option<ProgressCallback>,
+        names: TransferNames,
+    ) -> OperationResult {
+        let (mut result, plan) =
+            self.run(paths, Some(dest), cancel, conflict_mode, cb.clone(), names);
+        // Um item que manteve a origem não foi movido: só a exclusão devolve os pares ao resultado.
+        let copied = std::mem::take(&mut result.created);
+        // Nunca remova a origem se a fila não concluiu todo o inventário.
+        let progress = &result.final_progress;
+        let complete = result.errors.is_empty()
+            && progress.errors == 0
+            && progress.completed_files == progress.total_files
+            && progress.completed_directories == progress.total_directories
+            && progress.completed_bytes == progress.total_bytes
+            && !result.cancelled;
+        // A origem só some depois que a cópia chegou ao disco: com ela ainda no cache, faltar
+        // energia ou tirar o pendrive logo depois perderia os dois lados.
+        let flushed = complete
+            && flush_filesystem(dest)
+                .map_err(|err| result.errors.push(format!("{}: {err}", dest.display())))
+                .is_ok();
+        if flushed && let Some(plan) = plan {
+            // Apaga só o que foi inventariado e copiado, conferindo cada arquivo com o inventário:
+            // um arquivo criado ou alterado na origem durante a cópia fica (e a pasta dele também).
+            let deleted = Self::delete_from_plan(
+                plan,
+                copied,
+                self.profile.workers,
+                cancel,
+                self.profile.refresh_interval_seconds,
+                cb,
+            );
+            result.cancelled = deleted.cancelled;
+            result.created = deleted.created;
+            result.errors.extend(
+                deleted
+                    .errors
+                    .into_iter()
+                    .map(|e| tf!("(origem não removida) {e}", "(source not removed) {e}")),
+            );
+            result.final_progress.errors += deleted.final_progress.errors;
+        } else if !result.cancelled {
+            result.errors.push(t!("A cópia teve ocorrências: as origens foram mantidas intactas (nada foi apagado).", "The copy had issues: the sources were kept intact (nothing was deleted).").to_string());
+        }
+        result
+    }
+}
+
+/// Renomeia no próprio volume tudo o que tiver o nome livre no destino.
+fn rename_items(
+    paths: &[PathBuf],
+    dest: &Path,
+    conflict_mode: CopyConflictMode,
+    names: &mut TransferNames,
+    cancel: &CancelToken,
+) -> Renames {
+    let mut renames = Renames::default();
+    let dest_meta = check_exact_path(dest)
+        .and_then(|_| probe_destination_path(dest, true))
+        .and_then(|meta| meta.ok_or_else(|| io::ErrorKind::NotFound.into()));
+    let dest_dev = match dest_meta {
+        Ok(meta) => volume_id(dest, &meta),
+        Err(err) => {
+            renames.errors.push(format!("{}: {err}", dest.display()));
+            return renames;
+        }
+    };
+    for src in normalize_roots(paths) {
+        if cancel.is_cancelled() {
+            break;
+        }
+        if src.parent() == Some(dest) {
+            renames.kept.insert(name_key(&src));
+            renames.errors.push(tf!(
+                "{}: O item já está na pasta de destino.",
+                "{}: The item is already in the destination folder.",
+                src.display()
+            ));
+            continue;
+        }
+        match try_rename(&src, dest, dest_dev, conflict_mode, names) {
+            Ok(Some(target)) => {
+                renames.kept.insert(name_key(&target));
+                renames.created.push((src, target));
+            }
+            Ok(None) => renames.slow.push(src),
+            Err(err) => renames.errors.push(format!("{}: {err}", src.display())),
+        }
+    }
+    renames
 }
 
 /// `Ok(None)` encaminha o item para o motor de cópia, que trata mesclas e outros volumes.

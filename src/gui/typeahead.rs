@@ -41,11 +41,6 @@ impl TypeAhead {
         }
         find(&self.buffer, rows, cursor, name)
     }
-
-    pub fn reset(&mut self) {
-        self.buffer.clear();
-        self.last = None;
-    }
 }
 
 /// Procura a linha para a sequência `buffer` (já normalizada).
@@ -166,7 +161,7 @@ mod tests {
         let mut ta = TypeAhead::default();
         let t = Instant::now();
         assert_eq!(typed(&mut ta, "AR", t, None), Some(1));
-        ta.reset();
+        let mut ta = TypeAhead::default();
         assert_eq!(typed(&mut ta, "c", t, Some(4)), Some(5)); // ç conta como c
     }
 

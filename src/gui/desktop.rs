@@ -1,28 +1,28 @@
 //! Integração com o desktop: área de transferência de arquivos, diálogos nativos, ícone e
 //! atalho do aplicativo. Cada sistema tem seu próprio módulo, escolhido na compilação.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 #[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-use linux as os;
+use self::linux as os;
 #[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-use macos as os;
+use self::macos as os;
 #[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-use windows as os;
-
-#[cfg(windows)]
-pub use os::drag_out_of_window;
-pub use os::{
+pub use self::os::drag_out_of_window;
+pub use self::os::{
     clipboard_copy_paths, clipboard_read_files, install_desktop_integration, script_font,
 };
 #[cfg(target_os = "linux")]
-pub use os::{create_kwin_rule, event_loop_hook, is_kde, kwin_rule_state, running_on_x11};
+pub use self::os::{create_kwin_rule, event_loop_hook, is_kde, kwin_rule_state, running_on_x11};
+#[cfg(windows)]
+use self::windows as os;
 
 #[cfg(not(target_os = "linux"))]
 pub fn event_loop_hook(_prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
@@ -156,6 +156,25 @@ impl NativeDialogs {
 
     pub fn poll(&self) -> Option<DialogOutcome> {
         self.rx.try_recv().ok()
+    }
+}
+
+/// O eframe deste projeto não abre links. Só chamamos o navegador com endereços fixos ou com
+/// URLs montadas e validadas pelo próprio app (login local do rclone, página da versão).
+pub(super) fn open_in_browser(url: &str) {
+    #[cfg(windows)]
+    let _ = crate::platform::desktop::open_with_default_app(Path::new(url));
+    #[cfg(unix)]
+    {
+        let opener = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        let url = url.to_owned();
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new(opener).arg(url).status();
+        });
     }
 }
 

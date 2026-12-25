@@ -1,11 +1,13 @@
-use crate::i18n::{Lang, from_locale};
-use crate::platform::tools::{executable_file, find_executable};
-use crate::platform::types::InstalledApp;
+//! Abrir arquivos, aplicativos instalados e terminal no Linux.
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use crate::i18n::{Lang, from_locale};
+use crate::platform::tools::{executable_file, find_executable};
+use crate::platform::types::InstalledApp;
 
 /// Idioma do sistema: vale a primeira variável definida, na ordem do gettext: `LANGUAGE` (lista
 /// separada por `:`), `LC_ALL`, `LC_MESSAGES` e `LANG`.
@@ -279,30 +281,12 @@ fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "sh".to_string());
     let script = command.map(|c| format!("{c}; exec {shell}"));
-    // Argumentos por terminal: como passar a pasta e como passar um comando a executar.
-    let flags = |bin: &str| -> (Option<&'static [&'static str]>, &'static [&'static str]) {
-        let name = Path::new(bin)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
-        match name {
-            "konsole" => (Some(&["--workdir"]), &["-e"]),
-            "gnome-terminal" | "ptyxis" => (Some(&["--working-directory"]), &["--"]),
-            "kgx" | "alacritty" | "tilix" => (Some(&["--working-directory"]), &["-e"]),
-            "xfce4-terminal" | "terminator" => (Some(&["--working-directory"]), &["-x"]),
-            "foot" => (Some(&["--working-directory"]), &[]),
-            "kitty" => (Some(&["--directory"]), &[]),
-            "wezterm" => (Some(&["start", "--cwd"]), &["--"]),
-            "xdg-terminal-exec" => (None, &[]),
-            _ => (None, &["-e"]),
-        }
-    };
     let spawn = |cmd: &str| -> bool {
         let mut parts = cmd.split_whitespace();
         let Some(bin) = parts.next() else {
             return false;
         };
-        let (dir_flag, exec_flag) = flags(bin);
+        let (dir_flag, exec_flag) = terminal_flags(bin);
         let mut c = Command::new(bin);
         c.args(parts);
         if let Some(flag) = dir_flag {
@@ -315,6 +299,36 @@ fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
         c.current_dir(dir);
         spawn_in_own_scope(&mut c).is_ok()
     };
+    if terminal_candidates().iter().any(|cmd| spawn(cmd)) {
+        return Ok(());
+    }
+    Err(t!(
+        "Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).",
+        "No terminal found (install Konsole or set $TERMINAL)."
+    )
+    .to_string())
+}
+
+/// Argumentos por terminal: como passar a pasta e como passar um comando a executar.
+fn terminal_flags(bin: &str) -> (Option<&'static [&'static str]>, &'static [&'static str]) {
+    let name = Path::new(bin)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    match name {
+        "konsole" => (Some(&["--workdir"]), &["-e"]),
+        "gnome-terminal" | "ptyxis" => (Some(&["--working-directory"]), &["--"]),
+        "kgx" | "alacritty" | "tilix" => (Some(&["--working-directory"]), &["-e"]),
+        "xfce4-terminal" | "terminator" => (Some(&["--working-directory"]), &["-x"]),
+        "foot" => (Some(&["--working-directory"]), &[]),
+        "kitty" => (Some(&["--directory"]), &[]),
+        "wezterm" => (Some(&["start", "--cwd"]), &["--"]),
+        "xdg-terminal-exec" => (None, &[]),
+        _ => (None, &["-e"]),
+    }
+}
+
+fn terminal_candidates() -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();
     if let Ok(t) = std::env::var("TERMINAL") {
         candidates.push(t);
@@ -344,14 +358,7 @@ fn launch_terminal(dir: &Path, command: Option<&str>) -> Result<(), String> {
     ] {
         candidates.push(bin.to_string());
     }
-    if candidates.iter().any(|cmd| spawn(cmd)) {
-        return Ok(());
-    }
-    Err(t!(
-        "Nenhum terminal encontrado (instale o Konsole ou defina $TERMINAL).",
-        "No terminal found (install Konsole or set $TERMINAL)."
-    )
-    .to_string())
+    candidates
 }
 
 #[cfg(test)]

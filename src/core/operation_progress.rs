@@ -1,11 +1,13 @@
+//! Progresso, cancelamento e resultado das operações de arquivo.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OperationPhase {
+    #[default]
     Scanning,
     Preparing,
     Copying,
@@ -14,7 +16,7 @@ pub enum OperationPhase {
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct OperationProgress {
     pub phase: OperationPhase,
     /// Executores escolhidos para a fila de arquivos, após o inventário.
@@ -175,25 +177,16 @@ impl OperationMetrics {
         self.errors.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub fn current(&self, path: &str) {
-        self.try_set_current(path);
-    }
-
     /// O painel lê um nome a cada atualização. Só o primeiro worker do intervalo
     /// converte o caminho e tenta atualizar a string compartilhada.
     pub(crate) fn current_path(&self, path: &Path) {
+        // Non-blocking try_lock ensures hot worker threads never stall just to update the display label.
         if self.sample_path.load(Ordering::Relaxed)
             && self.sample_path.swap(false, Ordering::Relaxed)
+            && let Ok(mut guard) = self.current_file.try_lock()
         {
-            self.try_set_current(&path.to_string_lossy());
-        }
-    }
-
-    fn try_set_current(&self, path: &str) {
-        // Non-blocking try_lock ensures hot worker threads never stall just to update the display label.
-        if let Ok(mut guard) = self.current_file.try_lock() {
             guard.clear();
-            guard.push_str(path);
+            guard.push_str(&path.to_string_lossy());
         }
     }
 

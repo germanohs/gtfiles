@@ -1,15 +1,16 @@
 //! O macOS autentica e monta SMB. A navegação usa os pontos de montagem
 //! fornecidos pelo sistema, inclusive para conexões feitas pelo Finder.
-use super::storage::mounts;
-use crate::core::network_models::{
-    DiscoveredHost, MountedNetworkShare, NetworkConnectRequest, NetworkProtocol, NetworkShare,
-    NetworkUnmountKind, parse_network_uri, split_host_port,
-};
 use std::ffi::CString;
 use std::net::Ipv6Addr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+use super::storage::mounts;
+use crate::core::network_models::{
+    DiscoveredHost, MountedNetworkShare, NetworkConnectRequest, NetworkProtocol, NetworkShare,
+    NetworkUnmountKind, parse_network_uri, split_host_port,
+};
 
 fn smb_source(source: &str) -> Option<String> {
     // f_mntfromname pode começar por //domínio;usuário@servidor.

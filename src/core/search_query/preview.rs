@@ -1,10 +1,11 @@
 //! Contagem de linhas, recorte de prévias em limites UTF-8 e pesquisa em blocos de linhas.
+use std::ops::Range;
+
+use super::term::TermMatcher;
 use super::{
-    CompiledSearchQuery, ContentMatcher, MAX_PREVIEW_CHARACTERS, MAX_PREVIEW_LINES,
-    PREVIEW_CONTEXT, TermMatcher,
+    CompiledSearchQuery, ContentMatcher, MAX_PREVIEW_CHARACTERS, MAX_PREVIEW_LINES, PREVIEW_CONTEXT,
 };
 use crate::core::models::{ContentMatchLine, ContentSearchSummary};
-use std::ops::Range;
 
 /// CRLF é uma única quebra, assim como um CR ou LF isolado.
 pub(crate) fn count_line_breaks(bytes: &[u8]) -> u64 {
@@ -95,6 +96,39 @@ pub(super) fn merge_spans(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)>
     merged
 }
 
+/// Linha da prévia. Uma linha longa é recortada em torno da primeira ocorrência (`true`).
+fn matched_line(
+    line_number: u64,
+    line: &str,
+    mut spans: Vec<(usize, usize)>,
+) -> (ContentMatchLine, bool) {
+    if line.len() <= MAX_PREVIEW_CHARACTERS || line.chars().nth(MAX_PREVIEW_CHARACTERS).is_none() {
+        let line = ContentMatchLine {
+            line_number,
+            text: line.to_owned(),
+            matches: spans,
+        };
+        return (line, false);
+    }
+    let anchor = spans.first().map_or(0, |&(start, _)| start);
+    let range = preview_range(line, anchor);
+    spans.retain_mut(|(start, end)| {
+        *start = (*start).max(range.start) - range.start;
+        *end = (*end).min(range.end).saturating_sub(range.start);
+        *start < *end
+    });
+    // Uma linha de muitos MiB pode ter milhões de ocorrências fora do recorte.
+    spans.shrink_to_fit();
+    let line = preview_line(
+        line_number,
+        &line[range.clone()],
+        range.start > 0,
+        range.end < line.len(),
+        spans,
+    );
+    (line, true)
+}
+
 pub(super) fn build_preview_for_lines<F>(
     content: &str,
     max_lines: usize,
@@ -125,37 +159,13 @@ where
 
         let line = &content[pos..line_end];
         let need_spans = lines.len() < max_lines;
-        let (matched, mut spans) = eval_line(line, need_spans);
+        let (matched, spans) = eval_line(line, need_spans);
         if matched {
             matching_lines += 1;
             if need_spans {
-                if line.len() <= MAX_PREVIEW_CHARACTERS
-                    || line.chars().nth(MAX_PREVIEW_CHARACTERS).is_none()
-                {
-                    lines.push(ContentMatchLine {
-                        line_number,
-                        text: line.to_owned(),
-                        matches: spans,
-                    });
-                } else {
-                    let anchor = spans.first().map_or(0, |&(start, _)| start);
-                    let range = preview_range(line, anchor);
-                    spans.retain_mut(|(start, end)| {
-                        *start = (*start).max(range.start) - range.start;
-                        *end = (*end).min(range.end).saturating_sub(range.start);
-                        *start < *end
-                    });
-                    // Uma linha de muitos MiB pode ter milhões de ocorrências fora do recorte.
-                    spans.shrink_to_fit();
-                    preview_truncated = true;
-                    lines.push(preview_line(
-                        line_number,
-                        &line[range.clone()],
-                        range.start > 0,
-                        range.end < line.len(),
-                        spans,
-                    ));
-                }
+                let (line, cropped) = matched_line(line_number, line, spans);
+                preview_truncated |= cropped;
+                lines.push(line);
             } else {
                 preview_truncated = true;
             }

@@ -1,20 +1,14 @@
-use crate::core::models::{ExplorerItem, compare_ci};
+//! Listas em texto: resultados de uma pesquisa e árvore de uma pasta.
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use crate::core::models::{ExplorerItem, compare_ci};
+
 /// Exporta resultados de pesquisa para arquivo texto (herdado do `FindTextInFilesRust2`):
 /// `include_lines = true` escreve arquivo + linhas correspondentes numeradas;
 /// `include_lines = false` escreve somente a lista de caminhos encontrados.
-pub fn export_search_results(
-    path: &Path,
-    items: &[ExplorerItem],
-    include_lines: bool,
-) -> std::io::Result<()> {
-    export_items(path, items, include_lines)
-}
-
-pub(super) fn export_items<'a>(
+pub fn export_search_results<'a>(
     path: &Path,
     items: impl IntoIterator<Item = &'a ExplorerItem>,
     include_lines: bool,

@@ -19,7 +19,7 @@ Use a tag [`v0.0.17`](https://github.com/germanohs/gtfiles/tree/v0.0.17) para co
 ```bash
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" MACOSX_DEPLOYMENT_TARGET=12.0 cargo test --locked
-bash scripts/build-macos.sh
+bash scripts/macos/build-macos.sh
 ```
 
 O script gera `target/macos/GTFiles-0.0.17-macos-universal.zip` e preserva o número da versão nas duas compilações.
@@ -40,17 +40,17 @@ O GT Files salva as preferências em `~/Library/Application Support/GTFiles/GTFi
 
 Os [resultados e dados brutos da 0.0.14](benchmark/README.pt-BR.md#macos--0014) e os scripts estão no repositório. O ZIP do aplicativo contém apenas o GT Files.
 
-1. Salve [benchmark-macos.command](../scripts/benchmark-macos.command) ao lado de `GT Files.app` em uma pasta gravável no APFS. Abra o Terminal nessa pasta.
+1. Salve [benchmark-macos.command](../scripts/macos/benchmark-macos.command) ao lado de `GT Files.app` em uma pasta gravável no APFS. Abra o Terminal nessa pasta.
 2. Para copiar 10.000 arquivos de 4 KiB no mesmo volume e entre volumes, execute `/usr/bin/perl benchmark-macos.command small cross-small`. Permita que o Terminal automatize o Finder. Para o arquivo de 1 GiB entre volumes, use `/usr/bin/perl benchmark-macos.command cross-large`.
 3. Aguarde a conclusão. O script cria amostras e uma imagem APFS expansível de até 4 GiB, verifica as cópias, remove as amostras e ejeta a imagem. Veja `macos.csv` e `resumo.txt` na pasta `Copy-*`.
-4. Para medir a busca, compile o [programa de teste](../examples/bench_macos_search.rs) com `GT_NO_BUMP=1 cargo build --release --locked --no-default-features --example bench_macos_search` na raiz do código-fonte. Coloque `target/release/examples/bench_macos_search` ao lado de [benchmark-spotlight.command](../scripts/benchmark-spotlight.command) e execute `/usr/bin/perl benchmark-spotlight.command` nessa pasta. O Spotlight precisa indexar a amostra. Se o limite de cinco minutos expirar, use `/usr/bin/perl benchmark-spotlight.command --resume Busca-XXXXXXXX` com o nome indicado no Terminal.
+4. Para medir a busca, compile o [programa de teste](../examples/bench_macos_search.rs) com `GT_NO_BUMP=1 cargo build --release --locked --no-default-features --example bench_macos_search` na raiz do código-fonte. Coloque `target/release/examples/bench_macos_search` ao lado de [benchmark-spotlight.command](../scripts/macos/benchmark-spotlight.command) e execute `/usr/bin/perl benchmark-spotlight.command` nessa pasta. O Spotlight precisa indexar a amostra. Se o limite de cinco minutos expirar, use `/usr/bin/perl benchmark-spotlight.command --resume Busca-XXXXXXXX` com o nome indicado no Terminal.
 
 ## Comparar outra pasta com o Finder
 
-Use o [script de comparação](../scripts/benchmark-finder.py) com Python 3.9 ou superior em uma sessão gráfica. Na raiz do código-fonte, ajuste os caminhos para duas pastas existentes. Use uma origem com arquivos de teste comuns, sem links ou pacotes de aplicativos. A pasta de trabalho deve ficar fora da origem e ter espaço para uma cópia.
+Use o [script de comparação](../scripts/macos/benchmark-finder.py) com Python 3.9 ou superior em uma sessão gráfica. Na raiz do código-fonte, ajuste os caminhos para duas pastas existentes. Use uma origem com arquivos de teste comuns, sem links ou pacotes de aplicativos. A pasta de trabalho deve ficar fora da origem e ter espaço para uma cópia.
 
 ```bash
-python3 scripts/benchmark-finder.py "$HOME/Amostra" "$HOME/Trabalho" \
+python3 scripts/macos/benchmark-finder.py "$HOME/Amostra" "$HOME/Trabalho" \
   --gt "/Applications/GT Files.app" --rodadas 5 --csv resultados.csv
 ```
 
@@ -79,7 +79,7 @@ Use disposable files for testing. **Deletion is permanent.** Use copy and paste 
 
 The [0.0.14 results and raw data](benchmark/README.md#macos--0014) and scripts live in the repository. The app ZIP contains only GT Files.
 
-1. Save [benchmark-macos.command](../scripts/benchmark-macos.command) next to `GT Files.app` in a writable APFS folder. Open Terminal in that folder.
+1. Save [benchmark-macos.command](../scripts/macos/benchmark-macos.command) next to `GT Files.app` in a writable APFS folder. Open Terminal in that folder.
 2. Run `/usr/bin/perl benchmark-macos.command small cross-small` for the two small-file scenarios. Allow Terminal to automate Finder. For the 1 GiB cross-volume run, use `/usr/bin/perl benchmark-macos.command cross-large`.
 3. The script creates samples, mounts a temporary APFS disk image of up to 4 GiB, verifies the copies, removes samples and detaches the image. See `Copy-*/macos.csv` and `resumo.txt`.
-4. For content search, run `GT_NO_BUMP=1 cargo build --release --locked --no-default-features --example bench_macos_search` from the source root. Place `target/release/examples/bench_macos_search` next to [benchmark-spotlight.command](../scripts/benchmark-spotlight.command) and run `/usr/bin/perl benchmark-spotlight.command` there. If Spotlight needs more than five minutes to index the sample, run `/usr/bin/perl benchmark-spotlight.command --resume Busca-XXXXXXXX` with the folder name shown in Terminal.
+4. For content search, run `GT_NO_BUMP=1 cargo build --release --locked --no-default-features --example bench_macos_search` from the source root. Place `target/release/examples/bench_macos_search` next to [benchmark-spotlight.command](../scripts/macos/benchmark-spotlight.command) and run `/usr/bin/perl benchmark-spotlight.command` there. If Spotlight needs more than five minutes to index the sample, run `/usr/bin/perl benchmark-spotlight.command --resume Busca-XXXXXXXX` with the folder name shown in Terminal.

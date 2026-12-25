@@ -1,9 +1,4 @@
-use crate::core::network_models::{
-    DiscoveredHost, MountedNetworkShare, NetworkConnectRequest, NetworkProtocol, NetworkShare,
-    NetworkUnmountKind, parse_network_uri, split_host_port,
-};
-use crate::platform::tools::configure_background_command;
-use crate::platform::windows::fs_ops::to_wide_null;
+//! Compartilhamentos de rede do Windows.
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -16,6 +11,13 @@ use windows_sys::Win32::NetworkManagement::WNet::{
 };
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
+
+use crate::core::network_models::{
+    DiscoveredHost, MountedNetworkShare, NetworkConnectRequest, NetworkProtocol, NetworkShare,
+    NetworkUnmountKind, parse_network_uri, split_host_port,
+};
+use crate::platform::tools::configure_background_command;
+use crate::platform::windows::fs_ops::to_wide_null;
 
 static SESSION_WINDOWS_SHARES: OnceLock<Mutex<Vec<MountedNetworkShare>>> = OnceLock::new();
 
@@ -97,6 +99,11 @@ pub fn list_smb_shares(
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(parse_net_view(&stdout, &clean_host))
+}
+
+/// Pastas da tabela do `net view`, sem os compartilhamentos administrativos (`C$`).
+fn parse_net_view(stdout: &str, host: &str) -> Vec<NetworkShare> {
     let mut shares = Vec::new();
     let mut in_table = false;
     for line in stdout.lines() {
@@ -126,18 +133,19 @@ pub fn list_smb_shares(
                 shares.push(NetworkShare {
                     name: name.to_string(),
                     comment,
-                    host: clean_host.clone(),
+                    host: host.to_string(),
                     protocol: NetworkProtocol::Smb,
                 });
             }
         }
     }
-    Ok(shares)
+    shares
 }
 
 pub fn list_mounted_network_shares() -> Vec<MountedNetworkShare> {
     let mut shares = Vec::new();
     let mut seen = HashSet::new();
+    // SAFETY: a chamada não recebe nada.
     let mask = unsafe { GetLogicalDrives() };
     for bit in 0..26u32 {
         if (mask & (1 << bit)) == 0 {
@@ -146,12 +154,14 @@ pub fn list_mounted_network_shares() -> Vec<MountedNetworkShare> {
         let letter = (b'A' + bit as u8) as char;
         let root_str = format!("{letter}:\\");
         let wide_root = to_wide_null(OsStr::new(&root_str));
+        // SAFETY: `wide_root` termina em NUL.
         if unsafe { GetDriveTypeW(wide_root.as_ptr()) } != DRIVE_REMOTE {
             continue;
         }
         let local_name = to_wide_null(OsStr::new(&format!("{letter}:")));
         let mut remote_buf = [0u16; 512];
         let mut buf_len = remote_buf.len() as u32;
+        // SAFETY: `local_name` termina em NUL e `buf_len` é o tamanho de `remote_buf`.
         let rc = unsafe {
             WNetGetConnectionW(local_name.as_ptr(), remote_buf.as_mut_ptr(), &mut buf_len)
         };
@@ -215,10 +225,13 @@ pub fn connect_network_share(req: &NetworkConnectRequest) -> Result<PathBuf, Str
         .filter(|p| !p.is_empty())
         .map(|p| to_wide_null(OsStr::new(p)));
 
-    let mut nr: NETRESOURCEW = unsafe { std::mem::zeroed() };
-    nr.dwType = RESOURCETYPE_DISK;
-    nr.lpRemoteName = remote_w.as_mut_ptr();
+    let nr = NETRESOURCEW {
+        dwType: RESOURCETYPE_DISK,
+        lpRemoteName: remote_w.as_mut_ptr(),
+        ..Default::default()
+    };
 
+    // SAFETY: os textos terminam em NUL e vivem até o fim da chamada.
     let rc = unsafe {
         WNetAddConnection2W(
             &nr,
@@ -258,6 +271,7 @@ pub fn disconnect_network_share(share: &MountedNetworkShare) -> Result<(), Strin
         share.source.clone()
     };
     let wide = to_wide_null(OsStr::new(&name_for_wnet));
+    // SAFETY: `wide` termina em NUL.
     let rc = unsafe { WNetCancelConnection2W(wide.as_ptr(), 0, 1) };
     session_shares()
         .lock()

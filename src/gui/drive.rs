@@ -1,22 +1,26 @@
 //! Página de backup. O Explorador continua utilizável durante o envio.
+mod account;
+mod restore;
+mod schedule;
 mod setup;
+mod sources;
+mod status;
+
+use eframe::egui;
+use std::io;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::app::{GtApp, ToastKind};
-use super::desktop::{DialogPurpose, NativeDialogs};
+use super::desktop::open_in_browser;
 use super::pages::Page;
 use crate::app::drive::{
     self, Entry, Frequency, Job, Kind, Login, Outcome, Progress, Remote, Schedule, Space, Stats,
 };
-use crate::core::{
-    models::{fmt_eta, fmt_rate, folder_display_name, format_size},
-    operation_progress::CancelToken,
-};
+use crate::core::operation_progress::CancelToken;
 use crate::fluent::*;
-use eframe::egui;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
-use std::{io, thread};
 
 struct Task {
     cancel: CancelToken,
@@ -42,7 +46,7 @@ pub(super) struct DrivePanel {
     client_id: String,
     secret: String,
     sources: Vec<PathBuf>,
-    frequency: usize,
+    frequency: Frequency,
     schedule: Option<Schedule>,
     last_poll: Option<Instant>,
     notice: Option<(bool, String)>,
@@ -55,25 +59,6 @@ impl Drop for DrivePanel {
             task.cancel.cancel();
             let _ = task.handle.join();
         }
-    }
-}
-
-// O eframe deste projeto não abre links. Só chamamos o navegador com endereços
-// fixos ou com a URL de login local validada pelo módulo de integração.
-pub(super) fn open_in_browser(url: &str) {
-    #[cfg(windows)]
-    let _ = crate::platform::desktop::open_with_default_app(Path::new(url));
-    #[cfg(unix)]
-    {
-        let opener = if cfg!(target_os = "macos") {
-            "/usr/bin/open"
-        } else {
-            "xdg-open"
-        };
-        let url = url.to_owned();
-        thread::spawn(move || {
-            let _ = std::process::Command::new(opener).arg(url).status();
-        });
     }
 }
 
@@ -213,12 +198,30 @@ impl DrivePanel {
             )))
         });
         match result {
-            Ok(Outcome::MissingTool) => {
+            Ok(outcome) => self.finished(outcome),
+            Err(_) if task.cancel.is_cancelled() => (!task.switched_login).then(|| {
+                (
+                    t!("Operação cancelada.", "Operation canceled.").into(),
+                    ToastKind::Info,
+                )
+            }),
+            Err(e) => {
+                let text = e.to_string();
+                self.notice = Some((true, text.clone()));
+                Some((text, ToastKind::Error))
+            }
+        }
+    }
+
+    /// Guarda o resultado da tarefa e devolve o aviso para quem está em outra página.
+    fn finished(&mut self, outcome: Outcome) -> Option<(String, ToastKind)> {
+        match outcome {
+            Outcome::MissingTool => {
                 self.set_accounts(Vec::new(), None);
                 self.missing_tool = true;
             }
-            Ok(Outcome::Remotes(list)) => self.set_accounts(list, None),
-            Ok(Outcome::Connected(list, space)) => {
+            Outcome::Remotes(list) => self.set_accounts(list, None),
+            Outcome::Connected(list, space) => {
                 self.set_accounts(list, Some(space));
                 let message = if self.sources.is_empty() {
                     t!(
@@ -234,24 +237,12 @@ impl DrivePanel {
                 self.notice = Some((false, message.into()));
                 return Some((message.into(), ToastKind::Success));
             }
-            Ok(Outcome::Entries(path, items)) => self.browser = Some((path, items)),
-            Ok(Outcome::Space(space)) => self.space = Some(space),
-            Ok(Outcome::Done(text)) => {
+            Outcome::Entries(path, items) => self.browser = Some((path, items)),
+            Outcome::Space(space) => self.space = Some(space),
+            Outcome::Done(text) => {
                 self.space = None;
                 self.notice = Some((false, text.clone()));
                 return Some((text, ToastKind::Success));
-            }
-            Err(_) if task.switched_login && task.cancel.is_cancelled() => return None,
-            Err(_) if task.cancel.is_cancelled() => {
-                return Some((
-                    t!("Operação cancelada.", "Operation canceled.").into(),
-                    ToastKind::Info,
-                ));
-            }
-            Err(e) => {
-                let text = e.to_string();
-                self.notice = Some((true, text.clone()));
-                return Some((text, ToastKind::Error));
             }
         }
         None
@@ -297,487 +288,6 @@ impl DrivePanel {
                 }
             }
             Err(e) => self.notice = Some((true, e.to_string())),
-        }
-    }
-
-    fn status_ui(&mut self, ui: &mut egui::Ui) {
-        if let Some(task) = &mut self.task {
-            card(ui, |ui| {
-                ui.label(body_strong(&task.stage));
-                if let Some(prompt) = task.login_prompt {
-                    ui.label(body(prompt));
-                }
-                let stats = &task.stats;
-                let fraction =
-                    (stats.total_bytes > 0).then(|| stats.bytes as f32 / stats.total_bytes as f32);
-                progress_bar(ui, fraction, ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(url) = &task.login_url
-                        && button(
-                            ui,
-                            BtnKind::Standard,
-                            Some(icon::GLOBE),
-                            t!("Reabrir navegador", "Reopen browser"),
-                        )
-                        .clicked()
-                    {
-                        open_in_browser(url);
-                    }
-                    if stats.total_bytes > 0 {
-                        ui.label(caption(format!(
-                            "{} / {}  ·  {}  ·  ETA {}",
-                            format_size(stats.bytes),
-                            format_size(stats.total_bytes),
-                            fmt_rate(stats.speed),
-                            fmt_eta(stats.total_bytes.saturating_sub(stats.bytes), stats.speed)
-                        )));
-                    }
-                    if button(
-                        ui,
-                        BtnKind::Standard,
-                        Some(icon::X),
-                        t!("Cancelar", "Cancel"),
-                    )
-                    .clicked()
-                    {
-                        task.cancel.cancel();
-                    }
-                });
-                // O Google pode exibir o erro apenas no navegador. Não dependa
-                // do retorno do OAuth para a pessoa poder sair dessa tela.
-                if task.login_prompt.is_some() {
-                    ui.add_space(SP_S);
-                    ui.label(body_strong(t!(
-                        "Apareceu o erro 403 de limite de login?",
-                        "Did you see a 403 sign-in rate limit error?"
-                    )));
-                    ui.label(caption(t!(
-                        "Escolha outra opção para encerrar esta tentativa. Sua seleção será mantida.",
-                        "Choose another option to end this attempt and keep your selection."
-                    )));
-                    ui.horizontal_wrapped(|ui| {
-                        let web = button(
-                            ui,
-                            BtnKind::Standard,
-                            Some(icon::GLOBE),
-                            t!("Abrir o Drive", "Open Drive"),
-                        )
-                        .clicked();
-                        let setup = button(
-                            ui,
-                            BtnKind::Standard,
-                            Some(icon::USER),
-                            t!("Configurar conexão própria", "Set up your own connection"),
-                        )
-                        .clicked();
-                        if web || setup {
-                            task.switched_login = true;
-                            task.cancel.cancel();
-                            self.setup = setup;
-                            if web {
-                                open_in_browser(DRIVE_WEB);
-                            }
-                        }
-                    });
-                }
-            });
-            ui.add_space(SP_S);
-        } else if let Some((error, text)) = &self.notice {
-            let severity = if *error {
-                Severity::Error
-            } else {
-                Severity::Success
-            };
-            if info_bar(ui, severity, "", text, true) {
-                self.notice = None;
-            }
-            ui.add_space(SP_S);
-        }
-    }
-
-    fn account_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(current) = self.remotes.get(self.index).cloned() else {
-            return;
-        };
-        card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(body_strong(t!("Destino", "Destination")));
-                if self.remotes.len() > 1 {
-                    let names: Vec<_> = self.remotes.iter().map(label).collect();
-                    if combo_box(ui, "drive-account", &mut self.index, &names, 240.0) {
-                        self.space = None;
-                        self.forget = false;
-                        self.browser = None;
-                        self.notice = None;
-                    }
-                } else {
-                    ui.label(body(label(&current)));
-                }
-                if let Some(space) = &self.space {
-                    let size = |s: Option<u64>| s.map(format_size).unwrap_or_else(|| "—".into());
-                    ui.label(caption(tf!(
-                        "Livre: {}  ·  Total: {}",
-                        "Free: {}  ·  Total: {}",
-                        size(space.free),
-                        size(space.total)
-                    )));
-                } else if button(
-                    ui,
-                    BtnKind::Subtle,
-                    Some(icon::HARD_DRIVES),
-                    t!("Ver espaço livre", "Check free space"),
-                )
-                .clicked()
-                {
-                    self.start(Job::Space(current.clone()));
-                }
-                if current.kind == Kind::Managed
-                    && button(ui, BtnKind::Subtle, None, t!("Desconectar…", "Disconnect…"))
-                        .clicked()
-                {
-                    self.forget = !self.forget;
-                }
-            });
-            if self.forget && current.kind == Kind::Managed {
-                ui.label(body(t!("Remover as credenciais locais? Seus backups permanecem no Drive. Para revogar o acesso, use sua Conta Google.","Remove local credentials? Backups stay on Drive. Revoke access in your Google Account.")));
-                ui.horizontal_wrapped(|ui| {
-                    if button(
-                        ui,
-                        BtnKind::Standard,
-                        None,
-                        t!("Remover conexão", "Remove connection"),
-                    )
-                    .clicked()
-                    {
-                        self.start(Job::Forget);
-                    }
-                    if button(ui, BtnKind::Subtle, None, t!("Cancelar", "Cancel")).clicked() {
-                        self.forget = false;
-                    }
-                });
-            }
-            if current.kind == Kind::Crypt {
-                ui.label(caption(t!("Confira se o destino criptografado aponta para o Google Drive. Guarde a chave fora do backup.","Check that your encrypted destination points to Google Drive. Store the key outside your backup.")));
-            }
-            ui.horizontal_wrapped(|ui| {
-                if !self.remotes.iter().any(|r| r.kind == Kind::Managed)
-                    && button(
-                        ui,
-                        BtnKind::Standard,
-                        Some(icon::USER),
-                        t!("Configurar conexão própria", "Set up your own connection"),
-                    )
-                    .clicked()
-                {
-                    self.setup = true;
-                }
-                help_link(
-                    ui,
-                    t!("Abrir o Drive no navegador", "Open Drive in browser"),
-                    DRIVE_WEB,
-                );
-            });
-        });
-    }
-
-    fn sources_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        dialogs: &NativeDialogs,
-        current: &Path,
-        remote: &Remote,
-    ) {
-        card(ui, |ui| {
-            ui.label(body_strong(t!(
-                "O que você quer salvar?",
-                "What would you like to back up?"
-            )));
-            ui.label(caption(t!("As cópias ficam em GTFiles/Atual. Se você apagar um arquivo no computador, a cópia continua no Drive.","Copies go to GTFiles/Atual. Deleting a file on your computer keeps its copy on Drive.")));
-            ui.horizontal_wrapped(|ui| {
-                if button(
-                    ui,
-                    if self.sources.is_empty() {
-                        BtnKind::Accent
-                    } else {
-                        BtnKind::Standard
-                    },
-                    Some(icon::FOLDER),
-                    t!("Escolher pasta", "Choose folder"),
-                )
-                .clicked()
-                {
-                    dialogs.pick_folder(
-                        ui.ctx(),
-                        t!("Adicionar ao backup", "Add to backup"),
-                        current,
-                        DialogPurpose::DriveSource,
-                    );
-                }
-                if button(
-                    ui,
-                    BtnKind::Subtle,
-                    None,
-                    t!("Usar pasta atual", "Use current folder"),
-                )
-                .clicked()
-                {
-                    self.add_sources(vec![current.to_owned()]);
-                }
-                if !self.sources.is_empty()
-                    && button(
-                        ui,
-                        BtnKind::Subtle,
-                        None,
-                        t!("Limpar seleção", "Clear selection"),
-                    )
-                    .clicked()
-                {
-                    self.sources.clear();
-                    self.notice = None;
-                }
-            });
-            if self.sources.is_empty() {
-                ui.label(caption(t!(
-                    "Você também pode arrastar arquivos e pastas para esta janela.",
-                    "You can also drag files and folders into this window."
-                )));
-            } else {
-                let mut remove = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("backup-files")
-                    .max_height(136.0)
-                    .show_rows(ui, 32.0, self.sources.len(), |ui, rows| {
-                        for i in rows {
-                            ui.horizontal(|ui| {
-                                if icon_button(
-                                    ui,
-                                    icon::X,
-                                    t!("Remover da lista", "Remove from list"),
-                                )
-                                .clicked()
-                                {
-                                    remove = Some(i);
-                                }
-                                let path = &self.sources[i];
-                                let full = path.to_string_lossy();
-                                ui.add(
-                                    egui::Label::new(body(folder_display_name(path))).truncate(),
-                                )
-                                .on_hover_text(full.as_ref());
-                                if let Some(parent) = path.parent()
-                                    && ui.available_width() > 48.0
-                                {
-                                    ui.add(
-                                        egui::Label::new(caption(parent.to_string_lossy()))
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(full.as_ref());
-                                }
-                            });
-                        }
-                    });
-                if let Some(i) = remove {
-                    self.sources.remove(i);
-                    self.notice = None;
-                }
-            }
-            ui.add_space(SP_S);
-            ui.horizontal_wrapped(|ui| {
-                if !self.sources.is_empty() {
-                    for (preview, kind, text) in [
-                        (false, BtnKind::Accent, t!("Fazer backup", "Back up now")),
-                        (true, BtnKind::Standard, t!("Simular", "Preview")),
-                    ] {
-                        if button(ui, kind, None, text).clicked() {
-                            self.start(Job::Backup {
-                                remote: remote.clone(),
-                                sources: self.sources.clone(),
-                                preview,
-                            });
-                        }
-                    }
-                }
-                if button(
-                    ui,
-                    BtnKind::Standard,
-                    Some(icon::DOWNLOAD_SIMPLE),
-                    t!("Histórico e restauração", "History and restore"),
-                )
-                .clicked()
-                {
-                    self.start(Job::Browse(remote.clone(), String::new()));
-                }
-            });
-        });
-    }
-
-    fn schedule_ui(&mut self, ui: &mut egui::Ui, remote: Option<&Remote>) {
-        let labels = [
-            t!("Diário", "Daily"),
-            t!("Semanal", "Weekly"),
-            t!("Mensal", "Monthly"),
-        ];
-        let frequencies = [Frequency::Daily, Frequency::Weekly, Frequency::Monthly];
-        expander(
-            ui,
-            "drive-schedule",
-            t!("Backup agendado", "Scheduled backup"),
-            self.schedule.is_some(),
-            |ui| {
-                ui.label(caption(t!("Um plano por usuário. Executa com o GT Files aberto ou na próxima abertura, se estiver atrasado.","One plan per user. Runs while GT Files is open or at the next launch if overdue.")));
-                if let Some(plan) = &self.schedule {
-                    let frequency = labels[frequencies
-                        .iter()
-                        .position(|f| *f == plan.frequency)
-                        .unwrap()];
-                    ui.label(body(tf!(
-                        "{frequency} · {} · Próximo: {}",
-                        "{frequency} · {} · Next: {}",
-                        label(&plan.remote),
-                        plan.next_run()
-                    )));
-                    ui.collapsing(
-                        tf!("{} origem(ns)", "{} source(s)", plan.sources.len()),
-                        |ui| {
-                            for path in &plan.sources {
-                                ui.label(caption(path.display().to_string()));
-                            }
-                        },
-                    );
-                    if button(
-                        ui,
-                        BtnKind::Standard,
-                        None,
-                        t!("Desativar agendamento", "Disable schedule"),
-                    )
-                    .clicked()
-                    {
-                        match plan.remove() {
-                            Ok(()) => self.schedule = None,
-                            Err(e) => self.notice = Some((true, e.to_string())),
-                        }
-                    }
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        combo_box(ui, "frequency", &mut self.frequency, &labels, 142.0);
-                        if enabled_if(ui, remote.is_some() && !self.sources.is_empty(), |ui| {
-                            button(
-                                ui,
-                                BtnKind::Standard,
-                                Some(icon::CLOCK),
-                                t!("Agendar seleção", "Schedule selection"),
-                            )
-                        })
-                        .clicked()
-                            && let Some(r) = remote
-                        {
-                            match Schedule::create(
-                                r.clone(),
-                                self.sources.clone(),
-                                frequencies[self.frequency],
-                            ) {
-                                Ok(plan) => self.schedule = Some(plan),
-                                Err(e) => self.notice = Some((true, e.to_string())),
-                            }
-                        }
-                    });
-                }
-            },
-        );
-    }
-
-    fn restore_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        dialogs: &NativeDialogs,
-        current: &Path,
-        remote: &Remote,
-    ) {
-        let Some((path, entries)) = &self.browser else {
-            return;
-        };
-        let mut browse = None;
-        let mut close = false;
-        let ctx = ui.ctx().clone();
-        let restore = |item: String| {
-            dialogs.pick_folder(
-                &ctx,
-                t!("Restaurar em nova subpasta", "Restore in a new subfolder"),
-                current,
-                DialogPurpose::DriveRestore(remote.clone(), item),
-            )
-        };
-        card(ui, |ui| {
-            ui.label(body_strong(format!("GTFiles/{path}")));
-            ui.label(caption(t!("Atual contém as cópias mais recentes. Cada data do histórico contém só os itens substituídos. A restauração cria uma subpasta nova.","Atual contains the latest copies. Each history date holds only replaced items. Restoring creates a new subfolder.")));
-            ui.horizontal_wrapped(|ui| {
-                close = button(
-                    ui,
-                    BtnKind::Standard,
-                    Some(icon::ARROW_LEFT),
-                    t!("Voltar ao backup", "Back to backup"),
-                )
-                .clicked();
-                if !path.is_empty() {
-                    if button(
-                        ui,
-                        BtnKind::Standard,
-                        Some(icon::ARROW_UP),
-                        t!("Subir", "Up"),
-                    )
-                    .clicked()
-                    {
-                        browse = Some(path.rsplit_once('/').map_or("", |p| p.0).to_string());
-                    }
-                    if button(
-                        ui,
-                        BtnKind::Accent,
-                        Some(icon::DOWNLOAD_SIMPLE),
-                        t!("Restaurar pasta", "Restore folder"),
-                    )
-                    .clicked()
-                    {
-                        restore(path.clone());
-                    }
-                }
-            });
-            if entries.is_empty() {
-                ui.label(caption(t!(
-                    "Nenhum item nesta pasta.",
-                    "No items in this folder."
-                )));
-            }
-            egui::ScrollArea::vertical()
-                .id_salt(("restore", path))
-                .max_height(330.0)
-                .show_rows(ui, 40.0, entries.len(), |ui, rows| {
-                    for i in rows {
-                        let entry = &entries[i];
-                        let icon = if entry.is_dir {
-                            icon::FOLDER
-                        } else {
-                            icon::DOWNLOAD_SIMPLE
-                        };
-                        if list_item(ui, false, Some(icon), &entry.name).clicked() {
-                            let item = if path.is_empty() {
-                                entry.name.clone()
-                            } else {
-                                format!("{path}/{}", entry.name)
-                            };
-                            if entry.is_dir {
-                                browse = Some(item);
-                            } else {
-                                restore(item);
-                            }
-                        }
-                    }
-                });
-        });
-        if close {
-            self.browser = None;
-        }
-        if let Some(path) = browse {
-            self.start(Job::Browse(remote.clone(), path));
         }
     }
 }

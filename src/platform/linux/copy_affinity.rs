@@ -79,6 +79,7 @@ mod tests {
 
     #[test]
     fn worker_restores_inherited_affinity() {
+        // SAFETY: `cpu_set_t` só tem inteiros, e o tamanho informado é o de `set`.
         let mask = || unsafe {
             let mut set = std::mem::zeroed();
             assert_eq!(

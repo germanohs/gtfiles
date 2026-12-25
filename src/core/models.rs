@@ -1,3 +1,4 @@
+//! Itens da lista, ordenação, formatação de tamanho e data, e caminho em partes.
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use std::cmp::Ordering;

@@ -1,5 +1,8 @@
-use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::remote::{authorized_profiles, remotes};
+use super::transfer::{prepare, valid_item};
+use super::*;
 
 #[test]
 fn unfinished_accounts_are_not_backup_destinations() {

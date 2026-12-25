@@ -20,7 +20,11 @@ pub fn set(lang: Lang) {
     EN.store(lang == Lang::En, Ordering::Relaxed);
     // Os textos dos controles do kit (Ativado/On, Limpar/Clear...) seguem a mesma escolha.
     #[cfg(feature = "gui")]
-    crate::fluent::set_language(if lang == Lang::En { crate::fluent::Language::En } else { crate::fluent::Language::PtBr });
+    crate::fluent::set_language(if lang == Lang::En {
+        crate::fluent::Language::En
+    } else {
+        crate::fluent::Language::PtBr
+    });
 }
 
 pub fn is_en() -> bool {
@@ -29,8 +33,16 @@ pub fn is_en() -> bool {
 
 /// Idioma de um locale como `pt_BR.UTF-8`: português se a língua for `pt`, inglês no resto.
 pub fn from_locale(locale: &str) -> Lang {
-    let lang = locale.trim().split(['_', '-', '.', '@']).next().unwrap_or("");
-    if lang.eq_ignore_ascii_case("pt") { Lang::Pt } else { Lang::En }
+    let lang = locale
+        .trim()
+        .split(['_', '-', '.', '@'])
+        .next()
+        .unwrap_or("");
+    if lang.eq_ignore_ascii_case("pt") {
+        Lang::Pt
+    } else {
+        Lang::En
+    }
 }
 
 /// Idioma do sistema, perguntado do jeito de cada um.

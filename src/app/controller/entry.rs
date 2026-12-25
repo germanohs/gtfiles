@@ -1,14 +1,11 @@
 //! Edições de um único nome. A construção só valida e fixa os caminhos.
 //! A interface executa a edição e a sua inversa em segundo plano.
-use super::ExplorerController;
-use crate::app::file_operations::safe_rename;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
 use crate::core::paths::is_valid_entry_name;
-#[cfg(any(feature = "gui", test))]
-use crate::platform::fs_ops::is_link_or_reparse;
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use crate::platform::fs_ops::{is_link_or_reparse, safe_rename};
 
 #[derive(Debug, Clone)]
 pub(crate) enum EntryEdit {
@@ -90,7 +87,6 @@ impl EntryEdit {
         }
     }
 
-    #[cfg(any(feature = "gui", test))]
     pub(crate) fn revert(&self) -> Result<(), String> {
         match self {
             Self::Rename { from, to } => safe_rename(to, from).map_err(|e| e.to_string()),
@@ -131,38 +127,6 @@ impl EntryEdit {
             Self::File(_) => tf!("Arquivo criado: {name}", "File created: {name}"),
             Self::Rename { .. } => tf!("Renomeado para {name}", "Renamed to {name}"),
         }
-    }
-}
-
-// Mantém a API síncrona para clientes sem interface.
-impl ExplorerController {
-    pub fn create_folder(&mut self, name: &str) -> Result<PathBuf, String> {
-        self.apply_entry(EntryEdit::create(
-            &self.state.active_tab().current_path,
-            name,
-            true,
-        )?)
-    }
-
-    pub fn create_file(&mut self, name: &str) -> Result<PathBuf, String> {
-        self.apply_entry(EntryEdit::create(
-            &self.state.active_tab().current_path,
-            name,
-            false,
-        )?)
-    }
-
-    pub fn rename_item(&mut self, source: &Path, new_name: &str) -> Result<PathBuf, String> {
-        self.apply_entry(EntryEdit::rename(source, new_name)?)
-    }
-
-    fn apply_entry(&mut self, edit: EntryEdit) -> Result<PathBuf, String> {
-        if !edit.unchanged() {
-            edit.apply()?;
-            self.state.status = edit.status();
-            self.reload();
-        }
-        Ok(edit.target().to_owned())
     }
 }
 

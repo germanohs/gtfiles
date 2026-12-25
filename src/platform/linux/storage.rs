@@ -1,8 +1,4 @@
-use super::storage_parsers::{
-    hidden_mount, parse_lsblk_json, parse_udisks_mount_output, parse_udisks_unlock_output,
-    unescape_mount_path,
-};
-use crate::platform::types::StorageVolume;
+//! Unidades de disco no Linux: listar, montar, desbloquear e ejetar.
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -10,6 +6,12 @@ use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use super::storage_parsers::{
+    hidden_mount, parse_lsblk_json, parse_udisks_mount_output, parse_udisks_unlock_output,
+    unescape_mount_path,
+};
+use crate::platform::types::StorageVolume;
 
 pub fn storage_state_signature() -> u64 {
     let mut hasher = DefaultHasher::new();

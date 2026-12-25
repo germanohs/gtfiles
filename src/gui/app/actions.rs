@@ -3,8 +3,10 @@ use eframe::egui;
 use std::path::PathBuf;
 
 use super::{GtApp, Request, ToastKind, Transfer};
-use crate::app::file_operations::{CopyConflictMode, normalize_lexical};
-use crate::fluent::{self, icon as I};
+use crate::app::file_operations::CopyConflictMode;
+use crate::core::paths::normalize_lexical;
+use crate::fluent::icon as I;
+use crate::gui::controls::menu_choice;
 use crate::gui::desktop::{self, DialogOutcome, DialogPurpose};
 use crate::gui::modals::Modal;
 
@@ -262,34 +264,20 @@ impl GtApp {
         };
         for (key, label, command) in crate::core::settings::TERMINAL_MENU {
             let label = crate::core::settings::terminal_menu_label(key, label);
-            if !self
-                .ctrl
-                .state
-                .settings
-                .terminal_menu
-                .iter()
-                .any(|k| k == key)
-            {
+            let mut shown = self.ctrl.state.settings.terminal_menu.iter();
+            if !shown.any(|k| k == key) {
                 continue;
             }
             match command {
                 None => {
-                    if fluent::menu_item(ui, Some(I::TERMINAL_WINDOW), label, shortcut).clicked() {
+                    if menu_choice(ui, Some(I::TERMINAL_WINDOW), label, shortcut) {
                         self.open_terminal_at(dir);
-                        ui.close();
                     }
                 }
                 Some(cmd) if is_cargo => {
-                    if fluent::menu_item(
-                        ui,
-                        Some(I::TERMINAL_WINDOW),
-                        &tf!("{label} (no terminal)", "{label} (in the terminal)"),
-                        "",
-                    )
-                    .clicked()
-                    {
+                    let label = tf!("{label} (no terminal)", "{label} (in the terminal)");
+                    if menu_choice(ui, Some(I::TERMINAL_WINDOW), &label, "") {
                         self.run_in_terminal_at(dir, cmd);
-                        ui.close();
                     }
                 }
                 Some(_) => {}

@@ -5,10 +5,11 @@
 //!   cargo test --release --test bench_search -- --ignored --nocapture
 //!
 //! A pasta só é lida. A primeira rodada aquece o cache de leitura e não entra na mediana.
+use std::path::PathBuf;
+
 use gt_files::app::search_service::FileSearchService;
 use gt_files::core::operation_progress::CancelToken;
 use gt_files::core::search_query::{ContentEncoding, ContentSearchMode, SearchRequest};
-use std::path::PathBuf;
 
 fn flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v == "1")

@@ -1,15 +1,15 @@
-use crate::core::operation_progress::{CancelToken, PeriodicReporter};
-use crate::core::parallel::{IoJob, ScanErrors, WalkDecision, walk_roots};
-use crate::core::paths::absolute_path;
-use crate::platform::fs_ops::{file_mode, is_link_or_reparse};
-use crate::platform::storage::mount_points;
-use jiff::Timestamp;
+//! Contagem de arquivos, pastas e bytes de uma seleção, para a janela de propriedades.
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::core::operation_progress::{CancelToken, PeriodicReporter};
+use crate::core::parallel::{IoJob, ScanErrors, WalkDecision, WalkEntry, walk_roots};
+use crate::platform::fs_ops::is_link_or_reparse;
+use crate::platform::storage::mount_points;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderScanState {
@@ -19,17 +19,7 @@ pub enum FolderScanState {
 }
 
 #[derive(Debug, Clone)]
-pub struct FolderMetadata {
-    pub path: PathBuf,
-    pub is_directory: bool,
-    pub created: Option<Timestamp>,
-    pub modified: Option<Timestamp>,
-    pub mode: u32,
-}
-
-#[derive(Debug, Clone)]
 pub struct FolderStatistics {
-    pub metadata: Option<FolderMetadata>,
     pub files: u64,
     pub folders: u64,
     pub bytes: u64,
@@ -38,8 +28,6 @@ pub struct FolderStatistics {
     pub errors: u64,
     pub error_samples: Vec<String>,
     pub current_folder: String,
-    pub started_at: Timestamp,
-    pub finished_at: Option<Timestamp>,
     pub elapsed: Duration,
     pub state: FolderScanState,
 }
@@ -58,13 +46,45 @@ struct Counters {
     links: AtomicU64,
     errors: ScanErrors,
     current: Mutex<PathBuf>,
-    metadata: Mutex<Option<FolderMetadata>>,
 }
 
 impl Counters {
-    fn add_file(&self, meta: &fs::Metadata) {
-        self.files.fetch_add(1, Ordering::Relaxed);
-        self.bytes.fetch_add(meta.len(), Ordering::Relaxed);
+    fn snapshot(&self, started: Instant, state: FolderScanState) -> FolderStatistics {
+        FolderStatistics {
+            files: self.files.load(Ordering::Relaxed),
+            folders: self.folders.load(Ordering::Relaxed),
+            bytes: self.bytes.load(Ordering::Relaxed),
+            skipped_links: self.links.load(Ordering::Relaxed),
+            errors: self.errors.count(),
+            error_samples: self.errors.samples(),
+            current_folder: self.current.lock().unwrap().to_string_lossy().into_owned(),
+            elapsed: started.elapsed(),
+            state,
+        }
+    }
+
+    /// Conta um arquivo ou link da seleção; uma pasta é devolvida para ser varrida.
+    fn add_root(&self, path: PathBuf) -> Option<PathBuf> {
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) => {
+                self.errors.record(&path, err);
+                return None;
+            }
+        };
+        if is_link_or_reparse(&meta) {
+            self.links.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        if !meta.is_dir() {
+            self.files.fetch_add(1, Ordering::Relaxed);
+            self.bytes.fetch_add(meta.len(), Ordering::Relaxed);
+            return None;
+        }
+        // Montagens têm caminho real; no Windows não há tabela e canonicalize daria \\?\.
+        #[cfg(unix)]
+        let path = path.canonicalize().unwrap_or(path);
+        Some(path)
     }
 
     fn enter(&self, dir: &Path) -> bool {
@@ -81,6 +101,63 @@ impl Counters {
             Err(err) => {
                 self.errors.record(dir, err);
                 false
+            }
+        }
+    }
+}
+
+/// Contagem de um leitor, somada aos totais em grupos para não disputar os contadores.
+#[derive(Default)]
+struct LocalCounts {
+    files: u64,
+    folders: u64,
+    bytes: u64,
+    links: u64,
+    pending: u32,
+}
+
+impl LocalCounts {
+    fn visit(
+        &mut self,
+        entry: &WalkEntry<'_>,
+        mounts: &HashSet<PathBuf>,
+        stats: &Counters,
+    ) -> WalkDecision {
+        let mut decision = WalkDecision::Skip;
+        // Montagens contam como links, como já acontece no Windows.
+        if entry.file_type.is_symlink()
+            || (entry.file_type.is_dir() && mounts.contains(&entry.path()))
+        {
+            self.links += 1;
+        } else if entry.file_type.is_dir() {
+            self.folders += 1;
+            decision = WalkDecision::Descend;
+        } else {
+            match entry.entry.metadata() {
+                Ok(meta) => {
+                    self.files += 1;
+                    self.bytes += meta.len();
+                }
+                Err(err) => stats.errors.record(&entry.path(), err),
+            }
+        }
+        self.pending += 1;
+        if self.pending >= 64 {
+            self.flush(stats);
+        }
+        decision
+    }
+
+    fn flush(&mut self, stats: &Counters) {
+        let counts = std::mem::take(self);
+        for (total, count) in [
+            (&stats.files, counts.files),
+            (&stats.folders, counts.folders),
+            (&stats.bytes, counts.bytes),
+            (&stats.links, counts.links),
+        ] {
+            if count > 0 {
+                total.fetch_add(count, Ordering::Relaxed);
             }
         }
     }
@@ -144,144 +221,33 @@ impl FolderStatisticsService {
         F: Fn(FolderStatistics) + Send + Sync + 'static,
     {
         let job = IoJob::start();
-        let started_at = Timestamp::now();
-        let clock = Instant::now();
+        let started = Instant::now();
         let stats = Arc::new(Counters {
             current: Mutex::new(paths.first().cloned().unwrap_or_default()),
             ..Default::default()
         });
-        let snapshot = {
-            let stats = Arc::clone(&stats);
-            move |state| FolderStatistics {
-                metadata: stats.metadata.lock().unwrap().clone(),
-                files: stats.files.load(Ordering::Relaxed),
-                folders: stats.folders.load(Ordering::Relaxed),
-                bytes: stats.bytes.load(Ordering::Relaxed),
-                skipped_links: stats.links.load(Ordering::Relaxed),
-                errors: stats.errors.count(),
-                error_samples: stats.errors.samples(),
-                current_folder: stats.current.lock().unwrap().to_string_lossy().into_owned(),
-                started_at,
-                finished_at: (state != FolderScanState::Reading).then(Timestamp::now),
-                elapsed: clock.elapsed(),
-                state,
-            }
-        };
         let callback = on_progress.map(Arc::new);
         let reporter = callback.as_ref().map(|cb| {
             let cb = Arc::clone(cb);
-            let snapshot = snapshot.clone();
-            cb(snapshot(FolderScanState::Reading));
+            let stats = Arc::clone(&stats);
+            cb(stats.snapshot(started, FolderScanState::Reading));
             PeriodicReporter::start("gt-stats-reporter", refresh_interval_seconds, move || {
-                cb(snapshot(FolderScanState::Reading));
+                cb(stats.snapshot(started, FolderScanState::Reading));
             })
         });
 
-        let single = paths.len() == 1;
-        let mut dirs = Vec::new();
-        for path in paths {
-            if cancel.is_cancelled() {
-                break;
-            }
-            let meta = match fs::symlink_metadata(&path) {
-                Ok(meta) => meta,
-                Err(err) => {
-                    stats.errors.record(&path, err);
-                    continue;
-                }
-            };
-            let link = is_link_or_reparse(&meta);
-            if single {
-                *stats.metadata.lock().unwrap() = Some(FolderMetadata {
-                    path: if link {
-                        absolute_path(&path)
-                    } else {
-                        path.canonicalize().unwrap_or_else(|_| absolute_path(&path))
-                    },
-                    is_directory: meta.is_dir(),
-                    created: meta
-                        .created()
-                        .ok()
-                        .and_then(|t| Timestamp::try_from(t).ok()),
-                    modified: meta
-                        .modified()
-                        .ok()
-                        .and_then(|t| Timestamp::try_from(t).ok()),
-                    mode: file_mode(&meta),
-                });
-            }
-            if link {
-                stats.links.fetch_add(1, Ordering::Relaxed);
-            } else if meta.is_dir() {
-                // Montagens têm caminho real; no Windows não há tabela e canonicalize daria \\?\.
-                #[cfg(unix)]
-                let path = path.canonicalize().unwrap_or(path);
-                dirs.push(path);
-            } else {
-                stats.add_file(&meta);
-            }
-        }
-        #[derive(Default)]
-        struct LocalCounts {
-            files: u64,
-            folders: u64,
-            bytes: u64,
-            links: u64,
-            pending: u32,
-        }
-        impl LocalCounts {
-            fn flush(&mut self, stats: &Counters) {
-                if self.files > 0 {
-                    stats.files.fetch_add(self.files, Ordering::Relaxed);
-                    self.files = 0;
-                }
-                if self.folders > 0 {
-                    stats.folders.fetch_add(self.folders, Ordering::Relaxed);
-                    self.folders = 0;
-                }
-                if self.bytes > 0 {
-                    stats.bytes.fetch_add(self.bytes, Ordering::Relaxed);
-                    self.bytes = 0;
-                }
-                if self.links > 0 {
-                    stats.links.fetch_add(self.links, Ordering::Relaxed);
-                    self.links = 0;
-                }
-                self.pending = 0;
-            }
-        }
-
+        let dirs = paths
+            .into_iter()
+            .take_while(|_| !cancel.is_cancelled())
+            .filter_map(|path| stats.add_root(path))
+            .collect();
         let leftovers = walk_roots(
             dirs,
             job.budget(workers),
             true,
             &cancel,
             |dir| stats.enter(dir),
-            |entry, local: &mut LocalCounts| {
-                let mut decision = WalkDecision::Skip;
-                // Montagens contam como links, como já acontece no Windows.
-                if entry.file_type.is_symlink()
-                    || (entry.file_type.is_dir() && mounts.contains(&entry.path()))
-                {
-                    local.links += 1;
-                } else if entry.file_type.is_dir() {
-                    local.folders += 1;
-                    decision = WalkDecision::Descend;
-                } else {
-                    match entry.entry.metadata() {
-                        Ok(meta) => {
-                            local.files += 1;
-                            local.bytes += meta.len();
-                        }
-                        Err(err) => stats.errors.record(&entry.path(), err),
-                    }
-                }
-                local.pending += 1;
-                if local.pending >= 64 {
-                    local.flush(&stats);
-                }
-                decision
-            },
+            |entry, local: &mut LocalCounts| local.visit(entry, mounts, &stats),
             |path, err| stats.errors.record(path, err),
         );
         for mut local in leftovers {
@@ -289,11 +255,12 @@ impl FolderStatisticsService {
         }
 
         drop(reporter);
-        let result = snapshot(if cancel.is_cancelled() {
+        let state = if cancel.is_cancelled() {
             FolderScanState::Cancelled
         } else {
             FolderScanState::Completed
-        });
+        };
+        let result = stats.snapshot(started, state);
         if let Some(cb) = callback {
             cb(result.clone());
         }
@@ -344,7 +311,6 @@ mod tests {
         let stats = FolderStatisticsService::scan::<fn(_)>(Path::new("missing"), 4, token, 1, None);
         assert_eq!(stats.state, FolderScanState::Cancelled);
         assert_eq!((stats.files, stats.errors), (0, 0));
-        assert!(stats.metadata.is_none());
     }
 
     #[test]

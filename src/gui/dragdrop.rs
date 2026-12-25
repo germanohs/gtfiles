@@ -2,9 +2,9 @@
 //! para uma pasta (na lista, na árvore/locais laterais ou na barra de caminho). Move quando a
 //! origem e o destino estão no mesmo sistema de arquivos e copia quando não estão; Ctrl força
 //! copiar e Shift força mover. A operação em si é a mesma de colar (`GtApp::transfer`).
+use eframe::egui::{self, Align2, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use std::path::{Path, PathBuf};
-
-use eframe::egui::{self, Align2, Rect, Stroke, StrokeKind, Vec2};
+use std::time::{Duration, Instant};
 
 use super::app::{GtApp, ToastKind, Transfer};
 use super::pages::Page;
@@ -65,9 +65,8 @@ impl GtApp {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        let drive = self.page == Page::Drive;
         if !dropped.is_empty() {
-            if drive {
+            if self.page == Page::Drive {
                 // Um arquivo de conexão nunca deve entrar na seleção de backup
                 // quando o usuário o solta sobre o assistente do Google.
                 if self.drive.busy() {
@@ -88,51 +87,57 @@ impl GtApp {
                 }
             }
         }
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if hovering {
-            let p = fluent::pal();
-            let painter = ctx.layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::unique("gt-drop"),
-            ));
-            let r = ctx.content_rect().shrink(10.0);
-            painter.rect(
-                r,
-                fluent::cr(fluent::RADIUS_OVERLAY),
-                fluent::fade(fluent::accent().fill, 0.10),
-                Stroke::new(2.0, fluent::accent().fill),
-                StrokeKind::Inside,
-            );
-            painter.text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                if drive && self.drive.busy() {
-                    t!(
-                        "Aguarde a operação terminar",
-                        "Wait for the operation to finish"
-                    )
-                    .to_string()
-                } else if drive && self.drive.configuring() {
-                    t!(
-                        "Solte o JSON para conectar ao Google",
-                        "Drop the JSON file to connect to Google"
-                    )
-                    .to_string()
-                } else if drive {
-                    t!("Solte para adicionar ao backup", "Drop to add to backup").to_string()
-                } else {
-                    tf!(
-                        "Solte para copiar para {}",
-                        "Drop to copy to {}",
-                        crate::core::models::folder_display_name(
-                            &self.ctrl.state.active_tab().current_path
-                        )
-                    )
-                },
-                egui::FontId::proportional(20.0),
-                p.text,
-            );
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            self.paint_drop_hint(ctx);
         }
+    }
+
+    /// Aviso sobre a janela enquanto arquivos de outro programa estão sendo arrastados.
+    fn paint_drop_hint(&self, ctx: &egui::Context) {
+        let drive = self.page == Page::Drive;
+        let text = if drive && self.drive.busy() {
+            t!(
+                "Aguarde a operação terminar",
+                "Wait for the operation to finish"
+            )
+            .to_string()
+        } else if drive && self.drive.configuring() {
+            t!(
+                "Solte o JSON para conectar ao Google",
+                "Drop the JSON file to connect to Google"
+            )
+            .to_string()
+        } else if drive {
+            t!("Solte para adicionar ao backup", "Drop to add to backup").to_string()
+        } else {
+            tf!(
+                "Solte para copiar para {}",
+                "Drop to copy to {}",
+                crate::core::models::folder_display_name(
+                    &self.ctrl.state.active_tab().current_path
+                )
+            )
+        };
+        let p = fluent::pal();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("gt-drop"),
+        ));
+        let r = ctx.content_rect().shrink(10.0);
+        painter.rect(
+            r,
+            fluent::cr(fluent::RADIUS_OVERLAY),
+            fluent::fade(fluent::accent().fill, 0.10),
+            Stroke::new(2.0, fluent::accent().fill),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(20.0),
+            p.text,
+        );
     }
 
     /// Começa a arrastar a linha `row` da lista. Se ela faz parte da seleção, vai a seleção
@@ -206,31 +211,7 @@ impl GtApp {
     pub fn finish_item_drag(&mut self, ctx: &egui::Context) {
         #[cfg(target_os = "linux")]
         self.native_drag.pump(ctx);
-        // O arrasto entregue ao sistema terminou (o botão foi solto): o outro programa pode ter
-        // movido os itens, então a lista é lida de novo.
-        let folder_time = |app: &Self| {
-            std::fs::metadata(&app.ctrl.state.active_tab().current_path)
-                .and_then(|m| m.modified())
-                .ok()
-        };
-        if self.dragged_out && !ctx.input(|i| i.pointer.primary_down()) {
-            self.dragged_out = false;
-            self.reload_keep_selection();
-            self.drag_out_watch = Some((
-                std::time::Instant::now() + std::time::Duration::from_secs(10),
-                folder_time(self),
-            ));
-        }
-        // O Explorador, por exemplo, move os itens em segundo plano depois de recebê-los: a pasta
-        // é lida de novo quando a data dela muda, por alguns segundos.
-        if let Some((until, seen)) = self.drag_out_watch {
-            let now = folder_time(self);
-            if now != seen {
-                self.reload_keep_selection();
-            }
-            self.drag_out_watch = (std::time::Instant::now() < until).then_some((until, now));
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
-        }
+        self.watch_drag_out(ctx);
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
@@ -272,7 +253,7 @@ impl GtApp {
                         shortcut!("C"),
                         shortcut!("V")
                     ),
-                    super::app::ToastKind::Warning,
+                    ToastKind::Warning,
                 );
             }
             return;
@@ -293,51 +274,87 @@ impl GtApp {
             None => egui::CursorIcon::Grabbing,
         });
         let Some(pos) = pos else { return };
-        let count = drag.paths.len();
-        let subject = if count == 1 {
-            display_name(&drag.paths[0])
-        } else {
-            tf!("{count} itens", "{count} items")
-        };
-        let text = match (kind, hover.as_deref()) {
-            (Some(kind), Some(target)) => {
-                let verb = if kind == Transfer::Copy {
-                    t!("Copiar", "Copy")
-                } else {
-                    t!("Mover", "Move")
-                };
-                let dest = display_name(target);
-                if count == 1 {
-                    tf!("{verb} para {dest}", "{verb} to {dest}")
-                } else {
-                    tf!("{verb} {subject} para {dest}", "{verb} {subject} to {dest}")
-                }
-            }
-            _ => subject,
-        };
-        let p = fluent::pal();
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Tooltip,
-            egui::Id::unique("gt-item-drag"),
-        ));
-        let galley = painter.layout_no_wrap(text, fluent::font(fluent::BODY), p.text);
-        let pad = Vec2::new(fluent::SP_S, fluent::SP_XS);
-        let mut rect = Rect::from_min_size(pos + LABEL_OFFSET, galley.size() + 2.0 * pad);
-        // Mantém a etiqueta dentro da janela.
-        let screen = ctx.content_rect();
-        rect = rect.translate(Vec2::new(
-            (screen.right() - rect.right()).min(0.0),
-            (screen.bottom() - rect.bottom()).min(0.0),
-        ));
-        painter.rect(
-            rect,
-            fluent::cr(fluent::RADIUS_CONTROL),
-            p.bg_flyout,
-            Stroke::new(1.0, p.stroke_flyout),
-            StrokeKind::Inside,
-        );
-        painter.galley(rect.min + pad, galley, p.text);
+        let destination = kind.zip(hover.as_deref());
+        paint_drag_label(ctx, pos, drag_label(&drag.paths, destination));
     }
+
+    /// Relê a pasta depois de um arrasto entregue ao sistema.
+    fn watch_drag_out(&mut self, ctx: &egui::Context) {
+        // O arrasto entregue ao sistema terminou (o botão foi solto): o outro programa pode ter
+        // movido os itens, então a lista é lida de novo.
+        let folder_time = |app: &Self| {
+            std::fs::metadata(&app.ctrl.state.active_tab().current_path)
+                .and_then(|m| m.modified())
+                .ok()
+        };
+        if self.dragged_out && !ctx.input(|i| i.pointer.primary_down()) {
+            self.dragged_out = false;
+            self.reload_keep_selection();
+            self.drag_out_watch =
+                Some((Instant::now() + Duration::from_secs(10), folder_time(self)));
+        }
+        // O Explorador, por exemplo, move os itens em segundo plano depois de recebê-los: a pasta
+        // é lida de novo quando a data dela muda, por alguns segundos.
+        if let Some((until, seen)) = self.drag_out_watch {
+            let now = folder_time(self);
+            if now != seen {
+                self.reload_keep_selection();
+            }
+            self.drag_out_watch = (Instant::now() < until).then_some((until, now));
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+}
+
+/// Texto da etiqueta: o que está sendo arrastado e, sobre um destino, o que vai acontecer.
+fn drag_label(paths: &[PathBuf], destination: Option<(Transfer, &Path)>) -> String {
+    let count = paths.len();
+    let subject = if count == 1 {
+        display_name(&paths[0])
+    } else {
+        tf!("{count} itens", "{count} items")
+    };
+    match destination {
+        Some((kind, target)) => {
+            let verb = if kind == Transfer::Copy {
+                t!("Copiar", "Copy")
+            } else {
+                t!("Mover", "Move")
+            };
+            let dest = display_name(target);
+            if count == 1 {
+                tf!("{verb} para {dest}", "{verb} to {dest}")
+            } else {
+                tf!("{verb} {subject} para {dest}", "{verb} {subject} to {dest}")
+            }
+        }
+        None => subject,
+    }
+}
+
+fn paint_drag_label(ctx: &egui::Context, pos: Pos2, text: String) {
+    let p = fluent::pal();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("gt-item-drag"),
+    ));
+    let galley = painter.layout_no_wrap(text, fluent::font(fluent::BODY), p.text);
+    let pad = Vec2::new(fluent::SP_S, fluent::SP_XS);
+    let mut rect = Rect::from_min_size(pos + LABEL_OFFSET, galley.size() + 2.0 * pad);
+    // Mantém a etiqueta dentro da janela.
+    let screen = ctx.content_rect();
+    rect = rect.translate(Vec2::new(
+        (screen.right() - rect.right()).min(0.0),
+        (screen.bottom() - rect.bottom()).min(0.0),
+    ));
+    painter.rect(
+        rect,
+        fluent::cr(fluent::RADIUS_CONTROL),
+        p.bg_flyout,
+        Stroke::new(1.0, p.stroke_flyout),
+        StrokeKind::Inside,
+    );
+    painter.galley(rect.min + pad, galley, p.text);
 }
 
 #[cfg(test)]

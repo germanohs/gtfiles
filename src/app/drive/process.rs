@@ -1,10 +1,14 @@
 //! Protocolo local do rclone. Nunca devolver logs brutos nem gravar os dados do OAuth.
-use super::*;
-use crate::platform::tools;
-use std::io::{BufRead, BufReader, Read};
-use std::process::{Command, Stdio};
+use serde::Deserialize;
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use super::{Progress, Stats};
+use crate::core::operation_progress::CancelToken;
+use crate::platform::tools;
 
 // Quando o Google exibe uma tela de erro sem chamar o endereço de retorno,
 // o processo de autorização local pode continuar esperando indefinidamente.
@@ -59,71 +63,14 @@ impl Runner<'_> {
         }
         let login = cmd.get_args().any(|arg| arg == "config_is_local=true");
         let mut child = cmd.spawn()?;
-        let started = Instant::now();
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
+        let report = self.report;
         // Drenar os dois pipes, inclusive enquanto a autorização aguarda o navegador.
         thread::scope(|scope| {
-            let output = scope.spawn(move || {
-                let mut data = Vec::new();
-                let mut stream = stdout.take(16 * 1024 * 1024 + 1);
-                stream.read_to_end(&mut data)?;
-                if stream.limit() == 0 {
-                    io::copy(&mut stream.into_inner(), &mut io::sink())?;
-                    return Err(io::Error::other(t!(
-                        "Listagem muito grande.",
-                        "Listing too large."
-                    )));
-                }
-                Ok(data)
-            });
-            let report = self.report;
-            let log = scope.spawn(move || {
-                let mut reason = None;
-                let mut last = Stats::default();
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if let Ok(event) = serde_json::from_str::<Log>(&line) {
-                        if login && let Some(url) = login_url(&event.msg) {
-                            report(Progress::LoginUrl(url.to_owned()));
-                        }
-                        if let Some(stats) = event.stats {
-                            last = stats;
-                            report(Progress::Stats(last.clone()));
-                        }
-                        if reason.is_none() || login && event.msg.contains("rate_limit_exceeded") {
-                            reason = error_hint(&event.msg, login);
-                        }
-                    }
-                }
-                (reason, last)
-            });
-            let status = loop {
-                if self.cancel.is_cancelled() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(cancelled());
-                }
-                match child.try_wait() {
-                    Ok(Some(status)) => break status,
-                    Ok(None) if login && started.elapsed() >= LOGIN_TIMEOUT => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            t!(
-                                "O Google não concluiu o login em 5 minutos. Abra o Drive pelo site ou tente conectar novamente.",
-                                "Google did not complete sign-in within 5 minutes. Open Drive on the web or try connecting again."
-                            ),
-                        ));
-                    }
-                    Ok(None) => thread::sleep(Duration::from_millis(80)),
-                    Err(err) => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(err);
-                    }
-                }
-            };
+            let output = scope.spawn(move || read_output(stdout));
+            let log = scope.spawn(move || read_log(stderr, login, report));
+            let status = self.wait(&mut child, login)?;
             let data = output.join().unwrap()?;
             let (reason, stats) = log.join().unwrap();
             if status.success() {
@@ -132,32 +79,104 @@ impl Runner<'_> {
             if allow_missing && status.code() == Some(3) {
                 return Ok((b"[]".to_vec(), stats));
             }
-            if login {
-                return Err(io::Error::other(reason.unwrap_or(t!(
-                    "O login não foi concluído. Tente conectar de novo ou use o site do Drive.",
-                    "Sign-in did not finish. Try again or use the Drive website."
-                ))));
-            }
-            let hint = reason.unwrap_or_else(|| match status.code() {
-                Some(3 | 4) => t!(
-                    "Arquivo ou pasta não encontrado.",
-                    "File or folder not found."
-                ),
-                Some(5) => t!(
-                    "Erro temporário. Confira a rede e tente novamente.",
-                    "Temporary error. Check the network and retry."
-                ),
-                Some(1) => t!(
-                    "Atualize o rclone e tente novamente.",
-                    "Update rclone and try again."
-                ),
-                _ => t!(
-                    "Confira a conexão, as permissões e o espaço disponível.",
-                    "Check the connection, permissions and available space."
-                ),
-            });
-            Err(io::Error::other(hint))
+            Err(io::Error::other(
+                reason.unwrap_or_else(|| exit_hint(status, login)),
+            ))
         })
+    }
+
+    /// Espera o processo. Um cancelamento, um login abandonado ou uma falha na consulta o encerra.
+    fn wait(&self, child: &mut Child, login: bool) -> io::Result<ExitStatus> {
+        let started = Instant::now();
+        let err = loop {
+            if self.cancel.is_cancelled() {
+                break cancelled();
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => return Ok(status),
+                Ok(None) if login && started.elapsed() >= LOGIN_TIMEOUT => {
+                    break io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        t!(
+                            "O Google não concluiu o login em 5 minutos. Abra o Drive pelo site ou tente conectar novamente.",
+                            "Google did not complete sign-in within 5 minutes. Open Drive on the web or try connecting again."
+                        ),
+                    );
+                }
+                Ok(None) => thread::sleep(Duration::from_millis(80)),
+                Err(err) => break err,
+            }
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(err)
+    }
+}
+
+fn read_output(stdout: impl Read) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut stream = stdout.take(16 * 1024 * 1024 + 1);
+    stream.read_to_end(&mut data)?;
+    if stream.limit() == 0 {
+        io::copy(&mut stream.into_inner(), &mut io::sink())?;
+        return Err(io::Error::other(t!(
+            "Listagem muito grande.",
+            "Listing too large."
+        )));
+    }
+    Ok(data)
+}
+
+/// Repassa o andamento e devolve a causa conhecida de uma falha com os últimos números.
+fn read_log(
+    stderr: impl Read,
+    login: bool,
+    report: &(dyn Fn(Progress) + Sync),
+) -> (Option<&'static str>, Stats) {
+    let mut reason = None;
+    let mut last = Stats::default();
+    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        if let Ok(event) = serde_json::from_str::<Log>(&line) {
+            if login && let Some(url) = login_url(&event.msg) {
+                report(Progress::LoginUrl(url.to_owned()));
+            }
+            if let Some(stats) = event.stats {
+                last = stats;
+                report(Progress::Stats(last.clone()));
+            }
+            if reason.is_none() || login && event.msg.contains("rate_limit_exceeded") {
+                reason = error_hint(&event.msg, login);
+            }
+        }
+    }
+    (reason, last)
+}
+
+/// O que dizer quando os logs não trazem uma causa conhecida.
+fn exit_hint(status: ExitStatus, login: bool) -> &'static str {
+    if login {
+        return t!(
+            "O login não foi concluído. Tente conectar de novo ou use o site do Drive.",
+            "Sign-in did not finish. Try again or use the Drive website."
+        );
+    }
+    match status.code() {
+        Some(3 | 4) => t!(
+            "Arquivo ou pasta não encontrado.",
+            "File or folder not found."
+        ),
+        Some(5) => t!(
+            "Erro temporário. Confira a rede e tente novamente.",
+            "Temporary error. Check the network and retry."
+        ),
+        Some(1) => t!(
+            "Atualize o rclone e tente novamente.",
+            "Update rclone and try again."
+        ),
+        _ => t!(
+            "Confira a conexão, as permissões e o espaço disponível.",
+            "Check the connection, permissions and available space."
+        ),
     }
 }
 

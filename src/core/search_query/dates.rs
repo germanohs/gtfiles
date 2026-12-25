@@ -1,6 +1,9 @@
-use super::SearchQueryError;
+//! Filtro por data, em dias do calendário local.
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
-use std::{cell::LazyCell, time::SystemTime};
+use std::cell::LazyCell;
+use std::time::SystemTime;
+
+use super::SearchQueryError;
 
 /// Optional inclusive local calendar day bounds (`De` ..= `Até`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -42,16 +45,6 @@ impl DateRange {
             return false;
         }
         true
-    }
-
-    pub fn matches_system_time(&self, st: Option<SystemTime>) -> bool {
-        if !self.has_criteria() {
-            return true;
-        }
-        match st.and_then(|t| Timestamp::try_from(t).ok()) {
-            Some(ts) => self.matches_date(TimeZone::system().to_datetime(ts).date()),
-            None => false,
-        }
     }
 }
 

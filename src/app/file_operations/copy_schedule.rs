@@ -1,10 +1,11 @@
 //! A ordem de execução é separada do inventário usado para validar e mover os arquivos.
-use super::PlannedFile;
 use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use super::PlannedFile;
 
 // Trabalho aproximado para abrir, criar e finalizar um arquivo, inclusive se vazio.
 const PER_FILE: u64 = 32 << 10;
@@ -15,7 +16,6 @@ pub(super) struct CopySchedule<'a> {
     pub files: Vec<&'a PlannedFile>,
     pub workers: usize,
     pub batch: usize,
-    local_btrfs: bool,
     #[cfg(target_os = "linux")]
     pub prefer_performance: bool,
     #[cfg(target_os = "linux")]
@@ -39,7 +39,6 @@ impl<'a> CopySchedule<'a> {
             files: files.iter().collect(),
             workers: workers.max(1).min(files.len()),
             batch: 1,
-            local_btrfs,
             #[cfg(target_os = "linux")]
             prefer_performance: local_btrfs && files.len() >= 4096,
             #[cfg(target_os = "linux")]
@@ -53,7 +52,7 @@ impl<'a> CopySchedule<'a> {
             return queue;
         }
 
-        let one_folder = !queue.local_btrfs && {
+        let one_folder = !local_btrfs && {
             let first = parent(&files[0]);
             files.iter().all(|f| parent(f) == first)
         };
@@ -61,7 +60,7 @@ impl<'a> CopySchedule<'a> {
         // Se todos são locais, o tamanho ainda importa quando o Btrfs recusa
         // a clonagem (por exemplo, um destino com chattr +C).
         let transfer = |file: &PlannedFile| {
-            if !queue.local_btrfs && btrfs_dev == Some(file.snapshot.dev) {
+            if !local_btrfs && btrfs_dev == Some(file.snapshot.dev) {
                 0
             } else {
                 file.snapshot.len
@@ -74,33 +73,10 @@ impl<'a> CopySchedule<'a> {
                 (total + u128::from(len), max.max(len))
             });
         #[cfg(target_os = "linux")]
-        if !queue.local_btrfs {
-            let cpus = crate::core::parallel::available_threads();
-            let limit = local_workers(files, queue.workers, one_folder, cpus);
-            // Evita consultar a topologia para cópias curtas. Os bytes vêm do
-            // inventário, sem reabrir arquivos para calcular o limiar.
-            let large_transfer = bytes >= 32 << 20;
-            let btrfs = btrfs_dev.is_some();
-            let small_files = many_small_files(files.len(), largest, limit, btrfs);
-            if (limit < queue.workers || large_transfer || small_files)
-                && let Some(dest) = local_destination(files)
-            {
-                queue.prefer_performance = large_transfer && limit > 1;
-                queue.workers = limit;
-                if limit == 1 {
-                    return queue;
-                }
-                if small_files
-                    && crate::platform::fs_ops::between_local_volumes(
-                        &files[0].source,
-                        files[0].snapshot.dev,
-                        dest,
-                    )
-                {
-                    queue.schedule_small_files(btrfs);
-                    return queue;
-                }
-            }
+        if !local_btrfs
+            && queue.tune_for_local_disk(files, btrfs_dev.is_some(), one_folder, bytes, largest)
+        {
+            return queue;
         }
         let cutoff = priority_cutoff(bytes, files.len(), queue.workers);
         if btrfs_dev.is_none() && !one_folder {
@@ -114,6 +90,47 @@ impl<'a> CopySchedule<'a> {
             });
         }
         queue
+    }
+
+    /// Em discos locais, limita os executores e agrupa os arquivos pequenos.
+    /// `true` quando a fila já está pronta e não deve ser reordenada.
+    #[cfg(target_os = "linux")]
+    fn tune_for_local_disk(
+        &mut self,
+        files: &[PlannedFile],
+        btrfs: bool,
+        one_folder: bool,
+        bytes: u128,
+        largest: u64,
+    ) -> bool {
+        let cpus = crate::core::parallel::available_threads();
+        let limit = local_workers(files, self.workers, one_folder, cpus);
+        // Evita consultar a topologia para cópias curtas. Os bytes vêm do
+        // inventário, sem reabrir arquivos para calcular o limiar.
+        let large_transfer = bytes >= 32 << 20;
+        let small_files = many_small_files(files.len(), largest, limit, btrfs);
+        if limit >= self.workers && !large_transfer && !small_files {
+            return false;
+        }
+        let Some(dest) = local_destination(files) else {
+            return false;
+        };
+        self.prefer_performance = large_transfer && limit > 1;
+        self.workers = limit;
+        if limit == 1 {
+            return true;
+        }
+        let first = &files[0];
+        let group = small_files
+            && crate::platform::fs_ops::between_local_volumes(
+                &first.source,
+                first.snapshot.dev,
+                dest,
+            );
+        if group {
+            self.schedule_small_files(btrfs);
+        }
+        group
     }
 
     #[cfg(target_os = "linux")]
@@ -416,7 +433,6 @@ mod tests {
     fn a_btrfs_selection_may_include_other_volumes() {
         let mut files = vec![file("a/local", 1, 64 << 20); 12];
         let local = CopySchedule::new(&files, 32, Some(1));
-        assert!(local.local_btrfs);
         assert_eq!(local.workers, 4);
         assert!(
             local
@@ -428,7 +444,6 @@ mod tests {
 
         files.push(file("b/foreign", 2, 8 << 20));
         let mixed = CopySchedule::new(&files, 32, Some(1));
-        assert!(!mixed.local_btrfs);
         assert_eq!(mixed.workers, 8);
         assert_eq!(mixed.files[0].snapshot.dev, 2);
         assert_eq!(CopySchedule::new(&files, 2, Some(1)).workers, 2);
@@ -442,7 +457,6 @@ mod tests {
             file("b/medium", 1, 8 << 20),
         ];
         let queue = CopySchedule::new(&files, 8, Some(1));
-        assert!(queue.local_btrfs);
         assert!(std::ptr::eq(queue.files[0], &files[2]));
         assert!(std::ptr::eq(queue.files[1], &files[0]));
     }

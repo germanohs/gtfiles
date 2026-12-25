@@ -1,5 +1,8 @@
+//! Arrasto para outros programas no Wayland, na mesma conexão da janela.
 use raw_window_handle::{WaylandDisplayHandle, WaylandWindowHandle};
-use std::{fs::File, io::Write, sync::Arc};
+use std::fs::File;
+use std::io::Write;
+use std::sync::Arc;
 use wayland_backend::client::{Backend, ObjectId};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
@@ -30,9 +33,10 @@ struct State {
 
 impl Drag {
     pub(super) fn new(display: WaylandDisplayHandle, window: WaylandWindowHandle) -> Option<Self> {
-        // O eframe mantém a janela e o display vivos durante a execução do App.
+        // SAFETY: o eframe mantém a janela e o display vivos durante a execução do App.
         // Usamos a conexão em modo convidado e uma fila própria. Só o winit lê o socket.
         let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
+        // SAFETY: a superfície é deste mesmo display e vive tanto quanto a janela.
         let id =
             unsafe { ObjectId::from_ptr(WlSurface::interface(), window.surface.as_ptr().cast()) }
                 .ok()?;
@@ -90,6 +94,7 @@ impl Drag {
         true
     }
 }
+
 impl State {
     fn finish(&mut self) {
         if let Some((device, source)) = self.active.take() {
@@ -98,6 +103,7 @@ impl State {
         }
     }
 }
+
 impl Drop for Drag {
     fn drop(&mut self) {
         self.state.finish();
@@ -108,8 +114,10 @@ impl Drop for Drag {
         let _ = self.conn.flush();
     }
 }
+
 delegate_noop!(State: ignore manager::WlDataDeviceManager);
 delegate_noop!(State: ignore offer::WlDataOffer);
+
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(
         _: &mut Self,
@@ -121,6 +129,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     ) {
     }
 }
+
 impl Dispatch<seat::WlSeat, ()> for State {
     fn event(
         state: &mut Self,
@@ -145,6 +154,7 @@ impl Dispatch<seat::WlSeat, ()> for State {
         }
     }
 }
+
 impl Dispatch<pointer::WlPointer, ()> for State {
     fn event(
         state: &mut Self,
@@ -167,6 +177,7 @@ impl Dispatch<pointer::WlPointer, ()> for State {
         }
     }
 }
+
 impl Dispatch<device::WlDataDevice, ()> for State {
     event_created_child!(State,device::WlDataDevice,[device::EVT_DATA_OFFER_OPCODE => (offer::WlDataOffer,())]);
     fn event(
@@ -183,6 +194,7 @@ impl Dispatch<device::WlDataDevice, ()> for State {
         }
     }
 }
+
 impl Dispatch<source::WlDataSource, Arc<[u8]>> for State {
     fn event(
         state: &mut Self,

@@ -1,17 +1,23 @@
 //! Canal de eventos e inicialização do controlador da interface.
+mod archive;
+#[cfg(feature = "gui")]
 mod entry;
 mod events;
+mod export;
+mod listing;
 mod navigation;
 mod operations;
 mod sidebar;
-use crate::app::settings_store::{SettingsWriter, save_with_path};
-use crate::app::state::{AppState, UiEvent};
-#[cfg(feature = "gui")]
-pub(crate) use entry::EntryEdit;
-pub use events::EventOutcome;
-use navigation::PendingNavigation;
+
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
+
+#[cfg(feature = "gui")]
+pub(crate) use self::entry::EntryEdit;
+pub use self::events::EventOutcome;
+use self::navigation::PendingNavigation;
+use crate::app::settings_store::{SettingsWriter, save_with_path};
+use crate::app::state::{AppState, UiEvent};
 
 type Notifier = Arc<dyn Fn() + Send + Sync>;
 
@@ -108,10 +114,6 @@ impl ExplorerController {
         if let Ok(mut g) = self.tx.notifier.write() {
             *g = Some(Arc::new(f));
         }
-    }
-
-    pub fn sender(&self) -> EventSender {
-        self.tx.clone()
     }
 
     /// Grava as preferências numa thread própria; o resultado volta pelo canal de eventos.

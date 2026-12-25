@@ -1,18 +1,20 @@
-//! Primitivas de paralelismo do GT Files 4.
+//! Primitivas de paralelismo.
 //!
 //! * [`for_each_batched`]: distribui uma fatia entre N threads com `std::thread::scope`
 //!   (sem `Arc`/`clone` do conjunto inteiro, sem alocação por item), pegando lotes por
 //!   `fetch_add` atômico — o mesmo padrão "work-claiming" para cópia, exclusão e criação de pastas.
-//! * [`par_walk`]: varredura recursiva de diretórios em paralelo (pilha compartilhada + N threads),
+//! * `walk_roots`: varredura recursiva de diretórios em paralelo (pilha compartilhada + N threads),
 //!   usando `DirEntry::file_type()` (d_type, zero `statx`) e `DirEntry::metadata()` (`statx` relativo
 //!   ao descritor da pasta) — ideal para SSD NVMe PCIe 4.0/5.0, que só entrega todo o seu throughput
 //!   com muitas requisições de metadados simultâneas (fila profunda).
-use crate::core::operation_progress::CancelToken;
 use std::fs::{self, DirEntry, FileType};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+
+use crate::core::operation_progress::CancelToken;
 
 /// Limite superior de threads de E/S configuráveis (scanners/workers).
 pub const MAX_PARALLEL: usize = 64;
@@ -33,17 +35,21 @@ pub fn recommended_io_threads() -> usize {
 
 /// Concurrent searches and copies share the machine; user settings remain upper limits.
 static ACTIVE_JOBS: AtomicUsize = AtomicUsize::new(0);
+
 pub(crate) struct IoJob;
+
 impl IoJob {
     pub fn start() -> Self {
         ACTIVE_JOBS.fetch_add(1, Ordering::Relaxed);
         Self
     }
+
     pub fn budget(&self, requested: usize) -> usize {
         let jobs = ACTIVE_JOBS.load(Ordering::Relaxed).max(1);
         requested.clamp(1, MAX_PARALLEL).div_ceil(jobs)
     }
 }
+
 impl Drop for IoJob {
     fn drop(&mut self) {
         ACTIVE_JOBS.fetch_sub(1, Ordering::Relaxed);
@@ -119,12 +125,10 @@ pub fn for_each_batched<T, S, I, F>(
     });
 }
 
-/// Entrada entregue ao visitante de [`par_walk`].
+/// Entrada entregue ao visitante de `walk_roots`.
 pub struct WalkEntry<'a> {
     pub entry: &'a DirEntry,
     pub file_type: FileType,
-    pub depth: usize,
-    pub worker_id: usize,
 }
 
 impl WalkEntry<'_> {
@@ -168,11 +172,6 @@ impl ScanErrors {
     }
 }
 
-struct WalkQueue<T> {
-    stack: Vec<T>,
-    active: usize,
-}
-
 /// Uma única fila para todas as raízes. `enter` permite revalidar uma pasta
 /// entre a descoberta da entrada e a leitura efetiva.
 pub(crate) fn walk_roots<S: Default + Send>(
@@ -184,12 +183,11 @@ pub(crate) fn walk_roots<S: Default + Send>(
     visit: impl Fn(&WalkEntry<'_>, &mut S) -> WalkDecision + Sync,
     on_error: impl Fn(&Path, &io::Error) + Sync,
 ) -> Vec<S> {
-    let roots = roots.into_iter().map(|p| (p, 0)).collect();
     walk_jobs(
         roots,
         if recursive { threads } else { 1 },
         cancel,
-        |worker_id, state, (dir, depth), enqueue| {
+        |state, dir: PathBuf, enqueue| {
             if !enter(&dir) {
                 return;
             }
@@ -219,8 +217,6 @@ pub(crate) fn walk_roots<S: Default + Send>(
                     &WalkEntry {
                         entry: &entry,
                         file_type,
-                        depth: depth + 1,
-                        worker_id,
                     },
                     state,
                 );
@@ -229,11 +225,77 @@ pub(crate) fn walk_roots<S: Default + Send>(
                     && !file_type.is_symlink()
                     && decision == WalkDecision::Descend
                 {
-                    enqueue((entry.path(), depth + 1));
+                    enqueue(entry.path());
                 }
             }
         },
     )
+}
+
+/// As pastas à espera e quantos leitores ainda podem produzir outras.
+struct Pending<T> {
+    stack: Vec<T>,
+    active: usize,
+}
+
+struct WalkQueue<'a, T> {
+    pending: Mutex<Pending<T>>,
+    ready: Condvar,
+    cancel: &'a CancelToken,
+}
+
+impl<T> WalkQueue<'_, T> {
+    /// Entrega as pastas descobertas por um leitor aos demais.
+    fn share(&self, local: &mut Vec<T>) {
+        self.pending.lock().unwrap().stack.append(local);
+        self.ready.notify_all();
+    }
+
+    /// Encerra o trabalho atual do leitor e espera o próximo. `None`: houve cancelamento ou
+    /// ninguém mais pode produzir pastas.
+    fn next(&self, local: &mut Vec<T>, has_active: &mut bool) -> Option<T> {
+        let mut notify_all = false;
+        let next = {
+            let mut q = self.pending.lock().unwrap();
+            if std::mem::take(has_active) {
+                q.active -= 1;
+                if !local.is_empty() {
+                    q.stack.append(local);
+                    notify_all = true;
+                }
+            }
+            while !self.cancel.is_cancelled() && q.stack.is_empty() && q.active > 0 {
+                q = self
+                    .ready
+                    .wait_timeout(q, Duration::from_millis(50))
+                    .unwrap()
+                    .0;
+            }
+            if self.cancel.is_cancelled() || q.stack.is_empty() {
+                notify_all |= q.active == 0;
+                None
+            } else {
+                q.active += 1;
+                *has_active = true;
+                q.stack.pop()
+            }
+        };
+        if notify_all {
+            self.ready.notify_all();
+        }
+        next
+    }
+}
+
+/// Um leitor em pânico não pode deixar os outros esperando por ele.
+struct CancelOnPanic<'a>(&'a CancelToken);
+
+impl Drop for CancelOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.cancel();
+        }
+    }
 }
 
 /// Uma fila recursiva para leitura comum e para o inventário nativo de operações.
@@ -243,87 +305,44 @@ pub(crate) fn walk_jobs<T: Send, S: Send + Default>(
     roots: Vec<T>,
     threads: usize,
     cancel: &CancelToken,
-    visit: impl Fn(usize, &mut S, T, &mut dyn FnMut(T)) + Sync,
+    visit: impl Fn(&mut S, T, &mut dyn FnMut(T)) + Sync,
 ) -> Vec<S> {
     if roots.is_empty() || cancel.is_cancelled() {
         return Vec::new();
     }
     let threads = threads.clamp(1, MAX_PARALLEL);
-    let queue = Mutex::new(WalkQueue {
-        stack: roots,
-        active: 0,
-    });
-    let ready = Condvar::new();
+    let queue = WalkQueue {
+        pending: Mutex::new(Pending {
+            stack: roots,
+            active: 0,
+        }),
+        ready: Condvar::new(),
+        cancel,
+    };
 
-    let worker = |id| {
-        // Um leitor em pânico não pode deixar os outros esperando por ele.
-        struct CancelOnPanic<'a>(&'a CancelToken);
-        impl Drop for CancelOnPanic<'_> {
-            fn drop(&mut self) {
-                if std::thread::panicking() {
-                    self.0.cancel();
-                }
-            }
-        }
+    let worker = || {
         let _guard = CancelOnPanic(cancel);
         let mut result = S::default();
         let mut local = Vec::new();
         let mut has_active = false;
         loop {
-            let job = if has_active && !cancel.is_cancelled() && !local.is_empty() {
-                local.pop().unwrap()
+            let own = if has_active && !cancel.is_cancelled() {
+                local.pop()
             } else {
-                let mut notify_all = false;
-                let next_job = {
-                    let mut q = queue.lock().unwrap();
-                    if has_active {
-                        q.active -= 1;
-                        has_active = false;
-                        if !local.is_empty() {
-                            q.stack.append(&mut local);
-                            notify_all = true;
-                        }
-                    }
-                    while !cancel.is_cancelled() && q.stack.is_empty() && q.active > 0 {
-                        q = ready
-                            .wait_timeout(q, std::time::Duration::from_millis(50))
-                            .unwrap()
-                            .0;
-                    }
-                    if cancel.is_cancelled() || q.stack.is_empty() {
-                        if q.active == 0 {
-                            notify_all = true;
-                        }
-                        None
-                    } else {
-                        q.active += 1;
-                        has_active = true;
-                        q.stack.pop()
-                    }
-                };
-                if notify_all {
-                    ready.notify_all();
-                }
-                match next_job {
-                    Some(j) => j,
-                    None => return result,
-                }
+                None
             };
-            visit(id, &mut result, job, &mut |child| {
+            let Some(job) = own.or_else(|| queue.next(&mut local, &mut has_active)) else {
+                return result;
+            };
+            visit(&mut result, job, &mut |child| {
                 local.push(child);
                 if threads > 1 && local.len() == 16 {
-                    {
-                        queue.lock().unwrap().stack.append(&mut local);
-                    }
-                    ready.notify_all();
+                    queue.share(&mut local);
                 }
             });
             if threads > 1 && local.len() > 1 {
                 let keep = local.pop().unwrap();
-                {
-                    queue.lock().unwrap().stack.append(&mut local);
-                }
-                ready.notify_all();
+                queue.share(&mut local);
                 local.push(keep);
             }
         }
@@ -332,14 +351,13 @@ pub(crate) fn walk_jobs<T: Send, S: Send + Default>(
     std::thread::scope(|scope| {
         let handles: Vec<_> = (1..threads)
             .filter_map(|idx| {
-                let worker = &worker;
                 std::thread::Builder::new()
                     .name(format!("gt-walk-{idx}"))
-                    .spawn_scoped(scope, move || worker(idx))
+                    .spawn_scoped(scope, worker)
                     .ok()
             })
             .collect();
-        let mut results = vec![worker(0)];
+        let mut results = vec![worker()];
         for handle in handles {
             results.push(handle.join().expect("gt-walk"));
         }

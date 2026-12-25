@@ -1,4 +1,9 @@
 //! Preparação das pastas e publicação atômica dos arquivos copiados.
+use std::fs;
+use std::io;
+use std::path::Path;
+use uuid::Uuid;
+
 use super::copy_schedule::CopySchedule;
 use super::validate::{probe_destination_path, validate_destination_path};
 use super::{CopyConflictMode, FileOperationService, OperationLog, OperationPlan, PlannedFile};
@@ -12,10 +17,6 @@ use crate::platform::copier::{
 use crate::platform::fs_ops::{
     atomic_replace, is_btrfs, is_link_or_reparse, set_owner_rw_permissions, volume_id,
 };
-use std::fs;
-use std::io;
-use std::path::Path;
-use uuid::Uuid;
 
 impl FileOperationService {
     pub(super) fn execute_copy(
@@ -68,6 +69,7 @@ impl FileOperationService {
         }
         Ok(())
     }
+
     fn copy_plan(
         &self,
         plan: &OperationPlan,
@@ -76,7 +78,6 @@ impl FileOperationService {
         log: &OperationLog,
         cancel: &CancelToken,
     ) {
-        let metrics = &log.metrics;
         if plan.files.is_empty() {
             log.phase(OperationPhase::Copying);
             return;
@@ -91,7 +92,7 @@ impl FileOperationService {
         let selected = &plan.files[..plan.root_files];
         let queue = CopySchedule::new(&plan.files, budget, btrfs_dev);
         let workers = queue.workers;
-        metrics.set_copy_workers(workers);
+        log.metrics.set_copy_workers(workers);
         log.phase(OperationPhase::Copying);
         if cancel.is_cancelled() {
             return;
@@ -131,31 +132,44 @@ impl FileOperationService {
             |(copier, _affinity), file| {
                 #[cfg(target_os = "linux")]
                 queue.prefetch();
-                metrics.current_path(&file.source);
-                let mut written: u64 = 0;
-                let copy_res = copy_planned_file(file, copier, cancel, &mut |delta| {
-                    written += delta;
-                    metrics.written(delta);
-                    Ok(())
-                });
-                match copy_res {
-                    Ok(()) => {
-                        if selected.as_ptr_range().contains(&std::ptr::from_ref(*file)) {
-                            log.created.commit(&file.source);
-                        }
-                        metrics.complete_file(file.snapshot.len, false);
-                    }
-                    Err(err) => {
-                        if written > 0 {
-                            metrics.abandon(written);
-                        }
-                        if !cancel.is_cancelled() {
-                            log.record_error(&file.source, &err);
-                        }
-                    }
-                }
+                let selected = selected.as_ptr_range().contains(&std::ptr::from_ref(*file));
+                copy_and_count(file, selected, copier, log, cancel);
             },
         );
+    }
+}
+
+/// Copia um arquivo da fila e atualiza o painel e o registro do desfazer.
+fn copy_and_count(
+    file: &PlannedFile,
+    selected: bool,
+    copier: &mut NativeCopier,
+    log: &OperationLog,
+    cancel: &CancelToken,
+) {
+    let metrics = &log.metrics;
+    metrics.current_path(&file.source);
+    let mut written: u64 = 0;
+    let result = copy_planned_file(file, copier, cancel, &mut |delta| {
+        written += delta;
+        metrics.written(delta);
+        Ok(())
+    });
+    match result {
+        Ok(()) => {
+            if selected {
+                log.created.commit(&file.source);
+            }
+            metrics.complete_file(file.snapshot.len, false);
+        }
+        Err(err) => {
+            if written > 0 {
+                metrics.abandon(written);
+            }
+            if !cancel.is_cancelled() {
+                log.record_error(&file.source, &err);
+            }
+        }
     }
 }
 

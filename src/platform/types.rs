@@ -1,3 +1,4 @@
+//! Tipos comuns aos módulos de cada sistema.
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

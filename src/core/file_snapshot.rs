@@ -1,3 +1,4 @@
+//! Retrato de um arquivo no inventário, usado para notar mudanças antes de publicar ou excluir.
 use std::fs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

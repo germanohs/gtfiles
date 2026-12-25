@@ -10,12 +10,13 @@
 //!   trabalho de onde o app foi iniciado) ou uma pasta informada manualmente.
 //! * Linha de comando / ambiente têm prioridade: `--config <arquivo>` ou `GT_CONFIG=<arquivo>`.
 //! * Primeira execução: importa o antigo `settings.json` da pasta de configuração do usuário.
-use crate::core::settings::{ConfigLocation, ExplorerSettings};
-#[cfg(not(target_os = "macos"))]
-use crate::platform::fs_ops::dir_is_writable;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+
+use crate::core::settings::{ConfigLocation, ExplorerSettings};
+#[cfg(not(target_os = "macos"))]
+use crate::platform::fs_ops::dir_is_writable;
 
 fn exe_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;

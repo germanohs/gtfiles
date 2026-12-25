@@ -1,4 +1,10 @@
 //! Inventário compartilhado pela cópia, pela movimentação e pela exclusão.
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use super::created::CreatedRoots;
 use super::validate::{
     destination_snapshot, link_error, probe_destination_leaf, probe_destination_path,
     reject_symlink, same_path_error, source_metadata, special_file_error,
@@ -13,10 +19,6 @@ use crate::platform::fs_ops::{
     scan_dir,
 };
 use crate::platform::paths::name_key;
-use std::collections::BTreeMap;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct PlannedFile {
@@ -89,7 +91,7 @@ impl OperationPlan {
         destination: Option<&Path>,
         scanners: usize,
         conflict_mode: CopyConflictMode,
-        mut names: TransferNames,
+        names: TransferNames,
         log: &mut OperationLog,
         cancel: &CancelToken,
     ) -> Option<Self> {
@@ -110,6 +112,70 @@ impl OperationPlan {
             cancel,
         };
         let mut plan = Self::default();
+        let jobs = inventory.add_roots(&roots, destination, names, &mut plan)?;
+        // Neste ponto só as raízes estão no plano e na fila, antes da visita aos filhos.
+        if destination.is_some() {
+            plan.root_files = plan.files.len();
+            plan.track_roots(&jobs, &mut inventory.log.created);
+        }
+        let partial = walk_jobs(jobs, scanners, cancel, |local, job, enqueue| {
+            if let Err(err) = inventory.scan_directory(&job, local, enqueue) {
+                inventory.log.record_error(&job.source, &err);
+            }
+        });
+        if cancel.is_cancelled() {
+            return None;
+        }
+        plan.roots = roots;
+        plan.absorb(partial);
+        Some(plan)
+    }
+
+    /// Registra o que a cópia vai criar do zero, para poder desfazer.
+    fn track_roots(&self, jobs: &[ScanJob], created: &mut CreatedRoots) {
+        for file in &self.files {
+            if file.existing_target.is_none()
+                && let Some(target) = &file.target
+            {
+                created.track(file.source.clone(), target.clone(), false);
+            }
+        }
+        for job in jobs {
+            if job.target_absent
+                && let Some(target) = &job.target
+            {
+                created.track(job.source.clone(), target.clone(), true);
+            }
+        }
+    }
+
+    /// Junta os inventários parciais dos leitores.
+    fn absorb(&mut self, mut partial: Vec<Self>) {
+        // Uma pasta plana pode ter todo o inventário em um único leitor.
+        if self.files.is_empty()
+            && let Some(first) = partial.iter_mut().find(|part| !part.files.is_empty())
+        {
+            std::mem::swap(&mut self.files, &mut first.files);
+        }
+        self.files
+            .reserve(partial.iter().map(|part| part.files.len()).sum());
+        for part in partial {
+            self.files.extend(part.files);
+            self.directories.extend(part.directories);
+        }
+    }
+}
+
+impl Inventory<'_> {
+    /// Confere os itens selecionados: arquivos vão para o plano, pastas voltam como fila da varredura.
+    /// `None` quando a operação foi cancelada.
+    fn add_roots(
+        &self,
+        roots: &[PathBuf],
+        destination: Option<&Path>,
+        mut names: TransferNames,
+        plan: &mut OperationPlan,
+    ) -> Option<Vec<ScanJob>> {
         let mut jobs = Vec::new();
         // As raízes são filhas diretas do mesmo destino. Confira os ancestrais
         // uma vez, mantendo a consulta de cada nome e os erros por item.
@@ -122,81 +188,31 @@ impl OperationPlan {
             }
             _ => DestParent::Unchecked,
         };
-        for source in &roots {
-            if cancel.is_cancelled() {
+        for source in roots {
+            if self.cancel.is_cancelled() {
                 return None;
             }
-            let root = inventory.prepare_root(source, destination, &mut names);
+            let root = self.prepare_root(source, destination, &mut names);
             match root {
                 Ok((meta, target)) if meta.is_dir() => {
-                    inventory
-                        .add_directory(source.clone(), target, parent, &mut |job| jobs.push(job));
+                    self.add_directory(source.clone(), target, parent, &mut |job| jobs.push(job));
                 }
                 Ok((meta, target)) if meta.is_file() => {
-                    inventory.add_file(
+                    self.add_file(
                         source.clone(),
                         target,
                         file_snapshot_with_id(source, &meta),
                         parent,
-                        &mut plan,
+                        plan,
                     );
                 }
-                Ok(_) => inventory.log.record_error(source, &special_file_error()),
-                Err(err) => inventory.log.record_error(source, &err),
+                Ok(_) => self.log.record_error(source, &special_file_error()),
+                Err(err) => self.log.record_error(source, &err),
             }
         }
-
-        // Neste ponto só as raízes estão no plano e na fila, antes da visita aos filhos.
-        if destination.is_some() {
-            plan.root_files = plan.files.len();
-            for file in &plan.files {
-                if file.existing_target.is_none()
-                    && let Some(target) = &file.target
-                {
-                    inventory
-                        .log
-                        .created
-                        .track(file.source.clone(), target.clone(), false);
-                }
-            }
-            for job in &jobs {
-                if job.target_absent
-                    && let Some(target) = &job.target
-                {
-                    inventory
-                        .log
-                        .created
-                        .track(job.source.clone(), target.clone(), true);
-                }
-            }
-        }
-        drop(names);
-        let mut partial = walk_jobs(jobs, scanners, cancel, |_, local, job, enqueue| {
-            if let Err(err) = inventory.scan_directory(&job, local, enqueue) {
-                inventory.log.record_error(&job.source, &err);
-            }
-        });
-        if cancel.is_cancelled() {
-            return None;
-        }
-        // Uma pasta plana pode ter todo o inventário em um único leitor.
-        if plan.files.is_empty()
-            && let Some(first) = partial.iter_mut().find(|part| !part.files.is_empty())
-        {
-            std::mem::swap(&mut plan.files, &mut first.files);
-        }
-        plan.roots = roots;
-        plan.files
-            .reserve(partial.iter().map(|part| part.files.len()).sum());
-        for part in partial {
-            plan.files.extend(part.files);
-            plan.directories.extend(part.directories);
-        }
-        Some(plan)
+        Some(jobs)
     }
-}
 
-impl Inventory<'_> {
     fn prepare_root(
         &self,
         source: &Path,

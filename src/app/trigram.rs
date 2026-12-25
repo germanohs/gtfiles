@@ -1,18 +1,18 @@
 //! Optional Linux index. A segment stores file identities followed by one bitmap
 //! per hashed trigram. A lookup reads only the columns needed by the query.
 //! Collisions only add candidates. Hits always go through the normal reader.
-use crate::app::content_reader::{ResolvedEncoding, detect_encoding};
-use std::{
-    collections::HashMap,
-    fs::{self, File, Metadata, OpenOptions},
-    io::{self, Read, Seek, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+use std::collections::HashMap;
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{self, Read, Seek, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
+
+use crate::app::content_reader::{ResolvedEncoding, detect_encoding};
+use crate::platform::fs_ops::effective_uid;
 
 const BINS: usize = 8192;
 const LIMIT: usize = 150_000;
@@ -83,7 +83,7 @@ impl Index {
         let meta = dir.symlink_metadata().ok()?;
         if !meta.is_dir()
             || meta.mode() & 0o077 != 0
-            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.uid() != effective_uid()
             || dir.canonicalize().ok()?.starts_with(&root)
         {
             return None;

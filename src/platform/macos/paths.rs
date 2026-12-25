@@ -1,9 +1,9 @@
 //! Caminhos por usuário e comparação de nomes em volumes do macOS.
-use crate::core::models::Place;
-use crate::platform::paths::home_dir;
 use objc2_foundation::{NSString, NSStringCompareOptions};
 use std::ffi::{CString, OsStr, OsString};
 use std::path::{Path, PathBuf};
+
+use crate::platform::paths::home_dir;
 
 /// Impede que a operação recursiva atravesse a raiz de uma unidade montada.
 pub(crate) fn is_volume_root(path: &Path) -> bool {
@@ -32,26 +32,6 @@ pub fn settings_path() -> PathBuf {
 
 pub fn error_log_path() -> PathBuf {
     home_dir().join("Library/Logs/GTFiles/last-error.log")
-}
-
-pub fn default_places() -> Vec<Place> {
-    let home = home_dir();
-    [
-        (t!("Início", "Home"), home.clone()),
-        (t!("Mesa", "Desktop"), home.join("Desktop")),
-        (t!("Documentos", "Documents"), home.join("Documents")),
-        ("Downloads", home.join("Downloads")),
-        (
-            t!("Aplicativos", "Applications"),
-            PathBuf::from("/Applications"),
-        ),
-    ]
-    .into_iter()
-    .map(|(name, path)| Place {
-        name: name.to_owned(),
-        path,
-    })
-    .collect()
 }
 
 /// A validação do destino recusa links. Só resolvemos os três aliases conhecidos

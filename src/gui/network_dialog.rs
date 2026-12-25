@@ -1,13 +1,16 @@
 //! Diálogo de conexão, descoberta de servidores e listagem de compartilhamentos.
-
 use eframe::egui::{self, RichText};
 
 use super::app::GtApp;
 use super::background::Request;
+use super::controls::choice;
 use crate::core::network_models::{
     DiscoveredHost, NetworkBookmark, NetworkConnectRequest, NetworkProtocol, NetworkShare,
 };
-use crate::fluent::icon as I;
+use crate::fluent::{icon as I, *};
+
+const FIELD_W: f32 = 340.0;
+const PORT_W: f32 = 96.0;
 
 pub struct NetworkForm {
     pub name: String,
@@ -143,14 +146,269 @@ impl NetworkForm {
             prefer_kernel_cifs: request.prefer_kernel_cifs,
         }
     }
+
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        self.server_fields(ui);
+        self.credential_fields(ui);
+        checkbox(
+            ui,
+            &mut self.save,
+            t!(
+                "Salvar atalho na barra lateral",
+                "Save shortcut in the sidebar"
+            ),
+        );
+        if self.save {
+            text_box(
+                ui,
+                &mut self.name,
+                t!("Nome do atalho", "Shortcut name"),
+                FIELD_W,
+            );
+        }
+        if let Some(e) = &self.error {
+            ui.label(RichText::new(e).color(pal().critical));
+        }
+        if cfg!(target_os = "macos") {
+            ui.label(caption(t!(
+                "O macOS pedirá a senha se necessário. Para outros protocolos, use o Finder.",
+                "macOS will ask for a password if needed. Use Finder for other protocols."
+            )));
+            return;
+        }
+        divider(ui);
+        self.discovery.poll();
+        self.shares.poll();
+        self.discovery_buttons(ui);
+        self.host_list(ui);
+        self.share_list(ui);
+        ui.label(caption(t!(
+            "Usa KIO-FUSE, GVFS, CIFS/NFS do kernel ou sshfs — o melhor disponível.",
+            "Uses KIO-FUSE, GVFS, kernel CIFS/NFS or sshfs — the best available."
+        )));
+    }
+
+    fn server_fields(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.vertical(|ui| {
+                ui.label(body(t!("Protocolo", "Protocol")));
+                if cfg!(target_os = "macos") {
+                    ui.label(body(self.protocol.label()));
+                } else {
+                    let options: Vec<_> = NetworkProtocol::ALL
+                        .iter()
+                        .map(|&p| (p, p.label()))
+                        .collect();
+                    choice(ui, "proto", &mut self.protocol, &options, 240.0);
+                }
+            });
+            ui.vertical(|ui| {
+                ui.label(body(t!("Porta", "Port")));
+                text_box(ui, &mut self.port, t!("padrão", "default"), PORT_W);
+            });
+        });
+        ui.label(body(t!("Servidor", "Server")));
+        let host_hint = if cfg!(target_os = "macos") {
+            t!("Nome ou IP do servidor", "Server name or IP address")
+        } else {
+            t!(
+                "Nome, IP ou smb://servidor/pasta",
+                "Name, IP or smb://server/folder"
+            )
+        };
+        text_box(ui, &mut self.host, host_hint, FIELD_W);
+        ui.label(body(if self.protocol == NetworkProtocol::Smb {
+            t!("Compartilhamento", "Share")
+        } else {
+            t!("Caminho", "Path")
+        }));
+        text_box(
+            ui,
+            &mut self.share,
+            if self.protocol == NetworkProtocol::Smb {
+                t!("ex.: Publico", "e.g. Public")
+            } else {
+                t!("ex.: /home/usuario", "e.g. /home/user")
+            },
+            FIELD_W,
+        );
+    }
+
+    fn credential_fields(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.vertical(|ui| {
+                ui.label(body(t!("Usuário", "Username")));
+                text_box(ui, &mut self.user, t!("Opcional", "Optional"), 200.0);
+            });
+            #[cfg(not(target_os = "macos"))]
+            ui.vertical(|ui| {
+                ui.label(body(t!("Senha", "Password")));
+                text_field(
+                    ui,
+                    egui::TextEdit::singleline(&mut self.password)
+                        .password(true)
+                        .hint_text(t!("Não é salva em disco", "Not saved to disk"))
+                        .desired_width(200.0),
+                );
+            });
+        });
+        if self.protocol == NetworkProtocol::Smb {
+            ui.label(body(t!("Domínio", "Domain")));
+            text_box(
+                ui,
+                &mut self.domain,
+                t!("Opcional (ex.: WORKGROUP)", "Optional (e.g. WORKGROUP)"),
+                FIELD_W,
+            );
+            #[cfg(target_os = "linux")]
+            checkbox(
+                ui,
+                &mut self.kernel_cifs,
+                t!(
+                    "Preferir a montagem CIFS do kernel (mais rápida)",
+                    "Prefer the kernel CIFS mount (faster)"
+                ),
+            );
+        }
+    }
+
+    fn discovery_buttons(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if enabled_if(ui, !self.discovery.pending(), |ui| {
+                button(
+                    ui,
+                    BtnKind::Standard,
+                    Some(I::GLOBE),
+                    t!("Descobrir na rede local", "Discover on the local network"),
+                )
+            })
+            .clicked()
+            {
+                self.discovery = Request::start(ui.ctx(), || {
+                    Ok(crate::platform::network::discover_network_hosts())
+                });
+            }
+            if self.protocol == NetworkProtocol::Smb
+                && enabled_if(
+                    ui,
+                    !self.shares.pending() && !self.host.trim().is_empty(),
+                    |ui| {
+                        button(
+                            ui,
+                            BtnKind::Standard,
+                            Some(I::FOLDER_OPEN),
+                            t!("Listar compartilhamentos", "List shares"),
+                        )
+                    },
+                )
+                .clicked()
+            {
+                let host = self.host.clone();
+                let user = Self::opt(&self.user);
+                let password = (!self.password.is_empty()).then(|| self.password.clone());
+                let domain = Self::opt(&self.domain);
+                self.shares = Request::start(ui.ctx(), move || {
+                    crate::platform::network::list_smb_shares(
+                        &host,
+                        user.as_deref(),
+                        password.as_deref(),
+                        domain.as_deref(),
+                    )
+                });
+            }
+            if self.discovery.pending() || self.shares.pending() {
+                progress_ring(ui, None, 20.0);
+            }
+        });
+    }
+
+    /// Computadores encontrados: o clique preenche o servidor e o protocolo.
+    fn host_list(&mut self, ui: &mut egui::Ui) {
+        let mut picked_host = None;
+        if let Request::Done(Err(error)) = &self.discovery {
+            ui.label(RichText::new(error).color(pal().critical));
+        }
+        if let Request::Done(Ok(hosts)) = &self.discovery {
+            if hosts.is_empty() {
+                ui.label(caption(t!(
+                    "Nenhum computador encontrado (avahi-browse / nmblookup).",
+                    "No computers found (avahi-browse / nmblookup)."
+                )));
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("hosts")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for h in hosts {
+                        let protos = h
+                            .protocols
+                            .iter()
+                            .map(|p| p.short_badge())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        if list_item(
+                            ui,
+                            false,
+                            Some(I::COMPUTER_TOWER),
+                            &format!("{}   {}   {}", h.display_name, h.address, protos),
+                        )
+                        .clicked()
+                        {
+                            let host = if h.hostname.is_empty() {
+                                h.address.clone()
+                            } else {
+                                h.hostname.clone()
+                            };
+                            picked_host = Some((host, h.protocols.first().copied()));
+                        }
+                    }
+                });
+        }
+        if let Some((host, proto)) = picked_host {
+            self.host = host;
+            if let Some(pr) = proto {
+                self.protocol = pr;
+            }
+        }
+    }
+
+    fn share_list(&mut self, ui: &mut egui::Ui) {
+        let mut picked_share: Option<String> = None;
+        if let Request::Done(res) = &self.shares {
+            match res {
+                Ok(list) => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("shares")
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for s in list {
+                                if list_item(
+                                    ui,
+                                    false,
+                                    Some(I::SHARE_NETWORK),
+                                    &format!("{}   {}", s.name, s.comment),
+                                )
+                                .clicked()
+                                {
+                                    picked_share = Some(s.name.clone());
+                                }
+                            }
+                        });
+                }
+                Err(e) => {
+                    ui.label(RichText::new(e).color(pal().critical));
+                }
+            }
+        }
+        if let Some(share) = picked_share {
+            self.share = share;
+        }
+    }
 }
 
 impl GtApp {
     /// "Conectar a servidor" como ContentDialog do WinUI 3.
     pub(super) fn network_window(&mut self, ctx: &egui::Context) {
-        use crate::fluent::{self as fl, *};
-        const FIELD_W: f32 = 340.0;
-        const PORT_W: f32 = 96.0;
         let Some(f) = self.network.as_mut() else {
             return;
         };
@@ -161,239 +419,7 @@ impl GtApp {
             None,
             t!("Cancelar", "Cancel"),
             DialogResult::Primary,
-            |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(body(t!("Protocolo", "Protocol")));
-                        if cfg!(target_os = "macos") {
-                            ui.label(body(f.protocol.label()));
-                        } else {
-                            let labels: Vec<&str> =
-                                NetworkProtocol::ALL.iter().map(|p| p.label()).collect();
-                            let mut i = NetworkProtocol::ALL
-                                .iter()
-                                .position(|p| *p == f.protocol)
-                                .unwrap_or(0);
-                            if combo_box(ui, "proto", &mut i, &labels, 240.0) {
-                                f.protocol = NetworkProtocol::ALL[i];
-                            }
-                        }
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(body(t!("Porta", "Port")));
-                        text_box(ui, &mut f.port, t!("padrão", "default"), PORT_W);
-                    });
-                });
-                ui.label(body(t!("Servidor", "Server")));
-                let host_hint = if cfg!(target_os = "macos") {
-                    t!("Nome ou IP do servidor", "Server name or IP address")
-                } else {
-                    t!(
-                        "Nome, IP ou smb://servidor/pasta",
-                        "Name, IP or smb://server/folder"
-                    )
-                };
-                text_box(ui, &mut f.host, host_hint, FIELD_W);
-                ui.label(body(if f.protocol == NetworkProtocol::Smb {
-                    t!("Compartilhamento", "Share")
-                } else {
-                    t!("Caminho", "Path")
-                }));
-                text_box(
-                    ui,
-                    &mut f.share,
-                    if f.protocol == NetworkProtocol::Smb {
-                        t!("ex.: Publico", "e.g. Public")
-                    } else {
-                        t!("ex.: /home/usuario", "e.g. /home/user")
-                    },
-                    FIELD_W,
-                );
-                ui.horizontal_wrapped(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(body(t!("Usuário", "Username")));
-                        text_box(ui, &mut f.user, t!("Opcional", "Optional"), 200.0);
-                    });
-                    #[cfg(not(target_os = "macos"))]
-                    ui.vertical(|ui| {
-                        ui.label(body(t!("Senha", "Password")));
-                        text_field(
-                            ui,
-                            egui::TextEdit::singleline(&mut f.password)
-                                .password(true)
-                                .hint_text(t!("Não é salva em disco", "Not saved to disk"))
-                                .desired_width(200.0),
-                        );
-                    });
-                });
-                if f.protocol == NetworkProtocol::Smb {
-                    ui.label(body(t!("Domínio", "Domain")));
-                    text_box(
-                        ui,
-                        &mut f.domain,
-                        t!("Opcional (ex.: WORKGROUP)", "Optional (e.g. WORKGROUP)"),
-                        FIELD_W,
-                    );
-                    #[cfg(target_os = "linux")]
-                    checkbox(
-                        ui,
-                        &mut f.kernel_cifs,
-                        t!(
-                            "Preferir a montagem CIFS do kernel (mais rápida)",
-                            "Prefer the kernel CIFS mount (faster)"
-                        ),
-                    );
-                }
-                checkbox(
-                    ui,
-                    &mut f.save,
-                    t!(
-                        "Salvar atalho na barra lateral",
-                        "Save shortcut in the sidebar"
-                    ),
-                );
-                if f.save {
-                    text_box(
-                        ui,
-                        &mut f.name,
-                        t!("Nome do atalho", "Shortcut name"),
-                        FIELD_W,
-                    );
-                }
-                if let Some(e) = &f.error {
-                    ui.label(RichText::new(e).color(fl::pal().critical));
-                }
-                if cfg!(target_os = "macos") {
-                    ui.label(caption(t!("O macOS pedirá a senha se necessário. Para outros protocolos, use o Finder.", "macOS will ask for a password if needed. Use Finder for other protocols.")));
-                    return;
-                }
-                divider(ui);
-                f.discovery.poll();
-                f.shares.poll();
-                ui.horizontal_wrapped(|ui| {
-                    if enabled_if(ui, !f.discovery.pending(), |ui| {
-                        button(
-                            ui,
-                            BtnKind::Standard,
-                            Some(icon::GLOBE),
-                            t!("Descobrir na rede local", "Discover on the local network"),
-                        )
-                    })
-                    .clicked()
-                    {
-                        f.discovery = Request::start(ui.ctx(), || {
-                            Ok(crate::platform::network::discover_network_hosts())
-                        });
-                    }
-                    if f.protocol == NetworkProtocol::Smb
-                        && enabled_if(ui, !f.shares.pending() && !f.host.trim().is_empty(), |ui| {
-                            button(
-                                ui,
-                                BtnKind::Standard,
-                                Some(icon::FOLDER_OPEN),
-                                t!("Listar compartilhamentos", "List shares"),
-                            )
-                        })
-                        .clicked()
-                    {
-                        let host = f.host.clone();
-                        let user = NetworkForm::opt(&f.user);
-                        let password = (!f.password.is_empty()).then(|| f.password.clone());
-                        let domain = NetworkForm::opt(&f.domain);
-                        f.shares = Request::start(ui.ctx(), move || {
-                            crate::platform::network::list_smb_shares(
-                                &host,
-                                user.as_deref(),
-                                password.as_deref(),
-                                domain.as_deref(),
-                            )
-                        });
-                    }
-                    if f.discovery.pending() || f.shares.pending() {
-                        progress_ring(ui, None, 20.0);
-                    }
-                });
-                let mut picked_host: Option<(String, Option<NetworkProtocol>)> = None;
-                if let Request::Done(Err(error)) = &f.discovery {
-                    ui.label(RichText::new(error).color(fl::pal().critical));
-                }
-                if let Request::Done(Ok(hosts)) = &f.discovery {
-                    if hosts.is_empty() {
-                        ui.label(caption(t!(
-                            "Nenhum computador encontrado (avahi-browse / nmblookup).",
-                            "No computers found (avahi-browse / nmblookup)."
-                        )));
-                    }
-                    egui::ScrollArea::vertical()
-                        .id_salt("hosts")
-                        .max_height(120.0)
-                        .show(ui, |ui| {
-                            for h in hosts {
-                                let protos = h
-                                    .protocols
-                                    .iter()
-                                    .map(|p| p.short_badge())
-                                    .collect::<Vec<_>>()
-                                    .join(" · ");
-                                if list_item(
-                                    ui,
-                                    false,
-                                    Some(I::COMPUTER_TOWER),
-                                    &format!("{}   {}   {}", h.display_name, h.address, protos),
-                                )
-                                .clicked()
-                                {
-                                    let host = if h.hostname.is_empty() {
-                                        h.address.clone()
-                                    } else {
-                                        h.hostname.clone()
-                                    };
-                                    picked_host = Some((host, h.protocols.first().copied()));
-                                }
-                            }
-                        });
-                }
-                if let Some((host, proto)) = picked_host {
-                    f.host = host;
-                    if let Some(pr) = proto {
-                        f.protocol = pr;
-                    }
-                }
-                let mut picked_share: Option<String> = None;
-                if let Request::Done(res) = &f.shares {
-                    match res {
-                        Ok(list) => {
-                            egui::ScrollArea::vertical()
-                                .id_salt("shares")
-                                .max_height(120.0)
-                                .show(ui, |ui| {
-                                    for s in list {
-                                        if list_item(
-                                            ui,
-                                            false,
-                                            Some(I::SHARE_NETWORK),
-                                            &format!("{}   {}", s.name, s.comment),
-                                        )
-                                        .clicked()
-                                        {
-                                            picked_share = Some(s.name.clone());
-                                        }
-                                    }
-                                });
-                        }
-                        Err(e) => {
-                            ui.label(RichText::new(e).color(fl::pal().critical));
-                        }
-                    }
-                }
-                if let Some(share) = picked_share {
-                    f.share = share;
-                }
-                ui.label(caption(t!(
-                    "Usa KIO-FUSE, GVFS, CIFS/NFS do kernel ou sshfs — o melhor disponível.",
-                    "Uses KIO-FUSE, GVFS, kernel CIFS/NFS or sshfs — the best available."
-                )));
-            },
+            |ui| f.ui(ui),
         );
         match r {
             Some(DialogResult::Primary) => match f.request() {

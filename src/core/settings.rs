@@ -1,9 +1,11 @@
-use crate::core::network_models::NetworkBookmark;
+//! Preferências do usuário, com valores padrão e correção dos valores fora do limite.
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 use uuid::Uuid;
+
+use crate::core::network_models::NetworkBookmark;
 
 pub const PARALLEL_OPTIONS: &[usize] = &[1, 2, 4, 8, 12, 16, 24, 32, 48, 64];
 pub const REFRESH_INTERVAL_OPTIONS: &[u64] = &[1, 2];

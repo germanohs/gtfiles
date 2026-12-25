@@ -1,8 +1,11 @@
-use crate::core::models::format_size;
-use crate::platform::types::StorageVolume;
+//! Leitura das saídas do `lsblk`, do `udisksctl` e dos caminhos de `/proc/mounts`.
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::slice;
+
+use crate::core::models::format_size;
+use crate::platform::types::StorageVolume;
 
 const GPT_EFI_SYSTEM_PARTITION: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
 const GPT_MICROSOFT_RESERVED: &str = "e3c9e316-0b5c-4db8-817d-f92df00215ae";
@@ -76,23 +79,123 @@ where
     }
 }
 
+impl LsblkDevice {
+    fn is_removable(&self) -> bool {
+        self.rm || self.hotplug || self.tran.as_deref().is_some_and(is_removable_transport)
+    }
+
+    fn file_system(&self) -> &str {
+        self.fstype.as_deref().unwrap_or("").trim()
+    }
+
+    /// Tem arquivos do usuário: não é área de troca, parte de outro volume nem partição do sistema.
+    fn holds_files(&self) -> bool {
+        let part_type = self.parttype.as_deref().unwrap_or("");
+        !matches!(
+            self.file_system(),
+            "" | "swap" | "linux_raid_member" | "LVM2_member" | "squashfs"
+        ) && !part_type.eq_ignore_ascii_case(GPT_EFI_SYSTEM_PARTITION)
+            && !part_type.eq_ignore_ascii_case(GPT_MICROSOFT_RESERVED)
+    }
+
+    fn mounts(&self) -> impl Iterator<Item = &str> {
+        // Versões antigas do lsblk só informam o primeiro ponto de montagem.
+        let mounts = if self.mountpoints.is_empty() {
+            slice::from_ref(&self.mountpoint)
+        } else {
+            &self.mountpoints
+        };
+        mounts
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|mount| !mount.is_empty())
+    }
+
+    fn device_path(&self) -> PathBuf {
+        match self.path.as_deref() {
+            Some(path) if !path.is_empty() => path.into(),
+            _ => format!("/dev/{}", self.name).into(),
+        }
+    }
+
+    /// O rótulo do volume ou da partição, a pasta em que está montado ou o nome do dispositivo.
+    fn best_label(&self) -> &str {
+        fn filled(label: &Option<String>) -> Option<&str> {
+            label.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        }
+        filled(&self.label)
+            .or_else(|| filled(&self.partlabel).filter(|s| !is_generic_partlabel(s)))
+            .or_else(|| Path::new(self.mounts().next()?).file_name()?.to_str())
+            .unwrap_or(&self.name)
+    }
+
+    fn volume(&self, is_removable: bool, disk: Option<&str>) -> StorageVolume {
+        let device_path = self.device_path();
+        let mount_point = self.mounts().next().map(PathBuf::from);
+        let short_label = self.best_label().to_string();
+        let fs_type = self.file_system().to_string();
+        let is_encrypted = fs_type == "crypto_LUKS";
+        let size = if self.size > 0 {
+            format!(" · {}", format_size(self.size))
+        } else {
+            String::new()
+        };
+        let locked = if is_encrypted && mount_point.is_none() {
+            " (LUKS)"
+        } else {
+            ""
+        };
+        let status = match (&mount_point, is_encrypted) {
+            (Some(mp), _) => tf!("Montado em: {}", "Mounted at: {}", mp.display()),
+            (None, true) => t!(
+                "Volume criptografado (LUKS) — clique para desbloquear e montar",
+                "Encrypted volume (LUKS) — click to unlock and mount"
+            )
+            .into(),
+            (None, false) => t!(
+                "Não montado — clique para montar",
+                "Not mounted — click to mount"
+            )
+            .into(),
+        };
+        let kind = if is_removable {
+            t!("Dispositivo removível / USB", "Removable device / USB")
+        } else {
+            t!("Disco / partição local", "Local disk / partition")
+        };
+        let tooltip = tf!(
+            "{short_label}\n{kind} · {fs_type}{size}\nDispositivo: {}\n{status}",
+            "{short_label}\n{kind} · {fs_type}{size}\nDevice: {}\n{status}",
+            device_path.display()
+        );
+        StorageVolume {
+            display_name: format!("{short_label}{size}{locked}"),
+            short_label,
+            device_path: Some(device_path),
+            parent_disk: disk
+                .or(self.pkname.as_deref())
+                .filter(|disk| !disk.is_empty())
+                .map(|disk| format!("/dev/{disk}").into()),
+            mount_point,
+            fs_type,
+            size_bytes: self.size,
+            is_removable,
+            is_system_root: false,
+            is_encrypted,
+            tooltip,
+        }
+    }
+}
+
 pub fn parse_lsblk_json(raw: &str) -> Vec<StorageVolume> {
     let Ok(parsed) = serde_json::from_str::<LsblkOutput>(raw) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let mut seen_devs = HashSet::new();
+    let mut seen = HashSet::new();
     for dev in &parsed.blockdevices {
-        let disk_removable =
-            dev.rm || dev.hotplug || dev.tran.as_deref().is_some_and(is_removable_transport);
-        let disk_name = dev.name.as_str();
-        collect_lsblk_device(
-            dev,
-            disk_removable,
-            Some(disk_name),
-            &mut seen_devs,
-            &mut out,
-        );
+        collect_volumes(dev, false, Some(&dev.name), &mut seen, &mut out);
     }
     out
 }
@@ -104,177 +207,36 @@ fn is_removable_transport(tran: &str) -> bool {
     )
 }
 
-fn collect_lsblk_device(
+/// Os volumes de um dispositivo e dos que ficam dentro dele (partições, LUKS, LVM).
+fn collect_volumes(
     dev: &LsblkDevice,
     inherited_removable: bool,
-    parent_disk_name: Option<&str>,
-    seen_devs: &mut HashSet<String>,
+    parent_disk: Option<&str>,
+    seen: &mut HashSet<PathBuf>,
     out: &mut Vec<StorageVolume>,
 ) {
-    let is_removable = inherited_removable
-        || dev.rm
-        || dev.hotplug
-        || dev.tran.as_deref().is_some_and(is_removable_transport);
-    let dev_type = dev.dev_type.as_deref().unwrap_or("");
-    let current_disk = if dev_type == "disk" {
+    let kind = dev.dev_type.as_deref().unwrap_or("");
+    if matches!(kind, "loop" | "zram" | "rom") {
+        return;
+    }
+    let is_removable = inherited_removable || dev.is_removable();
+    let disk = if kind == "disk" {
         Some(dev.name.as_str())
     } else {
-        parent_disk_name
+        parent_disk
     };
-
-    if matches!(dev_type, "loop" | "zram" | "rom") {
-        return;
-    }
-
     if !dev.children.is_empty() {
-        let mut child_has_mountable = false;
-        for ch in &dev.children {
-            let before = out.len();
-            collect_lsblk_device(ch, is_removable, current_disk, seen_devs, out);
-            if out.len() > before {
-                child_has_mountable = true;
-            }
+        let before = out.len();
+        for child in &dev.children {
+            collect_volumes(child, is_removable, disk, seen, out);
         }
-        if dev_type == "disk" || child_has_mountable {
+        if kind == "disk" || out.len() > before {
             return;
         }
     }
-
-    let fstype = dev.fstype.as_deref().unwrap_or("").trim();
-    if fstype.is_empty()
-        || matches!(
-            fstype,
-            "swap" | "linux_raid_member" | "LVM2_member" | "squashfs"
-        )
-    {
-        return;
+    if dev.holds_files() && !dev.mounts().any(hidden_mount) && seen.insert(dev.device_path()) {
+        out.push(dev.volume(is_removable, disk));
     }
-
-    if let Some(pt) = dev.parttype.as_deref() {
-        let ptl = pt.to_ascii_lowercase();
-        if ptl == GPT_EFI_SYSTEM_PARTITION || ptl == GPT_MICROSOFT_RESERVED {
-            return;
-        }
-    }
-
-    let all_mounts: Vec<String> = if !dev.mountpoints.is_empty() {
-        dev.mountpoints
-            .iter()
-            .flatten()
-            .filter(|m| !m.is_empty())
-            .cloned()
-            .collect()
-    } else {
-        dev.mountpoint
-            .iter()
-            .filter(|m| !m.is_empty())
-            .cloned()
-            .collect()
-    };
-
-    if all_mounts.iter().any(|m| hidden_mount(m)) {
-        return;
-    }
-
-    let dev_path = dev
-        .path
-        .as_deref()
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/dev/{}", dev.name)));
-
-    let key = dev_path.to_string_lossy().into_owned();
-    if !seen_devs.insert(key) {
-        return;
-    }
-
-    let is_encrypted = fstype == "crypto_LUKS";
-    let mount_point = all_mounts.into_iter().next().map(PathBuf::from);
-
-    let best_label = dev
-        .label
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            dev.partlabel
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !is_generic_partlabel(s))
-        })
-        .or_else(|| {
-            mount_point
-                .as_ref()
-                .and_then(|mp| mp.file_name())
-                .and_then(|n| n.to_str())
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or(&dev.name)
-        .to_string();
-
-    let size_txt = if dev.size > 0 {
-        format_size(dev.size)
-    } else {
-        String::new()
-    };
-
-    let display_name = match (&mount_point, is_encrypted, size_txt.is_empty()) {
-        (None, true, false) => format!("{best_label} · {size_txt} (LUKS)"),
-        (None, true, true) => format!("{best_label} (LUKS)"),
-        (_, _, false) => format!("{best_label} · {size_txt}"),
-        (_, _, true) => best_label.clone(),
-    };
-
-    let parent_disk = current_disk
-        .or(dev.pkname.as_deref())
-        .filter(|p| !p.is_empty())
-        .map(|p| PathBuf::from(format!("/dev/{p}")));
-
-    let status_line = match (&mount_point, is_encrypted) {
-        (Some(mp), _) => tf!("Montado em: {}", "Mounted at: {}", mp.display()),
-        (None, true) => t!(
-            "Volume criptografado (LUKS) — clique para desbloquear e montar",
-            "Encrypted volume (LUKS) — click to unlock and mount"
-        )
-        .into(),
-        (None, false) => t!(
-            "Não montado — clique para montar",
-            "Not mounted — click to mount"
-        )
-        .into(),
-    };
-    let kind_line = if is_removable {
-        t!("Dispositivo removível / USB", "Removable device / USB")
-    } else {
-        t!("Disco / partição local", "Local disk / partition")
-    };
-    let tooltip = if size_txt.is_empty() {
-        tf!(
-            "{best_label}\n{kind_line} · {fstype}\nDispositivo: {}\n{status_line}",
-            "{best_label}\n{kind_line} · {fstype}\nDevice: {}\n{status_line}",
-            dev_path.display()
-        )
-    } else {
-        tf!(
-            "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDispositivo: {}\n{status_line}",
-            "{best_label}\n{kind_line} · {fstype} · {size_txt}\nDevice: {}\n{status_line}",
-            dev_path.display()
-        )
-    };
-
-    out.push(StorageVolume {
-        display_name,
-        short_label: best_label,
-        device_path: Some(dev_path),
-        parent_disk,
-        mount_point,
-        fs_type: fstype.to_string(),
-        size_bytes: dev.size,
-        is_removable,
-        is_system_root: false,
-        is_encrypted,
-        tooltip,
-    });
 }
 
 fn is_generic_partlabel(label: &str) -> bool {

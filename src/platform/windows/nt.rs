@@ -1,7 +1,7 @@
 //! Chamadas nativas do NT feitas a partir de um identificador já aberto: abrir, criar, renomear
 //! e apagar por nome simples dentro de uma pasta aberta, sem o Windows percorrer o caminho inteiro
 //! de novo a cada arquivo. É o equivalente de `openat`/`linkat`/`unlinkat` do Linux.
-use std::ffi::{c_void, OsStr};
+use std::ffi::{OsStr, c_void};
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -9,22 +9,20 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FileInternalInformation, FileNetworkOpenInformation, FileRenameInformation,
-    FileStatInformation, NtCreateFile, NtQueryInformationFile, NtSetInformationFile,
     FILE_INFORMATION_CLASS, FILE_INTERNAL_INFORMATION, FILE_NETWORK_OPEN_INFORMATION,
     FILE_RENAME_INFORMATION, FILE_STAT_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT,
+    FileInternalInformation, FileNetworkOpenInformation, FileRenameInformation,
+    FileStatInformation, NtCreateFile, NtQueryInformationFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    RtlNtStatusToDosError, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, UNICODE_STRING,
+    NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FileAttributeTagInfo, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
-    GetFileInformationByHandleEx, SetFileInformationByHandle, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
     FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-    FILE_DISPOSITION_FLAG_ON_CLOSE,
-    FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
-    SYNCHRONIZE,
+    FILE_DISPOSITION_FLAG_ON_CLOSE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+    FILE_DISPOSITION_INFO_EX, FileAttributeTagInfo, FileBasicInfo, FileDispositionInfo,
+    FileDispositionInfoEx, GetFileInformationByHandleEx, SYNCHRONIZE, SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -40,6 +38,7 @@ pub(crate) fn wide(name: &OsStr) -> Vec<u16> {
 }
 
 fn status_error(status: NTSTATUS) -> io::Error {
+    // SAFETY: a chamada só traduz um número.
     io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32)
 }
 
@@ -63,24 +62,36 @@ pub(crate) fn open_relative(root: &File, name: &[u16], open: &Open) -> io::Resul
     if bytes == 0 || bytes > u16::MAX as usize - 1 {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
-    let unicode = UNICODE_STRING { Length: bytes as u16, MaximumLength: bytes as u16, Buffer: name.as_ptr() as *mut u16 };
+    let unicode = UNICODE_STRING {
+        Length: bytes as u16,
+        MaximumLength: bytes as u16,
+        Buffer: name.as_ptr() as *mut u16,
+    };
     let attributes = OBJECT_ATTRIBUTES {
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
         RootDirectory: root.as_raw_handle(),
         ObjectName: &unicode,
-        Attributes: OBJ_CASE_INSENSITIVE | if open.dont_reparse { OBJ_DONT_REPARSE } else { 0 },
+        Attributes: OBJ_CASE_INSENSITIVE
+            | if open.dont_reparse {
+                OBJ_DONT_REPARSE
+            } else {
+                0
+            },
         SecurityDescriptor: null(),
         SecurityQualityOfService: null(),
     };
     let mut handle = null_mut();
-    let mut iosb: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let mut iosb = IO_STATUS_BLOCK::default();
+    // SAFETY: tudo o que os ponteiros alcançam (nome, pasta aberta, tamanho) vive até o fim da chamada.
     let status = unsafe {
         NtCreateFile(
             &mut handle,
             open.access | SYNCHRONIZE,
             &attributes,
             &mut iosb,
-            open.allocation.as_ref().map_or(null(), |size| size as *const i64),
+            open.allocation
+                .as_ref()
+                .map_or(null(), |size| size as *const i64),
             FILE_ATTRIBUTE_NORMAL,
             open.share,
             open.disposition,
@@ -92,6 +103,7 @@ pub(crate) fn open_relative(root: &File, name: &[u16], open: &Open) -> io::Resul
     if status < 0 {
         return Err(status_error(status));
     }
+    // SAFETY: o identificador acabou de ser aberto e passa a pertencer ao File.
     Ok(unsafe { File::from_raw_handle(handle) })
 }
 
@@ -105,13 +117,24 @@ pub(crate) fn rename_in_place(file: &File, leaf: &[u16]) -> io::Result<()> {
     // `u64` para o bloco nascer alinhado como a estrutura pede.
     let mut block = vec![0u64; length.div_ceil(8)];
     let info = block.as_mut_ptr() as *mut FILE_RENAME_INFORMATION;
-    let mut iosb: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let mut iosb = IO_STATUS_BLOCK::default();
+    // SAFETY: `block` é alinhado e tem lugar para a estrutura e o nome; a chamada só o lê.
     let status = unsafe {
         (*info).Anonymous.Flags = 0; // não substitui
         (*info).RootDirectory = null_mut(); // nome simples: fica na mesma pasta
         (*info).FileNameLength = bytes as u32;
-        std::ptr::copy_nonoverlapping(leaf.as_ptr() as *const u8, (info as *mut u8).add(offset), bytes);
-        NtSetInformationFile(file.as_raw_handle(), &mut iosb, info as *const c_void, length as u32, FileRenameInformation)
+        std::ptr::copy_nonoverlapping(
+            leaf.as_ptr() as *const u8,
+            (info as *mut u8).add(offset),
+            bytes,
+        );
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            &mut iosb,
+            info as *const c_void,
+            length as u32,
+            FileRenameInformation,
+        )
     };
     if status < 0 {
         return Err(status_error(status));
@@ -130,7 +153,16 @@ pub(crate) fn delete_by_handle(file: &File, ignore_read_only: bool) -> io::Resul
     }
     let info = FILE_DISPOSITION_INFO_EX { Flags: flags };
     let size = size_of::<FILE_DISPOSITION_INFO_EX>() as u32;
-    if unsafe { SetFileInformationByHandle(handle, FileDispositionInfoEx, &info as *const _ as *const c_void, size) } != 0 {
+    // SAFETY: `info` é a estrutura que esta classe espera e `size` é o tamanho dela.
+    if unsafe {
+        SetFileInformationByHandle(
+            handle,
+            FileDispositionInfoEx,
+            &info as *const _ as *const c_void,
+            size,
+        )
+    } != 0
+    {
         return Ok(());
     }
     let err = io::Error::last_os_error();
@@ -144,7 +176,16 @@ pub(crate) fn delete_by_handle(file: &File, ignore_read_only: bool) -> io::Resul
     }
     let info = FILE_DISPOSITION_INFO { DeleteFile: true };
     let size = size_of::<FILE_DISPOSITION_INFO>() as u32;
-    if unsafe { SetFileInformationByHandle(handle, FileDispositionInfo, &info as *const _ as *const c_void, size) } == 0 {
+    // SAFETY: `info` é a estrutura que esta classe espera e `size` é o tamanho dela.
+    if unsafe {
+        SetFileInformationByHandle(
+            handle,
+            FileDispositionInfo,
+            &info as *const _ as *const c_void,
+            size,
+        )
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -158,14 +199,28 @@ pub(crate) fn set_delete_on_close(file: &File, on: bool) -> io::Result<()> {
         Flags: FILE_DISPOSITION_FLAG_ON_CLOSE | if on { FILE_DISPOSITION_FLAG_DELETE } else { 0 },
     };
     let size = size_of::<FILE_DISPOSITION_INFO_EX>() as u32;
-    if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfoEx, &info as *const _ as *const c_void, size) } == 0 {
+    // SAFETY: `info` é a estrutura que esta classe espera e `size` é o tamanho dela.
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfoEx,
+            &info as *const _ as *const c_void,
+            size,
+        )
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
 /// Datas (em unidades de 100 ns desde 1601; 0 = não mexe) e atributos em uma chamada só.
-pub(crate) fn set_basic_info(file: &File, access_time: i64, write_time: i64, attributes: u32) -> io::Result<()> {
+pub(crate) fn set_basic_info(
+    file: &File,
+    access_time: i64,
+    write_time: i64,
+    attributes: u32,
+) -> io::Result<()> {
     let info = FILE_BASIC_INFO {
         CreationTime: 0,
         LastAccessTime: access_time,
@@ -174,7 +229,16 @@ pub(crate) fn set_basic_info(file: &File, access_time: i64, write_time: i64, att
         FileAttributes: attributes,
     };
     let size = size_of::<FILE_BASIC_INFO>() as u32;
-    if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileBasicInfo, &info as *const _ as *const c_void, size) } == 0 {
+    // SAFETY: `info` é a estrutura que esta classe espera e `size` é o tamanho dela.
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            &info as *const _ as *const c_void,
+            size,
+        )
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -195,18 +259,25 @@ pub(crate) struct OpenInfo {
 impl OpenInfo {
     /// Link simbólico ou junção?
     pub fn is_link(&self) -> bool {
-        self.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && self.reparse_tag & NAME_SURROGATE_BIT != 0
+        self.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            && self.reparse_tag & NAME_SURROGATE_BIT != 0
     }
 }
 
 /// Uma consulta ao identificador aberto que devolve uma estrutura de tamanho fixo.
 fn query<T: Copy>(file: &File, class: FILE_INFORMATION_CLASS) -> io::Result<T> {
-    // SAFETY: `T` é sempre uma estrutura simples do sistema, válida com todos os bytes em zero, e
-    // o sistema grava no máximo `size_of::<T>()` bytes nela.
+    // SAFETY: `T` é sempre uma estrutura simples do sistema, válida com todos os bytes em zero.
     let mut info: T = unsafe { std::mem::zeroed() };
-    let mut iosb: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let mut iosb = IO_STATUS_BLOCK::default();
+    // SAFETY: o sistema grava no máximo `size_of::<T>()` bytes em `info`.
     let status = unsafe {
-        NtQueryInformationFile(file.as_raw_handle(), &mut iosb, &mut info as *mut T as *mut c_void, size_of::<T>() as u32, class)
+        NtQueryInformationFile(
+            file.as_raw_handle(),
+            &mut iosb,
+            &mut info as *mut T as *mut c_void,
+            size_of::<T>() as u32,
+            class,
+        )
     };
     if status < 0 {
         return Err(status_error(status));
@@ -236,7 +307,16 @@ pub(crate) fn open_info(file: &File) -> io::Result<OpenInfo> {
     let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
     if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         let size = size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32;
-        if unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileAttributeTagInfo, &mut tag as *mut _ as *mut c_void, size) } == 0 {
+        // SAFETY: `tag` é a estrutura que esta classe espera e `size` é o tamanho dela.
+        if unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileAttributeTagInfo,
+                &mut tag as *mut _ as *mut c_void,
+                size,
+            )
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
     }

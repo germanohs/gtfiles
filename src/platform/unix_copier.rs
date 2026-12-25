@@ -1,6 +1,4 @@
 //! Operações por descritor usadas pelos copiadores do Linux e do macOS.
-use crate::core::file_snapshot::FileSnapshot;
-pub use crate::platform::files::cancelled_error;
 use std::ffi::{CString, OsStr};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -8,6 +6,9 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+
+use crate::core::file_snapshot::FileSnapshot;
+pub use crate::platform::files::cancelled_error;
 
 /// Opens a source regular file without following symlinks and acquires a shared `flock`.
 /// `O_NONBLOCK`: a FIFO swapped in after the scan opens at once (and is then refused by type)
@@ -38,6 +39,7 @@ pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<
             _ => err,
         })?;
     // Advisory shared lock prevents cooperative writers while allowing concurrent readers.
+    // SAFETY: `file` está aberto durante a chamada.
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
     if rc != 0 {
         let err = io::Error::last_os_error();
@@ -67,7 +69,9 @@ pub(super) fn entry_name(name: &OsStr) -> io::Result<CString> {
 /// `lstat` of `name` inside `dir`, without resolving the rest of the path again.
 pub fn stat_at(dir: &File, name: &OsStr) -> io::Result<libc::stat> {
     let c_name = entry_name(name)?;
+    // SAFETY: `stat` só tem inteiros, e zero é um valor válido.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `dir` está aberto, `c_name` termina em NUL e `st` é um buffer do tamanho certo.
     if unsafe {
         libc::fstatat(
             dir.as_raw_fd(),
@@ -142,6 +146,7 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
 /// Creates the folder `name` inside `dir` (mode 0777 minus umask, like `create_dir`).
 pub fn make_dir_at(dir: &File, name: &OsStr) -> io::Result<()> {
     let c_name = entry_name(name)?;
+    // SAFETY: `dir` está aberto e `c_name` termina em NUL.
     if unsafe { libc::mkdirat(dir.as_raw_fd(), c_name.as_ptr(), 0o777) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -165,6 +170,7 @@ pub fn set_fd_times(
             tv_nsec: mtime_nsec as libc::c_long,
         },
     ];
+    // SAFETY: `times` tem os dois registros que a chamada lê.
     let rc = unsafe { libc::futimens(fd, times.as_ptr()) };
     if rc != 0 {
         return Err(io::Error::last_os_error());

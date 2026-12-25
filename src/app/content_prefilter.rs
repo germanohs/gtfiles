@@ -5,8 +5,9 @@
 //! ASCII do termo não está nos bytes, o termo não está no texto, e o arquivo é descartado sem
 //! validar a codificação, contar linhas nem montar prévia. Quando o trecho aparece, quem decide é
 //! o motor completo.
-use crate::app::content_reader::ResolvedEncoding;
 use memchr::memmem::Finder;
+
+use crate::app::content_reader::ResolvedEncoding;
 
 /// Um prefixo do trecho já é condição necessária e mantém curta a sobreposição entre blocos.
 const MAX_PREFILTER_BYTES: usize = 64;
@@ -47,7 +48,9 @@ impl RawPrefilter {
         let unicode_folding = !match_case && !needle.is_ascii();
         let run = needle
             .as_bytes()
-            .split(|&b| !b.is_ascii() || (unicode_folding && matches!(b, b'k' | b'K' | b's' | b'S')))
+            .split(|&b| {
+                !b.is_ascii() || (unicode_folding && matches!(b, b'k' | b'K' | b's' | b'S'))
+            })
             .max_by_key(|run| run.len())?;
         let run = &run[..run.len().min(MAX_PREFILTER_BYTES)];
         if run.is_empty() {
@@ -82,7 +85,10 @@ impl RawPrefilter {
                     .ok()?,
             )
         };
-        Some(Self { kind, len: run.len() })
+        Some(Self {
+            kind,
+            len: run.len(),
+        })
     }
 
     /// Bytes do fim de um bloco que precisam ser vistos de novo junto com o bloco seguinte.
@@ -107,7 +113,7 @@ impl RawPrefilter {
             Kind::Exact(finder) => finder.find(haystack).is_some(),
             Kind::AsciiInsensitive(re) => re.is_match(haystack),
             #[cfg(target_arch = "x86_64")]
-            // Pair is only constructed after runtime feature detection.
+            // SAFETY: Pair is only constructed after runtime feature detection.
             Kind::Pair { needle, a, b } => unsafe { pair_search(haystack, needle, *a, *b) },
         }
     }
@@ -147,8 +153,9 @@ unsafe fn pair_search(h: &[u8], n: &[u8], a: usize, b: usize) -> bool {
     let second = _mm256_set1_epi8((n[b] | 32) as i8);
     let mut pos = 0;
     while count - pos >= 32 {
-        // Both offsets are within n, and all 32 complete windows fit in h.
+        // SAFETY: both offsets are within n, and all 32 complete windows fit in h.
         let x = unsafe { _mm256_loadu_si256(h.as_ptr().add(pos + a).cast()) };
+        // SAFETY: as above.
         let y = unsafe { _mm256_loadu_si256(h.as_ptr().add(pos + b).cast()) };
         let u = _mm256_cmpeq_epi8(_mm256_or_si256(x, lower), first);
         let v = _mm256_cmpeq_epi8(_mm256_or_si256(y, lower), second);
@@ -162,7 +169,8 @@ unsafe fn pair_search(h: &[u8], n: &[u8], a: usize, b: usize) -> bool {
         }
         pos += 32;
     }
-    (pos..count).any(|i| h[i + a].eq_ignore_ascii_case(&n[a]) && h[i..i + n.len()].eq_ignore_ascii_case(n))
+    (pos..count)
+        .any(|i| h[i + a].eq_ignore_ascii_case(&n[a]) && h[i..i + n.len()].eq_ignore_ascii_case(n))
 }
 
 #[cfg(test)]
@@ -170,12 +178,22 @@ mod tests {
     use super::*;
 
     fn scan(needle: &str, match_case: bool, data: &[u8]) -> RawScan {
-        RawPrefilter::new(needle, match_case).unwrap().scan(data, || true)
+        RawPrefilter::new(needle, match_case)
+            .unwrap()
+            .scan(data, || true)
     }
 
     #[test]
     fn ascii_pair_matches_reference_at_every_alignment() {
-        for word in ["xX", "0A", "a@d", "B[b", "cod-estabel", "Äbcd", "GT_files_718"] {
+        for word in [
+            "xX",
+            "0A",
+            "a@d",
+            "B[b",
+            "cod-estabel",
+            "Äbcd",
+            "GT_files_718",
+        ] {
             let filter = RawPrefilter::new(word, false).unwrap();
             let run = word.trim_start_matches('Ä').as_bytes();
             for i in 0..100 {
@@ -209,8 +227,14 @@ mod tests {
         // "notifica" serve em UTF-8 e em Latin-1, em que "ção" tem outros bytes.
         let (latin1, _, _) = encoding_rs::WINDOWS_1252.encode("uma Notificação");
         assert_eq!(scan("notificação", false, &latin1), RawScan::Hit);
-        assert_eq!(scan("notificação", false, "uma NOTIFICAÇÃO".as_bytes()), RawScan::Hit);
-        assert_eq!(scan("notificação", true, "uma Notificação".as_bytes()), RawScan::Miss);
+        assert_eq!(
+            scan("notificação", false, "uma NOTIFICAÇÃO".as_bytes()),
+            RawScan::Hit
+        );
+        assert_eq!(
+            scan("notificação", true, "uma Notificação".as_bytes()),
+            RawScan::Miss
+        );
         assert!(RawPrefilter::new("é", false).is_none());
         assert!(RawPrefilter::new("çã", true).is_none());
     }

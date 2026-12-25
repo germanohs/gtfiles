@@ -1,11 +1,15 @@
 //! Um leitor adianta blocos enquanto o executor grava em ordem. A fila de
 //! buffers livres limita a memória e freia o leitor quando o destino demora.
-use super::{CancelToken, FALLBACK_BUF_SIZE, File, cancelled_error};
-use crate::platform::linux::copy_affinity;
 use crossbeam_channel::bounded;
+use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::os::unix::fs::FileExt;
+
+use super::FALLBACK_BUF_SIZE;
+use crate::core::operation_progress::CancelToken;
+use crate::platform::files::cancelled_error;
+use crate::platform::linux::copy_affinity;
 
 const BUFFERS: usize = 3;
 const BTRFS_BLOCK: usize = 2 << 20;

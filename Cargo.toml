@@ -134,6 +134,10 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Todo `unsafe` diz por que é seguro, em um comentário `// SAFETY:`.
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
 [profile.release]
 opt-level = 3
 lto = "fat"

@@ -43,7 +43,7 @@ The Windows and Linux archives include English and Portuguese manuals. The Windo
 | Sort 100,000 items by location | 44.797 ms | 20.257 ms | 54.8% |
 | Build 199,999 result rows | 42.141 ms | 21.229 ms | 49.6% |
 
-Medians of five runs on synthetic data on Linux, without the GUI and with optimizations for the local CPU. The comparison covers commit `c23c9a3` and the changes included in 0.0.15. Listing, copying and deleting files took about the same time as before. [Method and limits in Portuguese](docs/benchmark/revisao-2026-12-18.md) · [Raw measurements](docs/benchmark/revisao-2026-12-18.csv)
+Medians of five runs on synthetic data on Linux, without the GUI and with optimizations for the local CPU. The comparison covers commit `c23c9a3` and the changes included in 0.0.15. Listing, copying and deleting files took about the same time as before. [Method and limits in Portuguese](docs/benchmark/estudos/revisao-2026-12-18.md) · [Raw measurements](docs/benchmark/estudos/revisao-2026-12-18.csv)
 
 The next three sections compare **0.0.14** with other file managers.
 
@@ -266,7 +266,7 @@ GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-The published Linux package targets generic x86-64. Local builds target the host CPU. For Windows x64 from Linux, install MinGW-w64 and run the following commands.
+The published Linux package targets generic x86-64. Local builds target the host CPU. On Linux, [`scripts/release/build.sh`](scripts/release/build.sh) builds the published Linux and Windows executables. For Windows x64 from Linux, install MinGW-w64 and run the following commands.
 
 ```bash
 rustup target add x86_64-pc-windows-gnu

@@ -1,3 +1,4 @@
+//! O que é texto pesquisável: extensões, assinaturas binárias e proporção de controles.
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,33 +29,6 @@ pub(crate) fn document_kind(ext: &str) -> Option<DocumentKind> {
         }
         _ => None,
     }
-}
-
-pub fn is_word_ext(ext: &str) -> bool {
-    document_kind(ext) == Some(DocumentKind::Word)
-}
-
-pub fn is_excel_ext(ext: &str) -> bool {
-    document_kind(ext) == Some(DocumentKind::Excel)
-}
-
-pub fn is_powerpoint_ext(ext: &str) -> bool {
-    document_kind(ext) == Some(DocumentKind::PowerPoint)
-}
-
-pub fn is_ooxml_ext(ext: &str) -> bool {
-    matches!(
-        document_kind(ext),
-        Some(DocumentKind::Word | DocumentKind::Excel | DocumentKind::PowerPoint)
-    )
-}
-
-pub fn is_pdf_ext(ext: &str) -> bool {
-    document_kind(ext) == Some(DocumentKind::Pdf)
-}
-
-pub fn is_legacy_office_ext(ext: &str) -> bool {
-    document_kind(ext) == Some(DocumentKind::LegacyOffice)
 }
 
 pub fn is_document_path(path: &Path) -> bool {

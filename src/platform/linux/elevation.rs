@@ -1,11 +1,13 @@
-use crate::core::file_snapshot::CopyConflictMode;
-use crate::core::paths::unique_path;
-use crate::platform::files::{deletion_paths, transfer_paths};
+//! Operações como root pelo `pkexec`, com argumentos conferidos antes de pedir a senha.
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+use crate::core::file_snapshot::CopyConflictMode;
+use crate::core::paths::unique_path;
+use crate::platform::files::{deletion_paths, transfer_paths};
 
 pub fn elevation_label() -> &'static str {
     "root / sudo"

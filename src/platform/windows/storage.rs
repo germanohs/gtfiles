@@ -1,6 +1,4 @@
-use crate::core::models::format_size;
-use crate::platform::types::StorageVolume;
-use crate::platform::windows::fs_ops::to_wide_null;
+//! Unidades do Windows: listagem pelas letras e ejeção segura.
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -17,137 +15,123 @@ use windows_sys::Win32::System::WindowsProgramming::{
     DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
 };
 
+use crate::core::models::format_size;
+use crate::platform::types::StorageVolume;
+use crate::platform::windows::fs_ops::to_wide_null;
+
 pub fn storage_state_signature() -> u64 {
+    // SAFETY: a chamada não recebe nada.
     unsafe { GetLogicalDrives() as u64 }
 }
 
 pub fn list_storage_volumes() -> Vec<StorageVolume> {
+    // SAFETY: a chamada não recebe nada.
     let mask = unsafe { GetLogicalDrives() };
-    let sys_drive = std::env::var("SystemDrive")
+    let system_drive = std::env::var("SystemDrive")
         .unwrap_or_else(|_| "C:".to_string())
         .to_ascii_uppercase();
-
-    let mut volumes = Vec::new();
-    for bit in 0..26u32 {
-        if (mask & (1 << bit)) == 0 {
-            continue;
-        }
-        let letter = (b'A' + bit as u8) as char;
-        let root_str = format!("{letter}:\\");
-        let wide_root = to_wide_null(OsStr::new(&root_str));
-        let drive_type = unsafe { GetDriveTypeW(wide_root.as_ptr()) };
-
-        // Mapped network drives are listed in the Network section.
-        if drive_type == DRIVE_REMOTE {
-            continue;
-        }
-
-        let mut vol_name = [0u16; 261];
-        let mut fs_name = [0u16; 64];
-        let got_info = unsafe {
-            GetVolumeInformationW(
-                wide_root.as_ptr(),
-                vol_name.as_mut_ptr(),
-                vol_name.len() as u32,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                fs_name.as_mut_ptr(),
-                fs_name.len() as u32,
-            )
-        };
-
-        let label = if got_info != 0 {
-            let len = vol_name.iter().position(|&c| c == 0).unwrap_or(0);
-            String::from_utf16_lossy(&vol_name[..len])
-                .trim()
-                .to_string()
-        } else {
-            String::new()
-        };
-        let fs_type = if got_info != 0 {
-            let len = fs_name.iter().position(|&c| c == 0).unwrap_or(0);
-            String::from_utf16_lossy(&fs_name[..len]).trim().to_string()
-        } else {
-            String::new()
-        };
-
-        let mut total_bytes = 0u64;
-        let mut free_bytes = 0u64;
-        unsafe {
-            GetDiskFreeSpaceExW(
-                wide_root.as_ptr(),
-                &mut free_bytes,
-                &mut total_bytes,
-                std::ptr::null_mut(),
-            );
-        }
-
-        let is_removable = drive_type == DRIVE_REMOVABLE || drive_type == DRIVE_CDROM;
-        let is_system_root = format!("{letter}:") == sys_drive;
-        let short_label = if label.is_empty() {
-            match drive_type {
-                DRIVE_REMOVABLE => tf!(
-                    "Unidade removível ({letter}:)",
-                    "Removable drive ({letter}:)"
-                ),
-                DRIVE_CDROM => tf!("Unidade óptica ({letter}:)", "Optical drive ({letter}:)"),
-                DRIVE_RAMDISK => format!("RAM Disk ({letter}:)"),
-                DRIVE_FIXED => tf!("Disco local ({letter}:)", "Local disk ({letter}:)"),
-                _ => tf!("Unidade ({letter}:)", "Drive ({letter}:)"),
-            }
-        } else {
-            format!("{label} ({letter}:)")
-        };
-
-        let size_txt = if total_bytes > 0 {
-            format_size(total_bytes)
-        } else {
-            String::new()
-        };
-        let display_name = if size_txt.is_empty() {
-            short_label.clone()
-        } else {
-            format!("{short_label} · {size_txt}")
-        };
-
-        let tooltip = tf!(
-            "{short_label}\nSistema de arquivos: {}\nCapacidade: {} · Livre: {}",
-            "{short_label}\nFile system: {}\nCapacity: {} · Free: {}",
-            if fs_type.is_empty() { "—" } else { &fs_type },
-            if total_bytes > 0 {
-                format_size(total_bytes)
-            } else {
-                "—".into()
-            },
-            if total_bytes > 0 {
-                format_size(free_bytes)
-            } else {
-                "—".into()
-            },
-        );
-
-        volumes.push(StorageVolume {
-            display_name,
-            short_label,
-            device_path: Some(PathBuf::from(format!("\\\\.\\{letter}:"))),
-            parent_disk: None,
-            mount_point: Some(PathBuf::from(&root_str)),
-            fs_type,
-            size_bytes: total_bytes,
-            is_removable,
-            is_system_root,
-            is_encrypted: false,
-            tooltip,
-        });
-    }
-
+    let mut volumes: Vec<_> = ('A'..='Z')
+        .enumerate()
+        .filter(|&(bit, _)| mask & (1 << bit) != 0)
+        .filter_map(|(_, letter)| drive_volume(letter, &system_drive))
+        .collect();
     volumes.sort_by(|a, b| {
         b.is_system_root
             .cmp(&a.is_system_root)
             .then_with(|| a.mount_point.cmp(&b.mount_point))
     });
     volumes
+}
+
+/// `None`: unidade de rede mapeada, que aparece na seção Rede.
+fn drive_volume(letter: char, system_drive: &str) -> Option<StorageVolume> {
+    let root = format!("{letter}:\\");
+    let wide_root = to_wide_null(OsStr::new(&root));
+    // SAFETY: `wide_root` termina em NUL.
+    let drive_type = unsafe { GetDriveTypeW(wide_root.as_ptr()) };
+    if drive_type == DRIVE_REMOTE {
+        return None;
+    }
+    let (label, fs_type) = volume_names(&wide_root);
+    let mut total_bytes = 0u64;
+    let mut free_bytes = 0u64;
+    // SAFETY: `wide_root` termina em NUL e os contadores são variáveis locais.
+    unsafe {
+        GetDiskFreeSpaceExW(
+            wide_root.as_ptr(),
+            &mut free_bytes,
+            &mut total_bytes,
+            std::ptr::null_mut(),
+        );
+    }
+
+    let short_label = if label.is_empty() {
+        match drive_type {
+            DRIVE_REMOVABLE => tf!(
+                "Unidade removível ({letter}:)",
+                "Removable drive ({letter}:)"
+            ),
+            DRIVE_CDROM => tf!("Unidade óptica ({letter}:)", "Optical drive ({letter}:)"),
+            DRIVE_RAMDISK => format!("RAM Disk ({letter}:)"),
+            DRIVE_FIXED => tf!("Disco local ({letter}:)", "Local disk ({letter}:)"),
+            _ => tf!("Unidade ({letter}:)", "Drive ({letter}:)"),
+        }
+    } else {
+        format!("{label} ({letter}:)")
+    };
+    // Um leitor vazio não informa a capacidade.
+    let size = |bytes| (total_bytes > 0).then(|| format_size(bytes));
+    let display_name = match size(total_bytes) {
+        Some(size) => format!("{short_label} · {size}"),
+        None => short_label.clone(),
+    };
+    let tooltip = tf!(
+        "{short_label}\nSistema de arquivos: {}\nCapacidade: {} · Livre: {}",
+        "{short_label}\nFile system: {}\nCapacity: {} · Free: {}",
+        if fs_type.is_empty() { "—" } else { &fs_type },
+        size(total_bytes).as_deref().unwrap_or("—"),
+        size(free_bytes).as_deref().unwrap_or("—"),
+    );
+    Some(StorageVolume {
+        display_name,
+        short_label,
+        device_path: Some(PathBuf::from(format!("\\\\.\\{letter}:"))),
+        parent_disk: None,
+        mount_point: Some(PathBuf::from(&root)),
+        fs_type,
+        size_bytes: total_bytes,
+        is_removable: matches!(drive_type, DRIVE_REMOVABLE | DRIVE_CDROM),
+        is_system_root: format!("{letter}:") == system_drive,
+        is_encrypted: false,
+        tooltip,
+    })
+}
+
+/// Rótulo e sistema de arquivos; vazios quando não há mídia ou acesso.
+fn volume_names(wide_root: &[u16]) -> (String, String) {
+    let mut label = [0u16; 261];
+    let mut fs_name = [0u16; 64];
+    // SAFETY: `wide_root` termina em NUL e os tamanhos informados são os dos buffers.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            wide_root.as_ptr(),
+            label.as_mut_ptr(),
+            label.len() as u32,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            fs_name.as_mut_ptr(),
+            fs_name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return (String::new(), String::new());
+    }
+    let text = |buffer: &[u16]| {
+        let len = buffer.iter().position(|&c| c == 0).unwrap_or(0);
+        String::from_utf16_lossy(&buffer[..len]).trim().to_string()
+    };
+    (text(&label), text(&fs_name))
 }
 
 /// Completa uma unidade antes de mostrar as propriedades: no Windows a listagem já traz tudo.
@@ -184,6 +168,7 @@ pub fn unmount_block_device(device_path: &Path) -> Result<(), String> {
 
 pub fn eject_block_device(device_path: &Path, _parent_disk: Option<&Path>) -> Result<(), String> {
     let dev_wide = to_wide_null(device_path.as_os_str());
+    // SAFETY: `dev_wide` termina em NUL.
     let handle = unsafe {
         CreateFileW(
             dev_wide.as_ptr(),
@@ -202,57 +187,36 @@ pub fn eject_block_device(device_path: &Path, _parent_disk: Option<&Path>) -> Re
             device_path.display()
         ));
     }
-    let mut bytes_returned = 0u32;
-    let locked = unsafe {
-        DeviceIoControl(
-            handle,
-            FSCTL_LOCK_VOLUME,
-            std::ptr::null(),
-            0,
-            std::ptr::null_mut(),
-            0,
-            &mut bytes_returned,
-            std::ptr::null_mut(),
-        )
-    };
-    let dismounted = if locked != 0 {
-        unsafe {
+    let control = |code| {
+        let mut returned = 0u32;
+        // SAFETY: `handle` está aberto, e estes códigos não usam buffer.
+        let ok = unsafe {
             DeviceIoControl(
                 handle,
-                FSCTL_DISMOUNT_VOLUME,
+                code,
                 std::ptr::null(),
                 0,
                 std::ptr::null_mut(),
                 0,
-                &mut bytes_returned,
+                &mut returned,
                 std::ptr::null_mut(),
             )
-        }
-    } else {
-        0
+        };
+        ok != 0
     };
-    let ejected = if dismounted != 0 {
-        unsafe {
-            DeviceIoControl(
-                handle,
-                IOCTL_STORAGE_EJECT_MEDIA,
-                std::ptr::null(),
-                0,
-                std::ptr::null_mut(),
-                0,
-                &mut bytes_returned,
-                std::ptr::null_mut(),
-            )
-        }
-    } else {
-        0
-    };
+    // Cada passo depende do anterior; nem toda unidade tem mídia para ejetar.
+    let locked = control(FSCTL_LOCK_VOLUME);
+    let dismounted = locked && control(FSCTL_DISMOUNT_VOLUME);
+    if dismounted {
+        control(IOCTL_STORAGE_EJECT_MEDIA);
+    }
+    // SAFETY: `handle` foi aberto aqui e é fechado uma vez só.
     unsafe { CloseHandle(handle) };
 
-    if locked == 0 {
+    if !locked {
         return Err(t!("A unidade está em uso por outro processo. Feche os arquivos abertos e tente novamente.", "The drive is in use by another process. Close the open files and try again.").to_string());
     }
-    if dismounted == 0 && ejected == 0 {
+    if !dismounted {
         return Err(t!(
             "Não foi possível ejetar a unidade com segurança.",
             "Could not eject the drive safely."

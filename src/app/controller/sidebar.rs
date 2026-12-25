@@ -1,10 +1,13 @@
+//! Favoritos, unidades, rede e árvore de pastas do painel lateral.
+use std::path::{Path, PathBuf};
+use std::thread;
+
 use super::ExplorerController;
+use crate::app::directory::read_children;
 use crate::app::state::UiEvent;
 use crate::core::models::{Place, folder_display_name, sort_places_ci};
 use crate::core::network_models::{MountedNetworkShare, NetworkBookmark, NetworkConnectRequest};
 use crate::platform::{network, storage};
-use std::path::{Path, PathBuf};
-use std::thread;
 
 fn fetch_sidebar_data() -> (
     Vec<crate::platform::StorageVolume>,
@@ -124,24 +127,15 @@ impl ExplorerController {
 
     pub fn load_tree_children(&self, node_id: u64, path: PathBuf) {
         let show_hidden = self.state.show_hidden;
-        let failed = move |err: std::io::Error| UiEvent::TreeChildrenLoaded {
-            node_id,
-            children: Vec::new(),
-            error: Some(err.to_string()),
-        };
-        if let Err(err) = self.tx.spawn("gt-tree-load", move |_| {
-            Some(
-                match crate::app::directory::read_children(&path, show_hidden) {
-                    Ok(children) => UiEvent::TreeChildrenLoaded {
-                        node_id,
-                        children,
-                        error: None,
-                    },
-                    Err(err) => failed(err),
-                },
-            )
-        }) {
-            let _ = self.tx.send(failed(err));
+        // Uma pasta que não abre aparece sem subpastas; o erro é mostrado ao entrar nela.
+        let loaded = move |children| UiEvent::TreeChildrenLoaded { node_id, children };
+        let started = self.tx.spawn("gt-tree-load", move |_| {
+            Some(loaded(
+                read_children(&path, show_hidden).unwrap_or_default(),
+            ))
+        });
+        if started.is_err() {
+            let _ = self.tx.send(loaded(Vec::new()));
         }
     }
 

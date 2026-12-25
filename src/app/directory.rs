@@ -1,13 +1,13 @@
 //! Listagem de pastas, prévias limitadas e monitoramento das alterações.
 //! A leitura atual do disco sempre substitui a prévia em cache.
-use super::state::TreeNodeData;
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
 use crate::core::models::{ExplorerItem, compare_ci};
 use crate::core::operation_progress::CancelToken;
-use std::{
-    collections::VecDeque,
-    path::{Path, PathBuf},
-};
-use std::{fs, sync::Arc, time::Instant};
 
 #[derive(Default)]
 pub struct Cache(VecDeque<(PathBuf, bool, Arc<Vec<ExplorerItem>>)>);
@@ -149,7 +149,10 @@ pub(super) fn read_directory(
 
 /// A árvore lateral só precisa dos diretórios reais. Evite alocar o nome e o
 /// caminho de cada arquivo ao expandir uma pasta grande.
-pub(super) fn read_children(path: &Path, show_hidden: bool) -> std::io::Result<Vec<TreeNodeData>> {
+pub(super) fn read_children(
+    path: &Path,
+    show_hidden: bool,
+) -> std::io::Result<Vec<(String, PathBuf)>> {
     let mut dirs = Vec::new();
     for entry in fs::read_dir(path)?.flatten() {
         if entry
@@ -165,20 +168,5 @@ pub(super) fn read_children(path: &Path, show_hidden: bool) -> std::io::Result<V
         }
     }
     dirs.sort_by(|a, b| compare_ci(&a.0, &b.0));
-    Ok(dirs
-        .into_iter()
-        .map(|(name, path)| TreeNodeData {
-            id: 0,
-            tooltip: path.to_string_lossy().into_owned(),
-            path: Some(path),
-            name,
-            loaded: false,
-            is_placeholder: false,
-            device_path: None,
-            parent_disk: None,
-            is_removable: false,
-            is_encrypted: false,
-            is_system_root: false,
-        })
-        .collect())
+    Ok(dirs)
 }

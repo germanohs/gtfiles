@@ -1,6 +1,8 @@
-use crate::core::search_query::{SearchQueryError, has_word_boundaries};
+//! Filtro de nomes com curingas e comparação de texto sem diferenciar maiúsculas.
 use memchr::memmem::Finder;
 use regex::{Regex, RegexBuilder};
+
+use crate::core::search_query::{SearchQueryError, has_word_boundaries};
 
 /// Filename search with shell-style wildcards (`*` and `?`) and semicolon-separated alternatives.
 /// Matches GT Files 2.15 semantics:

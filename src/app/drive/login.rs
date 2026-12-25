@@ -1,6 +1,12 @@
 //! Login com o cliente compartilhado do rclone ou com um cliente de computador do usuário.
-use super::*;
-use std::io::{Read, Write};
+use serde::Deserialize;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use super::process::Runner;
+use super::{Progress, Space, managed_config, private_dir};
+use crate::platform::fs_ops::is_link_or_reparse;
 
 pub enum Login {
     Simple,
@@ -51,7 +57,7 @@ impl Client {
         if !path.is_absolute()
             || !meta.is_file()
             || meta.len() > MAX_BYTES
-            || crate::platform::fs_ops::is_link_or_reparse(&meta)
+            || is_link_or_reparse(&meta)
         {
             return Err(invalid_client());
         }

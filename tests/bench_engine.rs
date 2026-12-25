@@ -6,11 +6,12 @@
 //!
 //! A origem só é lida. Cada rodada copia a origem para dentro de GT_BENCH_DST e apaga essa cópia
 //! com o próprio motor; nada que já existia é tocado (a rodada para se a cópia já existir).
-use gt_files::app::file_operations::{CopyConflictMode, FileOperationService};
-use gt_files::core::operation_progress::{CancelToken, OperationProgress};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+use gt_files::app::file_operations::{CopyConflictMode, FileOperationService};
+use gt_files::core::operation_progress::{CancelToken, OperationProgress};
 
 #[test]
 #[ignore]

@@ -3,20 +3,18 @@ mod documents;
 mod encoding;
 mod plain;
 
-use crate::core::binary_filter::{DocumentKind, document_kind};
-pub use crate::core::binary_filter::{
-    is_document_path, is_excel_ext, is_legacy_office_ext, is_ooxml_ext, is_pdf_ext,
-    is_powerpoint_ext, is_word_ext,
-};
-use crate::core::operation_progress::CancelToken;
-use crate::core::search_query::ContentEncoding;
-pub use encoding::{
-    ResolvedEncoding, StrictStreamDecoder, detect_encoding, resolve_encoding, try_detect_bom,
-};
-pub(super) use plain::{READ_BUFFER_SIZE, Source, search_plain_text, with_encoding_fallback};
 use std::io;
 use std::path::Path;
 use thiserror::Error;
+
+pub use self::encoding::{
+    ResolvedEncoding, StrictStreamDecoder, detect_encoding, resolve_encoding,
+};
+pub(super) use self::plain::{READ_BUFFER_SIZE, Source, search_plain_text, with_encoding_fallback};
+pub use crate::core::binary_filter::is_document_path;
+use crate::core::binary_filter::{DocumentKind, document_kind};
+use crate::core::operation_progress::CancelToken;
+use crate::core::search_query::ContentEncoding;
 
 pub const MAX_TEXT_CHARACTERS: usize = 32_000_000;
 
@@ -69,8 +67,8 @@ impl TextContentReader {
             )),
             Some(DocumentKind::Pdf) => documents::read_pdf(path, cancel),
             Some(DocumentKind::LegacyOffice) => Err(ContentReadError::NotSupported(tf!(
-                "A pesquisa de conteúdo em .{ext} (formato Office legado) requer conversão externa não disponível nativamente no Linux. Converta para .docx/.xlsx/.pptx ou PDF.",
-                "Content search in .{ext} (legacy Office format) requires an external conversion that is not natively available on Linux. Convert to .docx/.xlsx/.pptx or PDF."
+                "A pesquisa de conteúdo em .{ext} (formato Office legado) não está disponível. Converta para .docx/.xlsx/.pptx ou PDF.",
+                "Content search in .{ext} (legacy Office format) is not available. Convert to .docx/.xlsx/.pptx or PDF."
             ))),
             Some(kind) => documents::read_office_xml(path, kind, cancel),
         }

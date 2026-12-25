@@ -1,36 +1,26 @@
 # GT Files · Desempenho
 
-[English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório 0.0.13](../RELEASE-0.0.13.md)
+[English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório 0.0.13](../releases/v0.0.13.md)
 
-[Limite de antecipação de gravação no Btrfs de 64 para 32 MiB](limite-32-mib-btrfs-2026-12-20.md) · [Medições por rodada](limite-32-mib-btrfs-2026-12-20.csv)
+## Estudos no Linux
 
-[Limite de antecipação de gravação no Btrfs de 96 para 64 MiB](limite-64-mib-btrfs-2026-12-20.md) · [Medições por rodada](limite-64-mib-btrfs-2026-12-20.csv)
-
-[Novo teste dos 44,8% no Samsung com Btrfs](reteste-gravacao-btrfs-2026-12-20.md) · [Medições por rodada](reteste-gravacao-btrfs-2026-12-20.csv)
-
-[Cópia simultânea de arquivos grandes para o Samsung com Btrfs](lotes-grandes-btrfs-2026-12-20.md) · [Medições por rodada](lotes-grandes-btrfs-2026-12-20.csv)
-
-[Arquivos grandes do Kingston para o Samsung com Btrfs](arquivos-grandes-btrfs-2026-12-20.md) · [Medições por rodada](arquivos-grandes-btrfs-2026-12-20.csv)
-
-[Cópia do Kingston para o Samsung com Btrfs](copia-btrfs-2026-12-20.md) · [Medições por rodada](copia-btrfs-2026-12-20.csv)
-
-[Milhares de arquivos pequenos entre SSDs](arquivos-pequenos-ssd-2026-12-20.md) · [Medições por rodada](arquivos-pequenos-ssd-2026-12-20.csv)
-
-[Cópia entre SSDs NVMe nos dois sentidos](copia-ssd-2026-12-20.md) · [Medições por rodada](copia-ssd-2026-12-20.csv)
-
-[Cópia, Propriedades e Desfazer no Linux](copia-desfazer-2026-12-20.md) · [Medições da interface](copia-interface-2026-12-20.csv) · [Medições do motor](copia-motor-2026-12-20.csv)
-
-[Refatoração, busca e cópia em memória no Linux](refatoracao-2026-12-20.md) · [Medições por rodada](refatoracao-2026-12-20.csv)
-
-[Gravação contínua em dois SSDs no Linux](io-2026-12-19.md) · [Medições por rodada](io-2026-12-19.csv)
-
-[Distribuição da cópia por quantidade e tamanho dos arquivos](fila-copia-2026-12-19.md) · [Medições por rodada](fila-copia-2026-12-19.csv)
-
-[Melhorias no Linux incluídas na 0.0.15](../../README.pt-BR.md#desempenho) · [Dados por rodada](revisao-2026-12-18.csv) · [Método](revisao-2026-12-18.md)
+- [Limite de antecipação de gravação no Btrfs de 64 para 32 MiB](estudos/limite-32-mib-btrfs-2026-12-20.md) · [Medições por rodada](estudos/limite-32-mib-btrfs-2026-12-20.csv)
+- [Limite de antecipação de gravação no Btrfs de 96 para 64 MiB](estudos/limite-64-mib-btrfs-2026-12-20.md) · [Medições por rodada](estudos/limite-64-mib-btrfs-2026-12-20.csv)
+- [Novo teste dos 44,8% no Samsung com Btrfs](estudos/reteste-gravacao-btrfs-2026-12-20.md) · [Medições por rodada](estudos/reteste-gravacao-btrfs-2026-12-20.csv)
+- [Cópia simultânea de arquivos grandes para o Samsung com Btrfs](estudos/lotes-grandes-btrfs-2026-12-20.md) · [Medições por rodada](estudos/lotes-grandes-btrfs-2026-12-20.csv)
+- [Arquivos grandes do Kingston para o Samsung com Btrfs](estudos/arquivos-grandes-btrfs-2026-12-20.md) · [Medições por rodada](estudos/arquivos-grandes-btrfs-2026-12-20.csv)
+- [Cópia do Kingston para o Samsung com Btrfs](estudos/copia-btrfs-2026-12-20.md) · [Medições por rodada](estudos/copia-btrfs-2026-12-20.csv)
+- [Milhares de arquivos pequenos entre SSDs](estudos/arquivos-pequenos-ssd-2026-12-20.md) · [Medições por rodada](estudos/arquivos-pequenos-ssd-2026-12-20.csv)
+- [Cópia entre SSDs NVMe nos dois sentidos](estudos/copia-ssd-2026-12-20.md) · [Medições por rodada](estudos/copia-ssd-2026-12-20.csv)
+- [Cópia, Propriedades e Desfazer no Linux](estudos/copia-desfazer-2026-12-20.md) · [Medições da interface](estudos/copia-interface-2026-12-20.csv) · [Medições do motor](estudos/copia-motor-2026-12-20.csv)
+- [Refatoração, busca e cópia em memória no Linux](estudos/refatoracao-2026-12-20.md) · [Medições por rodada](estudos/refatoracao-2026-12-20.csv)
+- [Gravação contínua em dois SSDs no Linux](estudos/io-2026-12-19.md) · [Medições por rodada](estudos/io-2026-12-19.csv)
+- [Distribuição da cópia por quantidade e tamanho dos arquivos](estudos/fila-copia-2026-12-19.md) · [Medições por rodada](estudos/fila-copia-2026-12-19.csv)
+- [Melhorias no Linux incluídas na 0.0.15](../../README.pt-BR.md#desempenho) · [Dados por rodada](estudos/revisao-2026-12-18.csv) · [Método](estudos/revisao-2026-12-18.md)
 
 ## macOS · 0.0.14
 
-[Como repetir](../macOS.md#repetir-os-testes-publicados) · [48 medições de cópia](v0.0.14/macos.csv) · [12 medições de busca](v0.0.14/macos-search.csv) · [Gerador dos gráficos](../../scripts/plot-macos.py)
+[Como repetir](../macOS.md#repetir-os-testes-publicados) · [48 medições de cópia](v0.0.14/macos.csv) · [12 medições de busca](v0.0.14/macos-search.csv) · [Gerador dos gráficos](../../scripts/macos/plot-macos.py)
 
 ### Arquivos pequenos
 
@@ -81,7 +71,7 @@ Mediana em milissegundos, com o menor e o maior tempo entre parênteses.
 
 Em 10.000 arquivos de texto, os dois comandos retornaram os mesmos 100 caminhos. O GT Files leu o conteúdo em **33,92 ms** e o Spotlight consultou o índice já pronto em **120,34 ms**.
 
-O [teste de busca](../../scripts/benchmark-spotlight.command) usou 100 pastas com 100 textos de 4 KiB cada. Conferiu os 10.000 caminhos no índice do Spotlight com um termo de controle antes de pesquisar `cobaltharvest`. Cada consulta precisou devolver a lista exata de 100 caminhos. O [programa auxiliar](../../examples/bench_macos_search.rs) usa a pesquisa literal do GT Files sem índice. A consulta `mdfind` usa o Spotlight. O cronômetro inclui iniciar o processo e receber a lista. A criação do índice e a interface do Finder ficam fora da medição. Os tempos são medianas de seis rodadas alternadas após aquecimento.
+O [teste de busca](../../scripts/macos/benchmark-spotlight.command) usou 100 pastas com 100 textos de 4 KiB cada. Conferiu os 10.000 caminhos no índice do Spotlight com um termo de controle antes de pesquisar `cobaltharvest`. Cada consulta precisou devolver a lista exata de 100 caminhos. O [programa auxiliar](../../examples/bench_macos_search.rs) usa a pesquisa literal do GT Files sem índice. A consulta `mdfind` usa o Spotlight. O cronômetro inclui iniciar o processo e receber a lista. A criação do índice e a interface do Finder ficam fora da medição. Os tempos são medianas de seis rodadas alternadas após aquecimento.
 
 ## Linux · 0.0.13
 
@@ -129,7 +119,7 @@ Máquina virtual com Windows Server 2025 (10 núcleos, 8 GB), copiando dentro do
 | `rsync -a` | 8,77 s (7,90 a 8,94) | |
 | Dolphin | 247,95 s (227,03 a 267,11) | 1,34 s (1,34 a 1,91) |
 
-Mesmo Samsung 9100 PRO com Btrfs, então todos os programas, menos o `rsync`, clonaram os blocos: cerca de 165 MB de espaço novo por cópia, contra 1,5 GB do `rsync`. Cache de leitura quente, 3 rodadas com a ordem trocando a cada rodada, numa sessão D-Bus privada com tela virtual do KWin, então nenhuma janela apareceu na área de trabalho. Nautilus e Dolphin foram comandados por D-Bus, e o tempo deles termina quando a cópia está completa ou a pasta sumiu. Toda cópia foi conferida, byte a byte na primeira rodada e por contagem e tamanho nas outras, e a origem ficou intacta. Script: [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). [Cópia](v0.0.14/linux-copy.tsv) · [Exclusão](v0.0.14/linux-delete.tsv)
+Mesmo Samsung 9100 PRO com Btrfs, então todos os programas, menos o `rsync`, clonaram os blocos: cerca de 165 MB de espaço novo por cópia, contra 1,5 GB do `rsync`. Cache de leitura quente, 3 rodadas com a ordem trocando a cada rodada, numa sessão D-Bus privada com tela virtual do KWin, então nenhuma janela apareceu na área de trabalho. Nautilus e Dolphin foram comandados por D-Bus, e o tempo deles termina quando a cópia está completa ou a pasta sumiu. Toda cópia foi conferida, byte a byte na primeira rodada e por contagem e tamanho nas outras, e a origem ficou intacta. Script: [`scripts/linux/benchmark-outros.sh`](../../scripts/linux/benchmark-outros.sh). [Cópia](v0.0.14/linux-copy.tsv) · [Exclusão](v0.0.14/linux-delete.tsv)
 
 ## Cópia no mesmo volume
 
@@ -153,14 +143,14 @@ As leituras aleatórias sintéticas de 4 KiB medem o SSD separadamente do GT Fil
 
 ## Testes históricos
 
-[0.0.12 · Linux](../RELEASE-0.0.12.md) · [0.0.11 · Linux](../RELEASE-0.0.11.md)
+[0.0.12 · Linux](../releases/v0.0.12.md) · [0.0.11 · Linux](../releases/v0.0.11.md) · [0.0.10](../releases/v0.0.10.md) · [0.0.9](../releases/v0.0.9.md) · [0.0.8](../releases/v0.0.8.md) · [0.0.7](../releases/v0.0.7.md) · [0.0.7 × 0.0.6](v0.0.7/README.pt-BR.md)
 
 <details>
 <summary>Windows · GT Files 0.0.11 × RustyFiles</summary>
 
 GT Files 0.0.11 e RustyFiles c1114dd em uma VM Windows Server 2025. Cada motor executou três rodadas no mesmo disco virtual. A exclusão removeu a cópia de teste de forma permanente.
 
-![Windows · GT Files 0.0.11 × RustyFiles](windows-contra-rustyfiles.svg)
+![Windows · GT Files 0.0.11 × RustyFiles](imagens/windows-contra-rustyfiles.svg)
 
 [CSV](dados/windows-0.0.11-rustyfiles.csv) · [RustyFiles](https://github.com/gelenmedya/rustyfiles)
 
@@ -199,7 +189,7 @@ A pasta Fontes (122.996 arquivos, 1.742 pastas, 3,6 GB) copiada e depois excluí
 
 ### Cópia
 
-![Tempo para copiar a pasta Fontes com cada programa](outros-programas-0.0.4.svg)
+![Tempo para copiar a pasta Fontes com cada programa](imagens/outros-programas-0.0.4.svg)
 
 | Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** |
 |---|---:|---:|---:|---:|
@@ -211,7 +201,7 @@ A pasta Fontes (122.996 arquivos, 1.742 pastas, 3,6 GB) copiada e depois excluí
 
 ### Exclusão
 
-![Tempo para excluir a pasta Fontes com cada programa](exclusao-0.0.4.svg)
+![Tempo para excluir a pasta Fontes com cada programa](imagens/exclusao-0.0.4.svg)
 
 | Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** |
 |---|---:|---:|---:|---:|
@@ -229,9 +219,9 @@ A pasta Fontes (122.996 arquivos, 1.742 pastas, 3,6 GB) copiada e depois excluí
 
 A página Operações no fim da última rodada de cada um (o programa estava em português; o relógio é o do motor):
 
-![GT Files 0.0.4, cópia](gt-operacoes-copia-0.0.4.png)
+![GT Files 0.0.4, cópia](imagens/gt-operacoes-copia-0.0.4.png)
 
-![GT Files 0.0.4, exclusão](gt-operacoes-exclusao-0.0.4.png)
+![GT Files 0.0.4, exclusão](imagens/gt-operacoes-exclusao-0.0.4.png)
 
 ## GT Files 0.0.4 no Windows (09/12/2026)
 
@@ -239,9 +229,9 @@ A primeira série no Windows, com o código da versão 0.0.4. Duas pastas foram 
 
 ### Destino no disco virtual (C:): 40.000 arquivos pequenos (400 pastas, 313 MiB)
 
-![Tempo de cópia no Windows, destino C:](windows-copia.svg)
+![Tempo de cópia no Windows, destino C:](imagens/windows-copia.svg)
 
-![Tempo de exclusão no Windows, destino C:](windows-exclusao.svg)
+![Tempo de exclusão no Windows, destino C:](imagens/windows-exclusao.svg)
 
 | Programa | Cópia | Exclusão | GT Files é (cópia / exclusão) |
 |---|---:|---:|---:|
@@ -256,9 +246,9 @@ A coluna de exclusão das linhas do `robocopy` é o `rd /s /q` na cópia que o `
 
 ### Destino na pasta compartilhada (Z:): 40.000 arquivos pequenos
 
-![Tempo de cópia no Windows, destino Z:](windows-z-copia.svg)
+![Tempo de cópia no Windows, destino Z:](imagens/windows-z-copia.svg)
 
-![Tempo de exclusão no Windows, destino Z:](windows-z-exclusao.svg)
+![Tempo de exclusão no Windows, destino Z:](imagens/windows-z-exclusao.svg)
 
 | Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** (cópia) | **Mediana** (exclusão) |
 |---|---:|---:|---:|---:|---:|
@@ -296,9 +286,9 @@ Com arquivos grandes não há vencedor claro em nenhum dos discos: o `robocopy /
 
 A página Operações no fim de uma cópia e de uma exclusão pela janela, para C: (o programa estava em português):
 
-![GT Files 0.0.4 no Windows, cópia: 40.000 arquivos em 4,615 s](windows-operacoes-copia.png)
+![GT Files 0.0.4 no Windows, cópia: 40.000 arquivos em 4,615 s](imagens/windows-operacoes-copia.png)
 
-![GT Files 0.0.4 no Windows, exclusão: 40.000 arquivos em 2,006 s](windows-operacoes-exclusao.png)
+![GT Files 0.0.4 no Windows, exclusão: 40.000 arquivos em 2,006 s](imagens/windows-operacoes-exclusao.png)
 
 ## GT Files 0.0.3 contra outros programas (08/12/2026)
 
@@ -306,7 +296,7 @@ A pasta Fontes (122.996 arquivos, 1.742 pastas, 3,6 GB) copiada e depois excluí
 
 ### Cópia
 
-![Tempo para copiar a pasta Fontes com todos os programas](outros-programas.svg)
+![Tempo para copiar a pasta Fontes com todos os programas](imagens/outros-programas.svg)
 
 | Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** | O GT Files é |
 |---|---:|---:|---:|---:|---:|
@@ -322,7 +312,7 @@ Toda cópia foi conferida: byte a byte na rodada 1 e pela contagem de arquivos, 
 
 Cada rodada exclui uma cópia nova da pasta (exclusão definitiva, sem lixeira).
 
-![Tempo para excluir a pasta Fontes com todos os programas](exclusao.svg)
+![Tempo para excluir a pasta Fontes com todos os programas](imagens/exclusao.svg)
 
 | Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** | O GT Files é |
 |---|---:|---:|---:|---:|---:|
@@ -345,13 +335,13 @@ Em 08/12 o GT Files 0.0.2 levou 2,8 s na mesma cópia, contra 1,6 s do `cp`. A v
 
 A página Operações ao fim de uma cópia e de uma exclusão (o relógio é o do motor):
 
-![GT Files 0.0.3, cópia](gt-operacoes-copia-0.0.3.png)
+![GT Files 0.0.3, cópia](imagens/gt-operacoes-copia-0.0.3.png)
 
-![GT Files 0.0.3, exclusão](gt-operacoes-exclusao-0.0.3.png)
+![GT Files 0.0.3, exclusão](imagens/gt-operacoes-exclusao-0.0.3.png)
 
 ## O teste de 07/12 com o Dolphin (versão 4.0.42)
 
-![Tempo para copiar a pasta Fontes](copia-fontes.svg)
+![Tempo para copiar a pasta Fontes](imagens/copia-fontes.svg)
 
 ### Resultado
 
@@ -383,7 +373,7 @@ Uma primeira série do cenário com clonagem, feita uma hora antes e sem medir o
 
 ## Como foi medido
 
-O teste é o script [`scripts/benchmark-copia.sh`](../../scripts/benchmark-copia.sh). Ele garante as mesmas condições para os dois programas:
+O teste é o script [`scripts/linux/benchmark-copia.sh`](../../scripts/linux/benchmark-copia.sh). Ele garante as mesmas condições para os dois programas:
 
 - **Mesma origem e mesmo disco de destino.** O destino começa vazio em toda rodada.
 - **Cache de leitura quente para os dois.** Antes de começar, o script lê todos os arquivos da origem uma vez. O teste não mede leitura fria do disco.
@@ -444,7 +434,7 @@ O que estes números dizem:
 
 A página Operações do GT Files ao fim da rodada 3 (2,790 s no relógio do motor):
 
-![GT Files, cópia na série com outros programas](gt-operacoes-outros-programas.png)
+![GT Files, cópia na série com outros programas](imagens/gt-operacoes-outros-programas.png)
 
 ## Pasta pequena
 
@@ -460,7 +450,7 @@ Para ter um caso que qualquer pessoa consegue repetir com os mesmos arquivos, o 
 
 A mesma cópia da pasta Fontes (com clonagem), só no GT Files, mudando o número de threads em **Configurações → Desempenho**. Mediana de 3 rodadas.
 
-![Tempo do GT Files por número de threads](threads.svg)
+![Tempo do GT Files por número de threads](imagens/threads.svg)
 
 | Threads de varredura / de cópia | Tempo | Ganho sobre 1 thread |
 |---|---:|---:|
@@ -487,19 +477,19 @@ Em Btrfs o programa limita sozinho as threads de cópia a 8. Por isso a última 
 
 A página Operações do GT Files ao fim da cópia, com clonagem (rodada 2, 2,494 s no relógio do programa):
 
-![GT Files, cópia com clonagem](gt-operacoes-clonagem.png)
+![GT Files, cópia com clonagem](imagens/gt-operacoes-clonagem.png)
 
 Sem clonagem, gravando os dados (rodada 2, 3,421 s):
 
-![GT Files, cópia sem clonagem](gt-operacoes-gravacao.png)
+![GT Files, cópia sem clonagem](imagens/gt-operacoes-gravacao.png)
 
 Com uma única thread (5,626 s):
 
-![GT Files, cópia com 1 thread](gt-operacoes-1-thread.png)
+![GT Files, cópia com 1 thread](imagens/gt-operacoes-1-thread.png)
 
 O destino da cópia feita pelo Dolphin, aberto em uma janela nova do Dolphin depois da rodada 3:
 
-![Dolphin, destino da cópia](dolphin-destino.png)
+![Dolphin, destino da cópia](imagens/dolphin-destino.png)
 
 O relógio que aparece na página Operações é o do motor de cópia. Os tempos das tabelas são um pouco maiores (de 3 a 11 ms) porque contam desde o pedido da cópia.
 
@@ -529,33 +519,33 @@ cargo build --release
 Cenário com clonagem, 3 rodadas:
 
 ```bash
-scripts/benchmark-copia.sh /caminho/da/pasta 3
+scripts/linux/benchmark-copia.sh /caminho/da/pasta 3
 ```
 
 Cenário sem clonagem (só faz diferença em Btrfs):
 
 ```bash
-SEM_REFLINK=1 scripts/benchmark-copia.sh /caminho/da/pasta 3
+SEM_REFLINK=1 scripts/linux/benchmark-copia.sh /caminho/da/pasta 3
 ```
 
 Só o GT Files, com 1 thread de varredura e 1 de cópia:
 
 ```bash
-SO_GT=1 GT_THREADS=1/1 scripts/benchmark-copia.sh /caminho/da/pasta 3
+SO_GT=1 GT_THREADS=1/1 scripts/linux/benchmark-copia.sh /caminho/da/pasta 3
 ```
 
 O script só lê a pasta de origem. As cópias vão para `target/bench/copia/` e são apagadas depois de conferidas. O resultado fica em `target/bench/resultado.tsv` e as capturas em `target/bench/shots/`. O Dolphin do teste roda com um perfil separado e não mexe nas suas configurações.
 
-A série com outros programas usa o [`scripts/benchmark-outros.sh`](../../scripts/benchmark-outros.sh). Ele precisa de `kwin_wayland`, `nautilus`, `dolphin`, `qdbus6`, `rsync` e Python com AT-SPI (`at-spi2-core`), e roda tudo numa sessão D-Bus privada com uma tela virtual do KWin, então nenhuma janela aparece:
+A série com outros programas usa o [`scripts/linux/benchmark-outros.sh`](../../scripts/linux/benchmark-outros.sh). Ele precisa de `kwin_wayland`, `nautilus`, `dolphin`, `qdbus6`, `rsync` e Python com AT-SPI (`at-spi2-core`), e roda tudo numa sessão D-Bus privada com uma tela virtual do KWin, então nenhuma janela aparece:
 
 ```bash
-dbus-run-session -- scripts/benchmark-outros.sh /caminho/da/pasta . 3
+dbus-run-session -- scripts/linux/benchmark-outros.sh /caminho/da/pasta . 3
 ```
 
 Série de exclusão (cada rodada exclui uma cópia nova feita em `target/bench/copia/`):
 
 ```bash
-MODO=exclusao dbus-run-session -- scripts/benchmark-outros.sh /caminho/da/pasta . 3
+MODO=exclusao dbus-run-session -- scripts/linux/benchmark-outros.sh /caminho/da/pasta . 3
 ```
 
 </details>

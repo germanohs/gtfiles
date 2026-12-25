@@ -1,19 +1,10 @@
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+//! Locais de rede: protocolos, atalhos salvos, conexões e compartilhamentos montados.
+mod uri;
+
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-const USERINFO_ENCODE: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'_')
-    .remove(b'.')
-    .remove(b'~');
-
-const PATH_ENCODE: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'_')
-    .remove(b'.')
-    .remove(b'~')
-    .remove(b'/');
+pub use self::uri::parse_network_uri;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum NetworkProtocol {
@@ -104,6 +95,19 @@ pub fn normalize_share_for_protocol(protocol: NetworkProtocol, raw: &str) -> Str
     }
 }
 
+/// O que identifica um lugar da rede: protocolo, servidor, porta e pasta.
+type Location = (NetworkProtocol, String, Option<u16>, String);
+
+fn location(protocol: NetworkProtocol, host: &str, port: Option<u16>, share: &str) -> Location {
+    let (mut host, port) = split_host_port(host, port);
+    host.make_ascii_lowercase();
+    let mut share = normalize_share_for_protocol(protocol, share);
+    if protocol == NetworkProtocol::Smb {
+        share.make_ascii_lowercase();
+    }
+    (protocol, host, port, share)
+}
+
 /// Saved network location shortcut (never persists passwords to disk).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
@@ -151,22 +155,13 @@ impl NetworkBookmark {
         self
     }
 
+    /// Os dois atalhos levam ao mesmo lugar, ainda que com outro nome ou usuário.
     pub fn matches_key(&self, other: &Self) -> bool {
-        if self.protocol != other.protocol {
-            return false;
-        }
-        let (h1, p1) = split_host_port(&self.host, self.port);
-        let (h2, p2) = split_host_port(&other.host, other.port);
-        if p1 != p2 || !h1.eq_ignore_ascii_case(&h2) {
-            return false;
-        }
-        let s1 = normalize_share_for_protocol(self.protocol, &self.share_or_path);
-        let s2 = normalize_share_for_protocol(other.protocol, &other.share_or_path);
-        if self.protocol == NetworkProtocol::Smb {
-            s1.eq_ignore_ascii_case(&s2)
-        } else {
-            s1 == s2
-        }
+        self.location() == other.location()
+    }
+
+    fn location(&self) -> Location {
+        location(self.protocol, &self.host, self.port, &self.share_or_path)
     }
 
     pub fn to_connect_request(&self) -> NetworkConnectRequest {
@@ -256,48 +251,6 @@ impl NetworkConnectRequest {
         Ok(())
     }
 
-    pub fn build_uri(&self, include_password: bool) -> String {
-        let scheme = self.protocol.scheme();
-        let (clean_host, port) = split_host_port(&self.host, self.port);
-        let mut userinfo = String::new();
-        if let Some(ref user) = self.username
-            && !user.trim().is_empty()
-        {
-            if self.protocol == NetworkProtocol::Smb
-                && let Some(ref dom) = self.domain
-                && !dom.trim().is_empty()
-            {
-                userinfo.push_str(&utf8_percent_encode(dom.trim(), USERINFO_ENCODE).to_string());
-                userinfo.push(';');
-            }
-            userinfo.push_str(&utf8_percent_encode(user.trim(), USERINFO_ENCODE).to_string());
-            if include_password
-                && let Some(ref pass) = self.password
-                && !pass.is_empty()
-            {
-                userinfo.push(':');
-                userinfo.push_str(&utf8_percent_encode(pass, USERINFO_ENCODE).to_string());
-            }
-            userinfo.push('@');
-        }
-
-        let trimmed_path = self.share_or_path.trim().trim_start_matches(['/', '\\']);
-        let path_part = if trimmed_path.is_empty() {
-            String::new()
-        } else {
-            let normalized = trimmed_path.replace('\\', "/");
-            format!("/{}", utf8_percent_encode(&normalized, PATH_ENCODE))
-        };
-
-        let host_formatted = if clean_host.matches(':').count() > 1 {
-            format!("[{clean_host}]")
-        } else {
-            clean_host
-        };
-        let port_part = port.map(|p| format!(":{p}")).unwrap_or_default();
-        format!("{scheme}://{userinfo}{host_formatted}{port_part}{path_part}")
-    }
-
     pub fn display_label(&self) -> String {
         let (clean_host, port) = split_host_port(&self.host, self.port);
         let host_disp = match port {
@@ -338,104 +291,6 @@ pub fn validate_credential_value(label: &str, value: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Parses network URLs or Windows-style UNC paths (`\\host\share`, `smb://...`, `sftp://...`,
-/// `nfs://...`, `ftp://...`, `webdav://...`, `davs://...`).
-pub fn parse_network_uri(raw: &str) -> Option<NetworkConnectRequest> {
-    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
-    if let Some(unc) = trimmed.strip_prefix("\\\\") {
-        let normalized = unc.replace('\\', "/");
-        let mut parts = normalized.splitn(2, '/');
-        let (host, port) = split_host_port(parts.next()?, None);
-        if host.is_empty() {
-            return None;
-        }
-        let share = parts
-            .next()
-            .unwrap_or("")
-            .trim()
-            .trim_matches('/')
-            .to_string();
-        return Some(NetworkConnectRequest {
-            protocol: NetworkProtocol::Smb,
-            host,
-            port,
-            share_or_path: share,
-            username: None,
-            password: None,
-            domain: None,
-            prefer_kernel_cifs: false,
-        });
-    }
-
-    let (scheme_raw, rest) = trimmed.split_once("://")?;
-    let protocol = match scheme_raw.to_ascii_lowercase().as_str() {
-        "smb" | "cifs" => NetworkProtocol::Smb,
-        "sftp" | "ssh" => NetworkProtocol::Sftp,
-        "nfs" => NetworkProtocol::Nfs,
-        "ftp" => NetworkProtocol::Ftp,
-        "webdav" | "dav" => NetworkProtocol::WebDav,
-        "webdavs" | "davs" => NetworkProtocol::WebDavs,
-        _ => return None,
-    };
-
-    let (authority, path_raw) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx + 1..]),
-        None => (rest, ""),
-    };
-
-    let (userinfo, host_raw) = match authority.rfind('@') {
-        Some(idx) => (Some(&authority[..idx]), &authority[idx + 1..]),
-        None => (None, authority),
-    };
-
-    let (host, port) = split_host_port(host_raw, None);
-    if host.is_empty() {
-        return None;
-    }
-
-    let mut username = None;
-    let mut password = None;
-    let mut domain = None;
-    if let Some(ui) = userinfo {
-        let (u_part, p_part) = match ui.split_once(':') {
-            Some((u, p)) => (
-                u,
-                Some(percent_decode_str(p).decode_utf8_lossy().into_owned()),
-            ),
-            None => (ui, None),
-        };
-        if let Some((d, u)) = u_part.split_once(';') {
-            let d_dec = percent_decode_str(d).decode_utf8_lossy().into_owned();
-            let u_dec = percent_decode_str(u).decode_utf8_lossy().into_owned();
-            if !d_dec.is_empty() {
-                domain = Some(d_dec);
-            }
-            if !u_dec.is_empty() {
-                username = Some(u_dec);
-            }
-        } else if !u_part.is_empty() {
-            username = Some(percent_decode_str(u_part).decode_utf8_lossy().into_owned());
-        }
-        password = p_part.filter(|p| !p.is_empty());
-    }
-
-    let decoded_path = percent_decode_str(path_raw.trim_matches('/'))
-        .decode_utf8_lossy()
-        .into_owned();
-    let share_or_path = normalize_share_for_protocol(protocol, &decoded_path);
-
-    Some(NetworkConnectRequest {
-        protocol,
-        host,
-        port,
-        share_or_path,
-        username,
-        password,
-        domain,
-        prefer_kernel_cifs: false,
-    })
-}
-
 /// Checks whether a mounted share matches a saved `NetworkBookmark`.
 pub fn mounted_share_matches_bookmark(share: &MountedNetworkShare, bm: &NetworkBookmark) -> bool {
     if !share
@@ -444,60 +299,25 @@ pub fn mounted_share_matches_bookmark(share: &MountedNetworkShare, bm: &NetworkB
     {
         return false;
     }
-    if let Some(parsed) = parse_network_uri(&share.source) {
-        let candidate = NetworkBookmark {
-            name: String::new(),
-            protocol: parsed.protocol,
-            host: parsed.host,
-            port: parsed.port,
-            share_or_path: parsed.share_or_path,
-            username: parsed.username,
-            domain: parsed.domain,
-            prefer_kernel_cifs: false,
-        };
-        if candidate.matches_key(bm) {
-            return true;
-        }
+    let wanted = bm.location();
+    let source = share.source.as_str();
+    if let Some(uri) = parse_network_uri(source)
+        && location(uri.protocol, &uri.host, uri.port, &uri.share_or_path) == wanted
+    {
+        return true;
     }
-    if let Some(unc_like) = share
-        .source
+    // O kernel mostra SMB como `//servidor/pasta` e NFS como `servidor:/pasta`, sem a porta.
+    let unc = source
         .strip_prefix("//")
-        .or_else(|| share.source.strip_prefix("\\\\"))
+        .or_else(|| source.strip_prefix("\\\\"))
+        .map(|unc| unc.replace('\\', "/"));
+    if let Some((host, path)) = unc.as_ref().and_then(|unc| unc.split_once('/'))
+        && location(NetworkProtocol::Smb, host, bm.port, path) == wanted
     {
-        let normalized = unc_like.replace('\\', "/");
-        let mut parts = normalized.splitn(2, '/');
-        if let (Some(h), Some(sh)) = (parts.next(), parts.next()) {
-            let candidate = NetworkBookmark {
-                name: String::new(),
-                protocol: NetworkProtocol::Smb,
-                host: h.to_string(),
-                port: bm.port,
-                share_or_path: sh.to_string(),
-                username: None,
-                domain: None,
-                prefer_kernel_cifs: false,
-            };
-            if candidate.matches_key(bm) {
-                return true;
-            }
-        }
+        return true;
     }
-    if let Some((h, exp)) = share.source.split_once(':')
-        && bm.protocol == NetworkProtocol::Nfs
-    {
-        let candidate = NetworkBookmark {
-            name: String::new(),
-            protocol: NetworkProtocol::Nfs,
-            host: h.to_string(),
-            port: bm.port,
-            share_or_path: exp.to_string(),
-            username: None,
-            domain: None,
-            prefer_kernel_cifs: false,
-        };
-        if candidate.matches_key(bm) {
-            return true;
-        }
-    }
-    false
+    source.split_once(':').is_some_and(|(host, path)| {
+        bm.protocol == NetworkProtocol::Nfs
+            && location(NetworkProtocol::Nfs, host, bm.port, path) == wanted
+    })
 }

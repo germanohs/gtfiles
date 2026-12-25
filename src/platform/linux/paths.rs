@@ -1,6 +1,8 @@
-use crate::platform::paths::home_dir;
+//! Pastas de configuração e regras de caminho do Linux.
 use std::env;
 use std::path::{Path, PathBuf};
+
+use crate::platform::paths::home_dir;
 
 /// `path` é `parent` ou está dentro dele? Os dois já normalizados.
 pub fn path_within(path: &Path, parent: &Path) -> bool {

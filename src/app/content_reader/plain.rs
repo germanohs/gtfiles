@@ -1,4 +1,8 @@
 //! Leitura de texto simples em blocos, compartilhada com o motor de busca literal.
+use std::fs::File;
+use std::io::{self, Read, Seek};
+use std::path::Path;
+
 use super::{
     ContentReadError, MAX_TEXT_CHARACTERS, ResolvedEncoding, StrictStreamDecoder,
     TextContentBuffer, resolve_encoding,
@@ -7,9 +11,6 @@ use crate::core::binary_filter::TextStats;
 use crate::core::models::ContentSearchSummary;
 use crate::core::operation_progress::CancelToken;
 use crate::core::search_query::{BlockSearch, CompiledSearchQuery, ContentEncoding};
-use std::fs::File;
-use std::io::{self, Read, Seek};
-use std::path::Path;
 
 pub(in crate::app) const READ_BUFFER_SIZE: usize = 64 * 1024;
 

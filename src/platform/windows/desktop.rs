@@ -1,13 +1,15 @@
-use crate::i18n::Lang;
-use crate::platform::tools::configure_background_command;
-use crate::platform::types::InstalledApp;
-use crate::platform::windows::fs_ops::to_wide_null;
+//! Abrir arquivos e terminal no Windows.
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+use crate::i18n::Lang;
+use crate::platform::tools::configure_background_command;
+use crate::platform::types::InstalledApp;
+use crate::platform::windows::fs_ops::to_wide_null;
 
 /// Idioma do sistema: o da interface do Windows para este usuário.
 pub fn system_language() -> Lang {
@@ -23,6 +25,7 @@ pub fn system_language() -> Lang {
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     let verb = to_wide_null(OsStr::new("open"));
     let target = to_wide_null(path.as_os_str());
+    // SAFETY: os textos terminam em NUL e vivem até o fim da chamada.
     let rc = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),

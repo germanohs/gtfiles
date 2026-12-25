@@ -1,9 +1,10 @@
 //! Elementos em comum entre os controles personalizados do explorador.
-use crate::fluent::{self, icon as I};
 use eframe::egui::{
     self, Color32, FontId, Pos2, Rect, Vec2,
     text::{ByteIndex, CCursor, CCursorRange, LayoutJob, LayoutSection, TextFormat},
 };
+
+use crate::fluent::{self, icon as I};
 
 pub(super) fn focus_and_select_all(resp: &egui::Response, text: &str) {
     resp.request_focus();
@@ -48,6 +49,49 @@ pub(super) fn paint_row_background(
         ui.painter()
             .rect_filled(bar, fluent::cr(2), fluent::accent().fill);
     }
+}
+
+/// Item de menu. Devolve `true`, e fecha o menu, quando é escolhido.
+pub(super) fn menu_choice(
+    ui: &mut egui::Ui,
+    icon: Option<&str>,
+    label: &str,
+    shortcut: &str,
+) -> bool {
+    let chosen = fluent::menu_item(ui, icon, label, shortcut).clicked();
+    if chosen {
+        ui.close();
+    }
+    chosen
+}
+
+/// `menu_choice` esmaecido quando a ação não se aplica.
+pub(super) fn menu_choice_if(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    icon: Option<&str>,
+    label: &str,
+    shortcut: &str,
+) -> bool {
+    fluent::enabled_if(ui, enabled, |ui| menu_choice(ui, icon, label, shortcut))
+}
+
+/// ComboBox de um valor entre `options` (sem correspondência, mostra a primeira).
+/// Devolve `true` quando ele muda.
+pub(super) fn choice<T: Copy + PartialEq, S: AsRef<str>>(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    value: &mut T,
+    options: &[(T, S)],
+    width: f32,
+) -> bool {
+    let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_ref()).collect();
+    let mut i = options.iter().position(|(v, _)| v == value).unwrap_or(0);
+    let changed = fluent::combo_box(ui, id_salt, &mut i, &labels, width);
+    if changed {
+        *value = options[i].0;
+    }
+    changed
 }
 
 /// Letras de escrita da direita para a esquerda (hebraico, árabe, siríaco, thaana...).

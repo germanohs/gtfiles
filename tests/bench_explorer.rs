@@ -1,10 +1,10 @@
 //! CARGO_TARGET_DIR=target/bench GT_NO_BUMP=1 cargo test --locked --release --no-default-features --test bench_explorer -- --ignored --nocapture
-use gt_files::{
-    core::matcher::FileSearchMatcher,
-    core::models::{ExplorerItem, SortColumn, sort_indices},
-    core::search_results::ResultRows,
-};
-use std::{hint::black_box, time::Instant};
+use std::hint::black_box;
+use std::time::Instant;
+
+use gt_files::core::matcher::FileSearchMatcher;
+use gt_files::core::models::{ExplorerItem, SortColumn, sort_indices};
+use gt_files::core::search_results::ResultRows;
 
 fn measure(name: &str, mut run: impl FnMut() -> usize) {
     let expected = run();

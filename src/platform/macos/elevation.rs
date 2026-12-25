@@ -1,6 +1,7 @@
 //! As operações no Mac usam exclusivamente as permissões do usuário atual.
-use crate::core::file_snapshot::CopyConflictMode;
 use std::path::{Path, PathBuf};
+
+use crate::core::file_snapshot::CopyConflictMode;
 
 pub fn run_elevated_job_if_asked() -> Option<i32> {
     None

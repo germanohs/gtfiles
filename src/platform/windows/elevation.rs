@@ -1,6 +1,4 @@
-use crate::core::file_snapshot::CopyConflictMode;
-use crate::platform::files::{deletion_paths, transfer_paths};
-use crate::platform::windows::fs_ops::to_wide_null;
+//! Operações como administrador: o próprio programa é reexecutado pelo UAC.
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fs;
@@ -8,6 +6,10 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 use windows_sys::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+use crate::core::file_snapshot::CopyConflictMode;
+use crate::platform::files::{deletion_paths, transfer_paths};
+use crate::platform::windows::fs_ops::to_wide_null;
 
 pub fn elevation_label() -> &'static str {
     t!("Administrador (UAC)", "Administrator (UAC)")
@@ -48,14 +50,17 @@ fn run_uac_helper(spec: &ElevatedJobSpec, op_label: &str) -> Result<(), String> 
     let params_str = format!("--elevated-job \"{}\"", job_path.display());
     let params_w = to_wide_null(OsStr::new(&params_str));
 
-    let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-    sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    sei.fMask = 0x0000_0040; // SEE_MASK_NOCLOSEPROCESS
-    sei.lpVerb = verb.as_ptr();
-    sei.lpFile = file_w.as_ptr();
-    sei.lpParameters = params_w.as_ptr();
-    sei.nShow = SW_HIDE;
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: 0x0000_0040, // SEE_MASK_NOCLOSEPROCESS
+        lpVerb: verb.as_ptr(),
+        lpFile: file_w.as_ptr(),
+        lpParameters: params_w.as_ptr(),
+        nShow: SW_HIDE,
+        ..Default::default()
+    };
 
+    // SAFETY: os textos de `sei` terminam em NUL e vivem até o fim da chamada.
     let ok = unsafe { ShellExecuteExW(&mut sei) };
     if ok == 0 {
         let _ = fs::remove_file(&job_path);
@@ -66,6 +71,7 @@ fn run_uac_helper(spec: &ElevatedJobSpec, op_label: &str) -> Result<(), String> 
     }
 
     if !sei.hProcess.is_null() {
+        // SAFETY: o identificador do processo é deste programa e só é fechado depois da espera.
         unsafe {
             windows_sys::Win32::System::Threading::WaitForSingleObject(
                 sei.hProcess,

@@ -1,3 +1,4 @@
+//! Linhas do painel de resultados e recorte dos trechos encontrados.
 use crate::core::models::{ContentMatchLine, ExplorerItem, compare_ci, push_grouped_u64};
 
 /// Logical rows in path order, independent of the Explorer's current sort.

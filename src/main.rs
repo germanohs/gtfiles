@@ -1,6 +1,5 @@
 // No Windows, o executável de uso (release) não abre uma janela de console junto.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-
 use jiff::ZonedDateTime;
 use std::fs;
 use std::panic;
@@ -42,7 +41,13 @@ fn main() {
     #[cfg(feature = "gui")]
     {
         if let Err(err) = gt_files::gui::run() {
-            eprintln!("{}", gt_files::tf!("Falha ao iniciar a interface gráfica: {err}", "Failed to start the graphical interface: {err}"));
+            eprintln!(
+                "{}",
+                gt_files::tf!(
+                    "Falha ao iniciar a interface gráfica: {err}",
+                    "Failed to start the graphical interface: {err}"
+                )
+            );
             std::process::exit(1);
         }
     }

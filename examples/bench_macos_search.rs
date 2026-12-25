@@ -1,17 +1,14 @@
 //! Measure the GT Files content search engine on a tree of plain text files.
 //! Usage: bench_macos_search FOLDER TOKEN
-use gt_files::{
-    app::search_service::FileSearchService,
-    core::operation_progress::CancelToken,
-    core::search_query::{ContentSearchMode, SearchRequest},
-};
-use std::{
-    env,
-    error::Error,
-    io::{self, Write},
-    path::Path,
-    time::Instant,
-};
+use std::env;
+use std::error::Error;
+use std::io::{self, Write};
+use std::path::Path;
+use std::time::Instant;
+
+use gt_files::app::search_service::FileSearchService;
+use gt_files::core::operation_progress::CancelToken;
+use gt_files::core::search_query::{ContentSearchMode, SearchRequest};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();

@@ -1,7 +1,8 @@
 //! Aviso de versão nova na barra de status, com link para a página da release.
+use eframe::egui::{self, RichText};
+
 use super::background::Request;
 use crate::app::update_check;
-use eframe::egui::{self, RichText};
 
 /// A primeira chamada inicia a consulta (uma por sessão); falha de rede fica em silêncio.
 pub(super) fn status_link(ui: &mut egui::Ui, job: &mut Request<Option<String>>) {
@@ -21,6 +22,6 @@ pub(super) fn status_link(ui: &mut egui::Ui, job: &mut Request<Option<String>>) 
         "Open the download page in the browser"
     ));
     if link.clicked() {
-        super::drive::open_in_browser(&format!("{}/tag/v{version}", update_check::RELEASES));
+        super::desktop::open_in_browser(&format!("{}/tag/v{version}", update_check::RELEASES));
     }
 }

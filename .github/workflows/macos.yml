@@ -86,7 +86,7 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
-          RUSTUP_TOOLCHAIN=stable bash scripts/build-macos.sh
+          RUSTUP_TOOLCHAIN=stable bash scripts/macos/build-macos.sh
       - name: Verify the extracted app
         run: |
           ditto -x -k target/macos/GTFiles-*-macos-universal.zip "$RUNNER_TEMP/app"

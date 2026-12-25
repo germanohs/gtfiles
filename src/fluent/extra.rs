@@ -5,7 +5,6 @@
 //! `pal()`/`accent()`, medidas só de `tokens.rs`, pintar com `control_painter(ui)` para respeitar
 //! o estado desabilitado, `focus_ring` em tudo que é clicável e `widget_info` para
 //! acessibilidade. Atualizar o kit nunca apaga este arquivo.
-
 #[allow(unused_imports)]
 use eframe::egui::{
     self, Color32, FontId, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2,

@@ -1,13 +1,14 @@
 //! Operações de sistema de arquivos comuns ao Linux e ao macOS.
-use crate::core::file_snapshot::FileSnapshot;
-use crate::core::models::format_size;
-use crate::core::paths::normalize_lexical;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use crate::core::file_snapshot::FileSnapshot;
+use crate::core::models::format_size;
+use crate::core::paths::normalize_lexical;
 
 pub fn file_snapshot_from_metadata(_path: &Path, meta: &fs::Metadata) -> FileSnapshot {
     let mode = meta.mode();
@@ -30,6 +31,7 @@ pub fn dir_is_writable(dir: &Path) -> bool {
     let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
         return false;
     };
+    // SAFETY: `c` é uma string C válida.
     unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
 }
 
@@ -274,6 +276,7 @@ pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: `statvfs` só tem inteiros, e zero é um valor válido.
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: `c` é uma string C válida e `st` é um buffer do tamanho certo.
     if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {

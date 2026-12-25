@@ -1,4 +1,9 @@
 //! Exclusão dos arquivos inventariados e das pastas vazias, de baixo para cima.
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
 use super::validate::{reject_symlink, source_name, validate_destination_path};
 use super::{FileOperationService, OperationLog, OperationPlan, PlannedFile};
 use crate::core::operation_progress::{
@@ -7,10 +12,6 @@ use crate::core::operation_progress::{
 use crate::core::parallel::{IoJob, for_each_batched};
 use crate::platform::copier::{open_dir_beneath, remove_directory_at, remove_file_at_checked};
 use crate::platform::fs_ops::is_btrfs;
-use std::collections::HashSet;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 impl FileOperationService {
     /// Exclusão a partir de um inventário já feito (a etapa final de mover entre discos).
@@ -49,7 +50,6 @@ impl FileOperationService {
         log: &OperationLog,
         cancel: &CancelToken,
     ) {
-        let metrics = &log.metrics;
         log.phase(OperationPhase::Deleting);
         let btrfs_src = plan
             .files
@@ -62,70 +62,87 @@ impl FileOperationService {
         // threads só disputam as mesmas travas.
         // Medido em 123 mil arquivos: 0,80 s com 2, 0,83 s com 3, 0,89 s com 4, 1,06 s com 8.
         let workers = if btrfs_src { workers.min(2) } else { workers };
-        // Unidades de trabalho de uma pasta só (a varredura já entrega os arquivos de cada pasta
-        // juntos), em pedaços de até 256: cada thread apaga numa pasta diferente, sem disputar a
-        // trava da mesma pasta. Ordenadas pelo número do pedaço: as primeiras partes de todas as
-        // pastas antes das segundas, então duas threads só se encontram numa pasta enorme no fim.
         let files = std::mem::take(&mut plan.files);
-        let mut units: Vec<(usize, &[PlannedFile])> = files
-            .chunk_by(|a, b| a.source.parent() == b.source.parent())
-            .flat_map(|run| run.chunks(256).enumerate())
-            .collect();
-        units.sort_by_key(|u| u.0);
         // Agrupamentos em muitas pastas não devem percorrer a seleção inteira a cada lote.
         let roots: HashSet<_> = std::mem::take(&mut plan.roots).into_iter().collect();
-        for_each_batched(
-            &units,
-            workers,
-            1,
-            cancel,
-            "gt-del-file",
-            || (),
-            |_, (_, unit)| {
-                // Arquivos irmãos de uma seleção normalizada são todos raízes ou todos filhos.
-                let selected = plan.root_files > 0 && roots.contains(&unit[0].source);
-                delete_unit(unit, &roots, cancel, &mut |file, res| match res {
-                    Ok(()) => {
-                        if selected {
-                            log.created.commit(&file.source);
-                        }
-                        metrics.complete_deleted_file(file.snapshot.len, &file.source);
-                    }
-                    Err(err) => log.record_error(&file.source, &err),
-                });
-            },
-        );
+        delete_files(&files, plan.root_files > 0, &roots, workers, log, cancel);
+        delete_directories(plan, &roots, workers, log, cancel);
+    }
+}
 
+fn delete_files(
+    files: &[PlannedFile],
+    track_roots: bool,
+    roots: &HashSet<PathBuf>,
+    workers: usize,
+    log: &OperationLog,
+    cancel: &CancelToken,
+) {
+    // Unidades de trabalho de uma pasta só (a varredura já entrega os arquivos de cada pasta
+    // juntos), em pedaços de até 256: cada thread apaga numa pasta diferente, sem disputar a
+    // trava da mesma pasta. Ordenadas pelo número do pedaço: as primeiras partes de todas as
+    // pastas antes das segundas, então duas threads só se encontram numa pasta enorme no fim.
+    let mut units: Vec<(usize, &[PlannedFile])> = files
+        .chunk_by(|a, b| a.source.parent() == b.source.parent())
+        .flat_map(|run| run.chunks(256).enumerate())
+        .collect();
+    units.sort_by_key(|u| u.0);
+    for_each_batched(
+        &units,
+        workers,
+        1,
+        cancel,
+        "gt-del-file",
+        || (),
+        |_, (_, unit)| {
+            // Arquivos irmãos de uma seleção normalizada são todos raízes ou todos filhos.
+            let selected = track_roots && roots.contains(&unit[0].source);
+            delete_unit(unit, roots, cancel, &mut |file, res| match res {
+                Ok(()) => {
+                    if selected {
+                        log.created.commit(&file.source);
+                    }
+                    log.metrics
+                        .complete_deleted_file(file.snapshot.len, &file.source);
+                }
+                Err(err) => log.record_error(&file.source, &err),
+            });
+        },
+    );
+}
+
+fn delete_directories(
+    plan: &OperationPlan,
+    roots: &HashSet<PathBuf>,
+    workers: usize,
+    log: &OperationLog,
+    cancel: &CancelToken,
+) {
+    // Barreira de profundidade de baixo para cima: filhos sempre antes dos pais.
+    // Nunca remove recursivamente entradas não inventariadas (`fs::remove_dir` só remove pastas vazias).
+    for dirs in plan
+        .directory_levels(|d| Some(&d.source))
+        .into_values()
+        .rev()
+    {
         if cancel.is_cancelled() {
             return;
         }
-
-        // Barreira de profundidade de baixo para cima: filhos sempre antes dos pais.
-        // Nunca remove recursivamente entradas não inventariadas (`fs::remove_dir` só remove pastas vazias).
-        for dirs in plan
-            .directory_levels(|d| Some(&d.source))
-            .into_values()
-            .rev()
-        {
-            if cancel.is_cancelled() {
-                return;
-            }
-            for_each_batched(
-                &dirs,
-                workers,
-                16,
-                cancel,
-                "gt-del-dir",
-                || (),
-                |_, dir| match delete_directory(&dir.source, &roots) {
-                    Ok(()) => {
-                        log.created.commit(&dir.source);
-                        metrics.complete_directory();
-                    }
-                    Err(err) => log.record_error(&dir.source, &err),
-                },
-            );
-        }
+        for_each_batched(
+            &dirs,
+            workers,
+            16,
+            cancel,
+            "gt-del-dir",
+            || (),
+            |_, dir| match delete_directory(&dir.source, roots) {
+                Ok(()) => {
+                    log.created.commit(&dir.source);
+                    log.metrics.complete_directory();
+                }
+                Err(err) => log.record_error(&dir.source, &err),
+            },
+        );
     }
 }
 

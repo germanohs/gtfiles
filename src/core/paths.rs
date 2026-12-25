@@ -1,9 +1,11 @@
-pub use crate::platform::paths::fallback_root;
-use crate::platform::paths::{name_key, path_from_uri, path_within, uri_path};
+//! Regras de caminho: nomes válidos, seleção sem repetição, nomes livres e lista de URIs.
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+
+pub use crate::platform::paths::fallback_root;
+use crate::platform::paths::{name_key, path_from_uri, path_within, uri_path};
 
 pub(crate) fn is_valid_entry_name(name: &str) -> bool {
     !name.is_empty()
