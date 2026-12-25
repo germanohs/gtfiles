@@ -45,6 +45,7 @@ mod share;
 mod sidebar;
 mod typeahead;
 mod undo;
+mod update;
 
 pub(crate) use desktop::running_on_x11;
 

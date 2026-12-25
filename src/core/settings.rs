@@ -124,6 +124,9 @@ pub struct ExplorerSettings {
     /// Migração da preferência de janela (1 = padrão Wayland nativo + regra do KWin).
     #[serde(default)]
     pub window_pref_version: u32,
+    /// Consulta a última release no GitHub ao abrir (Windows e Linux).
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
     /// Pasta escolhida quando `config_location = Manual`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
@@ -297,6 +300,7 @@ impl Default for ExplorerSettings {
             terminal_menu: default_terminal_menu(),
             window_use_x11: false,
             window_pref_version: 1,
+            check_updates: true,
         }
     }
 }

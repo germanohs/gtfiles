@@ -159,6 +159,7 @@ impl GtApp {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
+                if st.settings.check_updates { super::super::update::status_link(ui, &mut self.update_job); }
                 if wide {
                 ui.label(
                     RichText::new(tf!(

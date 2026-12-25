@@ -387,6 +387,27 @@ impl GtApp {
                     },
                 );
             });
+            if crate::app::update_check::SUPPORTED {
+                settings_group(ui, t!("Atualizações", "Updates"), |ui| {
+                    settings_card(
+                        ui,
+                        Some(I::DOWNLOAD_SIMPLE),
+                        t!(
+                            "Procurar versão nova ao abrir",
+                            "Check for a new version on startup"
+                        ),
+                        t!(
+                            "Consulta as releases no GitHub e mostra na barra de status um link para baixar.",
+                            "Checks the GitHub releases and shows a download link in the status bar."
+                        ),
+                        |ui| {
+                            if toggle_switch(ui, &mut s.check_updates).changed() {
+                                changed = true;
+                            }
+                        },
+                    );
+                });
+            }
             settings_group(
                 ui,
                 t!("Colunas da lista de arquivos", "File list columns"),

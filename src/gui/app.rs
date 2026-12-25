@@ -114,6 +114,8 @@ pub struct GtApp {
     pub kwin_message: Option<(bool, String)>,
     /// Criação da regra em andamento: os comandos do KDE rodam fora do frame.
     pub(super) kwin_job: Request<bool>,
+    /// Consulta de versão nova no GitHub, iniciada pela barra de status.
+    pub(super) update_job: Request<Option<String>>,
     /// Posição pedida ao abrir e a diferença que o gerenciador de janelas aplicou (barra de título).
     requested_pos: Option<(f32, f32)>,
     pos_delta: Option<(f32, f32)>,
@@ -255,6 +257,7 @@ impl GtApp {
             kwin_rule: None,
             kwin_message: None,
             kwin_job: Request::Idle,
+            update_job: Request::Idle,
             requested_pos: ctrl_pos,
             pos_delta: None,
             io_threads: recommended_io_threads(),

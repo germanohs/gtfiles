@@ -60,7 +60,7 @@ impl Drop for DrivePanel {
 
 // O eframe deste projeto não abre links. Só chamamos o navegador com endereços
 // fixos ou com a URL de login local validada pelo módulo de integração.
-fn open_in_browser(url: &str) {
+pub(super) fn open_in_browser(url: &str) {
     #[cfg(windows)]
     let _ = crate::platform::desktop::open_with_default_app(Path::new(url));
     #[cfg(unix)]
