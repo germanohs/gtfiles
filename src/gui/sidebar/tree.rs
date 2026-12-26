@@ -290,6 +290,10 @@ impl GtApp {
             .role("treeitem")
             .level(node.depth as u32 + 1)
             .a11y_selected(active);
+        // O leitor de tela precisa distinguir os atalhos de pastas como "Home" e /home.
+        if node.depth == 0 {
+            row = row.label(format!("{} ({})", node.name(), path.display()));
+        }
         let folder: Arc<Path> = path.into();
         if let Some(open) = node.open {
             let (by_key, by_reader) = (Arc::clone(&folder), Arc::clone(&folder));

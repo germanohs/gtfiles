@@ -372,6 +372,33 @@ fn unidades_favoritos_e_rede_respondem_ao_clique() {
 }
 
 #[test]
+fn o_leitor_de_tela_distingue_o_atalho_de_uma_pasta_com_o_mesmo_nome() {
+    let dir = Folder::new("lateral-atalho");
+    let mut rt = open(&dir.0, (1000.0, 700.0), true);
+    let home = home_dir();
+    let name = t!("Início", "Home");
+    let child = home.join(name);
+    rt.update(|s, _| {
+        let tree = &mut s.sidebar.tree;
+        tree.pending.clear();
+        tree.expanded.insert(home.clone());
+        tree.pending.insert(u64::MAX, home.clone());
+        s.on_tree_children(u64::MAX, vec![(name.to_string(), child.clone())]);
+    });
+    rt.frame(FRAME);
+    let label = |path: &Path| {
+        let key = folder_key(false, path);
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(&key) && !e.exiting)
+            .and_then(|e| e.accessible_name)
+            .expect("linha da árvore com nome acessível")
+    };
+    assert_eq!(label(&child), name);
+    assert_eq!(label(&home), format!("{name} ({})", home.display()));
+}
+
+#[test]
 fn o_painel_passa_na_auditoria_de_acessibilidade() {
     let mut problems = Vec::new();
     for dark in [true, false] {

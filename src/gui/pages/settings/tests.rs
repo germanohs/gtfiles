@@ -1,4 +1,5 @@
 //! Testes da página, com o mouse e o teclado como uma pessoa.
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use kit_rune::rune::{A11yAuditOptions, Key, Mods, Runtime};
@@ -194,6 +195,28 @@ fn o_resultado_da_regra_do_kde_aparece_e_pode_ser_fechado() {
         rt.click("kwin-dismiss");
         rt.frame(1.0 / 60.0);
         assert!(rt.state.settings_view.kwin_result.is_none());
+    }
+}
+
+#[test]
+fn nada_passa_da_borda_do_que_o_contem() {
+    let dir = Folder::new("config-bordas");
+    for width in [1200.0, 1040.0, 500.0] {
+        let rt = visit(&dir, width, false);
+        // Sem a página de onde se veio, que ainda está saindo da tela.
+        let shown = rt.elements().into_iter().filter(|e| !e.exiting);
+        let rects: HashMap<_, _> = shown.map(|e| (e.path, e.rect)).collect();
+        for (path, [x, _, w, _]) in &rects {
+            let Some([px, _, pw, _]) = path.rsplit_once('/').and_then(|(up, _)| rects.get(up))
+            else {
+                continue;
+            };
+            assert!(
+                x + w <= px + pw + 1.0,
+                "{width}: {path} passa {}",
+                x + w - px - pw
+            );
+        }
     }
 }
 

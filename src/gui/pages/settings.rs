@@ -174,12 +174,16 @@ impl GtApp {
         card(
             k,
             t!("Colunas da lista de arquivos", "File list columns"),
+            "",
+        )
+        .gap(16.0)
+        .child(note(
+            k,
             t!(
                 "Na lista, arraste um título para mudar a coluna de lugar e a divisória para mudar a largura.",
                 "In the list, drag a heading to move its column and the divider to change its width."
             ),
-        )
-        .gap(16.0)
+        ))
         .child(toggle(
             k,
             "column-modified",

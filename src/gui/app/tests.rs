@@ -59,12 +59,11 @@ pub(in crate::gui) fn open(folder: &Path, size: (f32, f32), dark: bool) -> Runti
 
 /// Como `open`, com as preferências `settings`.
 fn open_with(settings: ExplorerSettings, size: (f32, f32), dark: bool) -> Runtime<GtApp> {
-    let state = AppState::with_settings((settings, PathBuf::new()));
     let env = Env {
         system_dark: dark,
         scale: 1.0,
     };
-    let mut rt = crate::gui::window(GtApp::from_state(state)).headless_runtime(size, env);
+    let mut rt = crate::gui::tests::test_window(settings).headless_runtime(size, env);
     rt.set_os_drag(true);
     rt.frame(0.0);
     settle(&mut rt);

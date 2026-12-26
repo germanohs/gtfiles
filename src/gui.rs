@@ -90,7 +90,15 @@ mod tests {
 
     use super::*;
     use crate::app::state::AppState;
-    use crate::core::settings::ExplorerSettings;
+    use crate::core::settings::{ExplorerSettings, Language};
+
+    // O idioma é global. As janelas de teste compartilham o processo com testes que
+    // conferem textos em português. O inglês roda em processo próprio em tests/i18n.rs.
+    pub(super) fn test_window(mut settings: ExplorerSettings) -> App<GtApp> {
+        settings.language = Language::Portuguese;
+        let state = AppState::with_settings((settings, PathBuf::new()));
+        window(GtApp::from_state(state))
+    }
 
     #[test]
     fn a_janela_volta_maximizada_no_lugar_e_com_o_tamanho_em_pontos() {
@@ -102,12 +110,8 @@ mod tests {
             window_maximized,
             ..Default::default()
         };
-        let open = |settings| {
-            let state = AppState::with_settings((settings, PathBuf::new()));
-            window(GtApp::from_state(state))
-        };
         for maximized in [true, false] {
-            let window = open(saved(maximized, Some(40)));
+            let window = test_window(saved(maximized, Some(40)));
             let place = window.placement.initial_placement.unwrap();
             assert_eq!(place.position, (40, -30));
             assert_eq!(place.maximized, maximized);
@@ -116,7 +120,7 @@ mod tests {
             assert_eq!(window.spec.size, (1000.0, 650.0));
         }
         assert!(
-            open(saved(true, None))
+            test_window(saved(true, None))
                 .placement
                 .initial_placement
                 .is_none()
