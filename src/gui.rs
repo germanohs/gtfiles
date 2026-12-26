@@ -58,6 +58,9 @@ pub(crate) fn window(app: GtApp) -> App<GtApp> {
         ..spec("GT Files")
     };
     let window = app_from(spec, desktop::APP_ID, app)
+        // No Wayland, peça um quadro em voo. Com VSync, o Rune prefere FIFO
+        // e deixa o compositor ditar o ritmo, inclusive fora de 120 Hz.
+        .frame_latency(1)
         // A roda começa a mover a lista já nos primeiros quadros, sem mudar o alcance do passo.
         .wheel_curve(WheelCurve::CubicBezier(0.2, 0.3, 0.5, 1.0))
         .on_placement(GtApp::on_placement)
@@ -130,6 +133,12 @@ mod tests {
         settings.language = Language::Portuguese;
         let state = AppState::with_settings((settings, PathBuf::new()));
         window(GtApp::from_state(state))
+    }
+
+    #[test]
+    fn a_janela_limita_a_fila_de_apresentacao() {
+        let app = test_window(ExplorerSettings::default());
+        assert_eq!(app.frame_latency, Some(1));
     }
 
     #[test]
