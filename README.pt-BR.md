@@ -4,36 +4,33 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Linux</strong></p>
 
-[English](README.md) · **Português** · [v2.0.1](https://github.com/germanohs/gtfiles/releases/tag/v2.0.1) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v2.0.2](https://github.com/germanohs/gtfiles/releases/tag/v2.0.2) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Linux (Wayland)**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 2.0.1** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-linux-x86_64.tar.gz)
+**Baixar GT Files 2.0.2** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-linux-x86_64.tar.gz)
 
-**Novidades da 2.0.1** · Duplique arquivos e pastas pelo botão direito ou limite as cópias em paralelo com o perfil Maquina DEV. [Ver mudanças](#novidades-da-201)
+**Novidades da 2.0.2** · O GT Files agora dá preferência à RTX 4070 na renderização com Vulkan. [Ver mudanças](#novidades-da-202)
 
 ![GT Files em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-201) · [Novidades](#novidades-da-201) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-202) · [Novidades](#novidades-da-202) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 2.0.1
+## Baixar 2.0.2
 
 Para conferir o download, coloque o arquivo `SHA256SUMS` na mesma pasta do pacote e execute `sha256sum --check --ignore-missing SHA256SUMS`. Em seguida, extraia o pacote em uma pasta nova.
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.1) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.2) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-source.zip)
 
 O pacote Linux inclui os manuais em português e inglês.
 
-## Novidades da 2.0.1
+## Novidades da 2.0.2
 
-- **Duplicar** cria uma cópia ao lado de cada original no Explorador, na árvore de pastas e nos resultados da pesquisa. O comando preserva a área de transferência. Use `Ctrl+Z` no Explorador para desfazer o lote.
-- **[Maquina DEV](docs/MANUAL.pt-BR.md#maquina-dev)** limita as tarefas simultâneas de cópia e exclusão para deixar recursos livres durante compilações.
-- **Listas e pesquisa.** O GT Files exibe o primeiro quadro de listas grandes mais rápido, responde mais cedo à roda do mouse e ordena resultados com menos trabalho. [Medições durante o desenvolvimento](docs/benchmark/estudos/usabilidade-desempenho-2026-12-26.md)
-- **Plataforma.** A versão 2.0.1 é exclusiva para Linux com Wayland. Para X11, consulte a [versão anterior](#x11).
+- No Linux com Wayland, o GT Files dá preferência à NVIDIA GeForce RTX 4070 quando disponível. O Rune seleciona o dispositivo em outros computadores ou quando você define uma preferência de renderização.
 
 ### Para quem vem da 0.0.20
 
@@ -191,7 +188,7 @@ No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/ta
 
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
-Abra um terminal na raiz do [código-fonte da 2.0.1](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-source.zip) extraído.
+Abra um terminal na raiz do [código-fonte da 2.0.2](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-source.zip) extraído.
 
 ```bash
 cargo test --locked
