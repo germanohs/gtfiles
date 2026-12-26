@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 0.0.20** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md).
+Este manual cobre o **GT Files 2.0.0** no Windows e no Linux (Wayland). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md).
 
 ## Sumário
 
@@ -26,7 +26,7 @@ Este manual cobre o **GT Files 0.0.20** no Windows e no Linux (Wayland e X11). P
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang e LLD. Na raiz do código-fonte, execute os comandos abaixo.
 
@@ -73,7 +73,7 @@ A página Explorador tem estas partes:
 - **Caixa de busca**, à direita do endereço.
 - **Barra de comandos**: Nova pasta, Recortar, Copiar, Colar, Renomear, Excluir, Compactar e Propriedades. À direita ficam Pesquisa avançada, Pesquisar também nas subpastas, Mostrar ocultos, Detalhes, Operações em andamento e Preferências.
 - **Painel esquerdo**, com quatro grupos: **Árvore de pastas** (Início e Sistema de arquivos), **Favoritos**, **Este computador** (discos e partições) e **Rede**. A seta de cada grupo expande ou recolhe.
-- **Lista de arquivos**, com as colunas Nome, Modificado em, Tipo e Tamanho. Clique no título de uma coluna para ordenar por ela; clique de novo para inverter. O primeiro clique traz os maiores em Tamanho, os mais recentes em Modificado em e a ordem alfabética em Nome e Tipo. Arraste um título para mudar a coluna de lugar e a divisória entre dois títulos para mudar a largura; dois cliques na divisória voltam às larguras padrão. O botão direito no título faz o mesmo sem arrastar. As pastas ficam sempre antes dos arquivos.
+- **Lista de arquivos**, com as colunas Nome, Modificado em, Tipo e Tamanho. Clique no título de uma coluna para ordenar por ela; clique de novo para inverter. O primeiro clique traz os maiores em Tamanho, os mais recentes em Modificado em e a ordem alfabética em Nome e Tipo. Arraste um título para mudar a coluna de lugar e a divisória entre dois títulos para mudar a largura; dois cliques na divisória voltam às larguras padrão. O botão direito no título faz o mesmo sem arrastar. Pelo teclado, chegue aos títulos com `Tab`, escolha um com as setas, ordene com `Enter` e use a tecla Menu ou `Shift+F10` para mudar o lugar ou a largura. As pastas ficam sempre antes dos arquivos.
 - **Painel de detalhes**, à direita, com as informações do item selecionado e uma prévia de arquivos de texto. Ele aparece em janelas largas.
 - **Barra de status**, embaixo, com a quantidade de pastas e arquivos, o tamanho total, a seleção, o tempo de leitura da pasta e o número de threads em uso.
 

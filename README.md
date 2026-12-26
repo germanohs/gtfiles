@@ -4,37 +4,40 @@
 
 <p align="center"><strong>A Rust file manager for Windows and Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Windows and Linux (Wayland)**. On macOS and X11, use the [earlier versions](#macos-and-x11). Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 0.0.20** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
+**Download GT Files 2.0.0 (pre-release)** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
 
-**New in 0.0.20** · Fixes for 7-Zip, dragging on X11 and keyboard selection. [See changes](#what-changed-in-0020)
+**New in 2.0.0** · A new interface with columns you can move and resize. [See changes](#what-changed-in-200)
 
-![GT Files 0.0.15 with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
+![GT Files 2.0.0 with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-0020) · [What changed](#what-changed-in-0020) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
+**On this page** · [Download](#download-200) · [What changed](#what-changed-in-200) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
 
-## Download 0.0.20
+## Download 2.0.0
+
+Version 2.0.0 is a pre-release. The latest stable version is [0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20).
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) | Run `GTFiles.exe` |
-| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-windows-x86_64.zip) | Run `GTFiles.exe` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) | Run `./GTFiles` |
 | macOS 12+ · Universal (0.0.17) | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Source for all platforms · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-source.zip)
 
-The Windows and Linux archives include English and Portuguese manuals. The Windows executable was cross-compiled on Linux with MinGW-w64. The macOS app has an ad hoc signature and lacks Apple notarization.
+The Windows and Linux archives include English and Portuguese manuals. The Windows executable was cross-compiled on Linux with MinGW-w64 and has not been run on Windows. The macOS app has an ad hoc signature and lacks Apple notarization.
 
-## What changed in 0.0.20
+## What changed in 2.0.0
 
-- **7-Zip.** Cancelling a 7-Zip operation no longer reports it as completed.
-- **Dragging on X11.** Files dropped onto another GT Files window are now copied there. Before, nothing happened.
-- **Keyboard selection.** `Shift` with the arrow keys keeps the whole selection when the computer is busy.
-- **Interface.** Text in the address and search boxes is vertically centered. In Portuguese, the status bar time uses a decimal comma.
-- **Search.** The message about old `.doc`, `.xls` and `.ppt` files no longer mentions Linux on other systems.
+- **New interface.** The windows, menus and dialogs were rebuilt with [Rune](https://github.com/anomalyco/rune). Settings still has the light and dark themes, the accent color and the language, and your preferences file keeps working.
+- **Columns.** Drag a heading to move its column and a divider to change its width, in the file list and in the search results. From the keyboard, press `Tab` to reach the headings, use the arrows to choose one, `Enter` to sort and `Shift+F10` for the other options.
+- **Sorting.** The first click puts the largest files, the most recent dates or the names from A to Z first.
+- **Search results.** The location starts at the searched folder, and files with the same name keep the same order.
+- **Removed.** Version 2 has no Google Drive backup, no X11 support and no macOS package.
+- **CPU and memory.** When opening a folder with 100,000 files on Linux, GT Files used 600 ms of CPU time in the first three seconds, up from 350 ms in 0.0.20. Resident memory rose from 185 to 253 MiB. [Test details](docs/benchmark/README.md#startup-on-wayland)
 
 ## Performance
 
@@ -254,7 +257,7 @@ For macOS, check out `v0.0.17` and follow the [universal build instructions](doc
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
 ```bash
-git clone --branch v0.0.20 https://github.com/germanohs/gtfiles.git
+git clone --branch v2.0.0 https://github.com/germanohs/gtfiles.git
 cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
@@ -270,4 +273,4 @@ GT_NO_BUMP=1 cargo build --release --locked --target x86_64-pc-windows-gnu
 
 ## License
 
-[MIT](LICENSE) · [Phosphor Icons · MIT](assets/fonts/LICENSE-MIT) · [Apache 2.0](assets/fonts/LICENSE-APACHE)
+[MIT](LICENSE) · [Rune · MIT](https://github.com/anomalyco/rune/blob/592a9dfbd56a684ea8912e29e75b09eeeff8ecc9/LICENSE) · [IBM Plex Sans · OFL 1.1](vendor/kit-rune/assets/fonts/IBMPlexSans-LICENSE.txt) · [Inter · OFL 1.1](https://github.com/anomalyco/rune/blob/592a9dfbd56a684ea8912e29e75b09eeeff8ecc9/crates/rune-text-fonts/assets/Inter-LICENSE.txt) · [Phosphor Icons · MIT](vendor/kit-rune/assets/Phosphor-LICENSE.txt)

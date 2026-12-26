@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 0.0.20** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md#english).
+This manual covers **GT Files 2.0.0** on Windows and Linux (Wayland). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md#english).
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -28,7 +28,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [0.0.20 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [2.0.0 package](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 To build from source on Linux, install stable Rust, Clang and LLD. Run these commands in the source directory.
 
@@ -75,7 +75,7 @@ The Explorer page has these parts:
 - **Search box**, to the right of the address.
 - **Command bar**: New folder, Cut, Copy, Paste, Rename, Delete, Compress and Properties. On the right are Advanced search, Also search in subfolders, Show hidden files, Details, Operations in progress and Settings.
 - **Left pane**, with four groups: **Folder tree** (with Home, your home folder, and File system, the root), **Favorites**, **This computer** (disks and partitions) and **Network**. The arrow of each group expands or collapses it.
-- **File list**, with the columns Name, Date modified, Type and Size. Click a column header to sort by it; click again to reverse. The first click puts the largest first in Size, the most recent first in Date modified, and alphabetical order in Name and Type. Drag a header to move its column, and the divider between two headers to change the width; double-click a divider to restore the default widths. Right-click a header to do the same without dragging. Folders always come before files.
+- **File list**, with the columns Name, Date modified, Type and Size. Click a column header to sort by it; click again to reverse. The first click puts the largest first in Size, the most recent first in Date modified, and alphabetical order in Name and Type. Drag a header to move its column, and the divider between two headers to change the width; double-click a divider to restore the default widths. Right-click a header to do the same without dragging. From the keyboard, press `Tab` to reach the headers, use the arrows to choose one, `Enter` to sort and the Menu key or `Shift+F10` to move or resize it. Folders always come before files.
 - **Details pane**, on the right, with information about the selected item and a preview of text files. It appears in wide windows.
 - **Status bar**, at the bottom, with the number of folders and files, the total size, the selection, the time taken to read the folder and the number of threads in use.
 

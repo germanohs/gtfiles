@@ -4,37 +4,40 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Windows e Linux</strong></p>
 
-[English](README.md) · **Português** · [v0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Windows e no Linux (Wayland)**. No macOS e no X11, use as [versões anteriores](#macos-e-x11). Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 0.0.20** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
+**Baixar GT Files 2.0.0 (pré-lançamento)** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
 
-**Novidades da 0.0.20** · Correções no 7-Zip, no arraste no X11 e na seleção pelo teclado. [Ver mudanças](#novidades-da-0020)
+**Novidades da 2.0.0** · Interface nova, com colunas que mudam de lugar e de largura. [Ver mudanças](#novidades-da-200)
 
-![GT Files 0.0.15 em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
+![GT Files 2.0.0 em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-0020) · [Novidades](#novidades-da-0020) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Plataformas](#recursos-por-plataforma) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-200) · [Novidades](#novidades-da-200) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Plataformas](#recursos-por-plataforma) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 0.0.20
+## Baixar 2.0.0
+
+A versão 2.0.0 é um pré-lançamento. A versão estável mais recente é a [0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20).
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) | Abra `GTFiles.exe` |
-| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-windows-x86_64.zip) | Abra `GTFiles.exe` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 | macOS 12+ · Universal (0.0.17) | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Código-fonte das três plataformas · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-source.zip)
 
-Os pacotes de Windows e Linux incluem os manuais em português e inglês. O executável do Windows foi compilado com MinGW-w64 no Linux. O aplicativo para macOS tem assinatura ad hoc e não tem notarização da Apple.
+Os pacotes de Windows e Linux incluem os manuais em português e inglês. O executável do Windows foi compilado com MinGW-w64 no Linux e não foi executado no Windows. O aplicativo para macOS tem assinatura ad hoc e não tem notarização da Apple.
 
-## Novidades da 0.0.20
+## Novidades da 2.0.0
 
-- **7-Zip.** Cancelar uma operação do 7-Zip não aparece mais como concluída.
-- **Arraste no X11.** Arquivos soltos em outra janela do GT Files agora são copiados para lá. Antes, nada acontecia.
-- **Seleção pelo teclado.** `Shift` com as setas mantém a seleção inteira quando o computador está ocupado.
-- **Interface.** O texto dos campos de endereço e de pesquisa fica centralizado na altura. Em português, o tempo na barra de status usa vírgula decimal.
-- **Pesquisa.** A mensagem sobre arquivos `.doc`, `.xls` e `.ppt` antigos não cita mais o Linux em outros sistemas.
+- **Interface nova.** As janelas, os menus e os diálogos foram refeitos com o [Rune](https://github.com/anomalyco/rune). As Configurações continuam com os temas claro e escuro, a cor de destaque e o idioma, e o seu arquivo de preferências continua valendo.
+- **Colunas.** Arraste um título para mudar a coluna de lugar e uma divisória para mudar a largura, na lista de arquivos e nos resultados da pesquisa. Pelo teclado, chegue aos títulos com `Tab`, escolha um com as setas, ordene com `Enter` e veja as outras opções com `Shift+F10`.
+- **Ordenação.** No primeiro clique, a lista mostra os arquivos maiores primeiro, as datas mais recentes primeiro ou os nomes de A a Z.
+- **Resultados da pesquisa.** O local começa na pasta pesquisada, e os arquivos de mesmo nome ficam sempre na mesma ordem.
+- **O que saiu.** A versão 2 não tem o backup no Google Drive, não abre no X11 e não tem pacote para macOS.
+- **CPU e memória.** Ao abrir uma pasta com 100 mil arquivos no Linux, o GT Files usou 600 ms de CPU nos três primeiros segundos, ante 350 ms na 0.0.20. A memória residente passou de 185 para 253 MiB. [Detalhes do teste](docs/benchmark/README.pt-BR.md#abertura-no-wayland)
 
 ## Desempenho
 
@@ -254,7 +257,7 @@ Para macOS, use a tag `v0.0.17` e siga as [instruções de compilação universa
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
 ```bash
-git clone --branch v0.0.20 https://github.com/germanohs/gtfiles.git
+git clone --branch v2.0.0 https://github.com/germanohs/gtfiles.git
 cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
@@ -270,4 +273,4 @@ GT_NO_BUMP=1 cargo build --release --locked --target x86_64-pc-windows-gnu
 
 ## Licença
 
-[MIT](LICENSE) · [Phosphor Icons · MIT](assets/fonts/LICENSE-MIT) · [Apache 2.0](assets/fonts/LICENSE-APACHE)
+[MIT](LICENSE) · [Rune · MIT](https://github.com/anomalyco/rune/blob/592a9dfbd56a684ea8912e29e75b09eeeff8ecc9/LICENSE) · [IBM Plex Sans · OFL 1.1](vendor/kit-rune/assets/fonts/IBMPlexSans-LICENSE.txt) · [Inter · OFL 1.1](https://github.com/anomalyco/rune/blob/592a9dfbd56a684ea8912e29e75b09eeeff8ecc9/crates/rune-text-fonts/assets/Inter-LICENSE.txt) · [Phosphor Icons · MIT](vendor/kit-rune/assets/Phosphor-LICENSE.txt)
