@@ -1,5 +1,6 @@
 //! Navegação entre pastas e abas, histórico e seleção da lista.
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::{GtApp, ToastKind};
 use crate::app::controller::ExplorerController;
@@ -16,7 +17,7 @@ impl GtApp {
         self.selection().map(|i| i.full_path.clone()).collect()
     }
 
-    pub(super) fn selection_totals(&mut self) -> (usize, u64) {
+    pub(in crate::gui) fn selection_totals(&self) -> (usize, u64) {
         let st = &self.ctrl.state;
         if self.selected.is_empty() {
             return (0, 0);
@@ -24,7 +25,7 @@ impl GtApp {
         if self.selected.len() == st.all_items.len() && st.visible.len() == st.all_items.len() {
             return (st.dir_count, st.visible_bytes);
         }
-        if let Some(cached) = self.selection_totals_cache {
+        if let Some(cached) = self.selection_totals_cache.get() {
             return cached;
         }
         let totals = self.selection().fold((0, 0), |(dirs, bytes), item| {
@@ -34,13 +35,12 @@ impl GtApp {
                 (dirs, bytes + item.size)
             }
         });
-        self.selection_totals_cache = Some(totals);
+        self.selection_totals_cache.set(Some(totals));
         totals
     }
 
     pub(super) fn clear_selection_cache(&mut self) {
-        self.preview = None;
-        self.selection_totals_cache = None;
+        self.selection_totals_cache.set(None);
     }
 
     pub fn clear_selection(&mut self) {
@@ -68,7 +68,7 @@ impl GtApp {
     }
 
     /// Sobe/volta/avança e já deixa selecionada (e visível) a pasta de onde se veio,
-    /// como no Dolphin e no Explorer do Windows.
+    /// como no Dolphin.
     pub fn nav_up(&mut self) {
         self.nav_step(ExplorerController::go_up);
     }
@@ -108,8 +108,9 @@ impl GtApp {
     pub fn after_navigation(&mut self) {
         self.clear_selection();
         self.reselect.clear();
-        self.search_input = self.ctrl.state.active_tab().search_text.clone();
-        self.address_edit = None;
+        let text = self.ctrl.state.active_tab().search_text.clone();
+        self.search.replace_text(&text);
+        self.address = None;
         self.scroll_to_row = Some(0);
         self.restore_offset = self.saved_offset();
     }
@@ -123,7 +124,7 @@ impl GtApp {
     }
 
     pub(in crate::gui) fn open_path(&mut self, path: PathBuf, is_directory: bool) {
-        if is_directory && !crate::core::paths::is_application_bundle(&path) {
+        if is_directory {
             self.navigate(path);
         } else if let Err(err) = crate::platform::desktop::open_with_default_app(&path) {
             self.toast(
@@ -152,29 +153,74 @@ impl GtApp {
     /// Recarrega a pasta mantendo a seleção atual (por caminho).
     pub fn reload_keep_selection(&mut self) {
         self.restore_offset = self.saved_offset();
-        // Sem limite: Ctrl+A numa pasta enorme voltaria só com parte dos itens selecionada.
-        self.reselect = self.selection().map(|i| i.full_path.clone()).collect();
-        self.selected.clear();
-        self.selection_totals_cache = None;
+        // Outra recarga antes de os itens chegarem: vale a seleção que a primeira guardou.
+        let previous = (!self.ctrl.state.is_loading).then(|| self.ctrl.state.all_items.clone());
         self.ctrl.reload();
+        if let Some(mut items) = previous {
+            // A leitura já começou. Se ninguém mais usa a lista antiga, transfira
+            // os caminhos sem alocar uma segunda cópia de cada nome após Ctrl+A.
+            self.reselect = if let Some(items) = Arc::get_mut(&mut items) {
+                self.selected
+                    .iter()
+                    .filter_map(|&i| {
+                        items
+                            .get_mut(i)
+                            .map(|item| std::mem::take(&mut item.full_path))
+                    })
+                    .collect()
+            } else {
+                self.selected
+                    .iter()
+                    .filter_map(|&i| items.get(i).map(|item| item.full_path.clone()))
+                    .collect()
+            };
+        }
+        self.selected.clear();
+        self.selection_totals_cache.set(None);
     }
 
     pub fn select_all(&mut self) {
         self.clear_selection_cache();
         self.nav_focus = None;
-        self.selected = self.ctrl.state.visible.iter().copied().collect();
+        let st = &self.ctrl.state;
+        self.selected = if st.visible.len() == st.all_items.len() {
+            // Sem filtro a ordem visual é apenas uma permutação dos índices.
+            (0..st.all_items.len()).collect()
+        } else {
+            st.visible.iter().copied().collect()
+        };
     }
 
     pub(in crate::gui) fn exit_search(&mut self) {
         self.search_debounce = None;
-        self.search_input.clear();
+        self.search.replace_text("");
         self.ctrl.clear_search();
         self.clear_selection();
     }
 
+    /// Esc e Parar desfazem também o que ainda está esperando o fim da digitação.
+    pub(super) fn cancel_search_input(&mut self) {
+        self.search_debounce = None;
+        if self.ctrl.state.active_tab().active_search_request.is_some() {
+            self.search
+                .replace_text(&self.ctrl.state.active_tab().search_text);
+            if self.ctrl.state.is_searching {
+                self.ctrl.cancel_search();
+            }
+        } else if self.ctrl.state.is_searching {
+            self.search.replace_text("");
+            self.ctrl.cancel_search();
+            self.clear_selection();
+        } else if !self.ctrl.state.active_tab().search_text.is_empty() {
+            self.exit_search();
+        } else {
+            self.search.replace_text("");
+        }
+    }
+
     pub(super) fn apply_search_input(&mut self) {
-        if self.search_input != self.ctrl.state.active_tab().search_text {
-            let text = self.search_input.clone();
+        if self.search.text != self.ctrl.state.active_tab().search_text {
+            let text = self.search.text.clone();
             self.ctrl.set_search_text(text);
             self.clear_selection();
         }
@@ -194,13 +240,12 @@ impl GtApp {
             } else {
                 (row, anchor)
             };
-            if !ctrl {
-                self.selected.clear();
-            }
-            for r in a..=b {
-                if let Some(&i) = self.ctrl.state.visible.get(r) {
-                    self.selected.insert(i);
-                }
+            let rows = self.ctrl.state.visible.iter().skip(a).take(b - a + 1);
+            if ctrl {
+                self.selected.extend(rows);
+            } else {
+                // De uma vez: com a tecla repetindo em listas enormes, item a item a janela trava.
+                self.selected = rows.copied().collect();
             }
         } else if ctrl {
             if !self.selected.remove(&idx) {
@@ -213,7 +258,7 @@ impl GtApp {
             self.anchor_row = Some(row);
         }
         self.cursor_row = Some(row);
-        if self.rename.as_ref().is_some_and(|(i, _, _)| *i != idx) {
+        if self.rename.is_some_and(|i| i != idx) {
             self.rename = None;
         }
     }
@@ -249,9 +294,6 @@ impl GtApp {
 
     /// Guarda as abas abertas e a aba ativa para reabrir na próxima sessão (só realoca se mudou).
     pub fn remember_session(&mut self) {
-        if std::env::var_os("GT_SCREENSHOT").is_some() {
-            return;
-        }
         let st = &mut self.ctrl.state;
         let unchanged = st.settings.last_active_tab == st.active_tab_index()
             && st.settings.last_tabs.len() == st.tabs().len()

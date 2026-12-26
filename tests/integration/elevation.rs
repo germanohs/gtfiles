@@ -1,6 +1,4 @@
-//! Argumentos de `cp`, `mv` e `rm` como root. Só no Linux: no Windows a elevação reexecuta o
-//! próprio programa.
-#![cfg(target_os = "linux")]
+//! Argumentos de `cp`, `mv` e `rm` como root.
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};

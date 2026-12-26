@@ -2,6 +2,7 @@
 //! que o kernel aceita, em um arquivo sem nome que só aparece na pasta quando está completo.
 mod entries;
 mod extent;
+mod kio;
 mod pipeline;
 
 use std::ffi::{CString, OsStr};
@@ -60,6 +61,8 @@ pub struct LinuxNativeCopier {
     batch: BtrfsBatch,
     /// Antecipa a gravação em disco e espera os dados antes de publicar o arquivo.
     pub continuous_write: bool,
+    /// A operação comum de cópia nunca exclui os arquivos de origem.
+    pub(crate) keep_source: bool,
     /// `false` once `O_TMPFILE` + `linkat` proved unavailable here (filesystem, kernel or no `/proc`).
     tmpfile: bool,
     pub(in crate::platform) dest_dir: crate::platform::files::DestinationDir,
@@ -72,6 +75,7 @@ impl LinuxNativeCopier {
             parallel_ranges: false,
             batch: BtrfsBatch::Off,
             continuous_write: false,
+            keep_source: false,
             // `linkat` of an unnamed file: the direct form works for unprivileged processes only on
             // recent kernels; older ones need the `/proc/self/fd` form, so without `/proc` stay off.
             tmpfile: Path::new("/proc/self/fd").is_dir(),
@@ -151,7 +155,7 @@ impl LinuxNativeCopier {
         }
         // SAFETY: o descritor acabou de ser aberto e passa a pertencer ao File.
         let mut dst_file = unsafe { File::from_raw_fd(fd) };
-        self.fill(src_file, src_meta, &mut dst_file, cancel, on_written)?;
+        self.fill(src_file, src_meta, &mut dst_file, cancel, on_written, None)?;
         Ok(Some(dst_file))
     }
 
@@ -163,12 +167,15 @@ impl LinuxNativeCopier {
         dst_file: &mut File,
         cancel: &CancelToken,
         on_written: &mut F,
+        path: Option<&Path>,
     ) -> io::Result<()>
     where
         F: FnMut(u64) -> Result<(), io::Error>,
     {
         let src_fd = src_file.as_raw_fd();
         let dst_fd = dst_file.as_raw_fd();
+        let mode = src_meta.mode & 0o777;
+        let remote = kio::prepare(dst_file, path, mode)?;
 
         let length = src_meta.len;
         if length > 0 {
@@ -191,25 +198,12 @@ impl LinuxNativeCopier {
         // Copy user.* extended attributes (Linux equivalent of NTFS Alternate Data Streams).
         copy_user_xattrs(src_fd, dst_fd);
 
-        // Preserve nanosecond access/modification timestamps BEFORE restricting permissions.
-        set_fd_times(
-            dst_fd,
-            src_meta.atime_sec,
-            src_meta.atime_nsec,
-            src_meta.mtime_sec,
-            src_meta.mtime_nsec,
-        )?;
-
-        // Preserve exact POSIX permission bits (including read-only and executable bits),
-        // stripping setuid/setgid for safety on copies.
-        let mode = src_meta.mode & 0o0777;
-        // SAFETY: `dst_fd` está aberto, e a chamada não usa memória do processo.
-        let rc = unsafe { libc::fchmod(dst_fd, mode) };
-        if rc != 0 {
-            return Err(io::Error::last_os_error());
+        let metadata = preserve_metadata(dst_fd, src_meta, mode);
+        if remote {
+            kio::finish(dst_file, length, mode, self.keep_source, metadata)
+        } else {
+            metadata
         }
-
-        Ok(())
     }
 
     fn copy_content<F>(
@@ -266,6 +260,23 @@ impl Default for LinuxNativeCopier {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Datas antes das permissões, que podem retirar a escrita. O modo já
+/// exclui setuid e setgid.
+fn preserve_metadata(fd: libc::c_int, source: &FileSnapshot, mode: u32) -> io::Result<()> {
+    set_fd_times(
+        fd,
+        source.atime_sec,
+        source.atime_nsec,
+        source.mtime_sec,
+        source.mtime_nsec,
+    )?;
+    // SAFETY: o arquivo está aberto e a chamada não usa memória do processo.
+    if unsafe { libc::fchmod(fd, mode) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Copies `user.*` extended attributes from source fd to destination fd (best-effort on filesystems without xattr).

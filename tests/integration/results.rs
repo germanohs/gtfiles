@@ -8,7 +8,8 @@ use tempfile::TempDir;
 use gt_files::app::export::export_search_results;
 use gt_files::app::search_service::{FileSearchProgress, FileSearchService};
 use gt_files::core::models::{
-    ContentMatchLine, ContentSearchSummary, ExplorerItem, format_elapsed_precise,
+    ContentMatchLine, ContentSearchSummary, ExplorerItem, SortColumn, format_elapsed_precise,
+    sort_indices,
 };
 use gt_files::core::operation_progress::CancelToken;
 use gt_files::core::search_query::{ContentSearchMode, SearchRequest};
@@ -122,7 +123,7 @@ fn rows_are_a_header_the_lines_and_a_blank() {
     });
     let it2 = ExplorerItem::from_path(&p2).unwrap();
     let items = [it1, it2];
-    let rows = ResultRows::build(&items, &[0, 1]);
+    let rows = ResultRows::build(&items, &[0, 1], (SortColumn::Location, true));
     let view: Vec<_> = rows.window(&items, 0..rows.len()).collect();
     assert!(matches!(view[0], ResultRow::Header(it) if it.full_path == p1));
     assert!(matches!(view[1], ResultRow::Line(l) if l.line_number == 1));
@@ -178,4 +179,33 @@ fn export_brings_the_lines_or_only_the_list() {
     let list_txt = fs::read_to_string(&out_list).unwrap();
     assert!(!list_txt.contains("\tLinha 1:"));
     assert!(list_txt.contains("nota.txt"));
+}
+
+#[test]
+fn same_names_keep_one_order_whatever_was_found_first() {
+    let paths = ["/x/a/mod.rs", "/x/a-b/mod.rs", "/x/B/mod.rs"].map(std::path::PathBuf::from);
+    let meta = fs::symlink_metadata(std::env::current_exe().unwrap()).unwrap();
+    let mut items = paths.map(|path| ExplorerItem {
+        is_directory: false,
+        ..ExplorerItem::from_metadata(path, "mod.rs".into(), &meta)
+    });
+    for column in [
+        SortColumn::Name,
+        SortColumn::Size,
+        SortColumn::Extension,
+        SortColumn::Location,
+    ] {
+        for turn in 0..3 {
+            items.rotate_left(1);
+            let mut order = [0, 1, 2];
+            sort_indices(&items, &mut order, column, true);
+            let places = order.map(|i| items[i].location());
+            assert_eq!(places, ["/x/a", "/x/a-b", "/x/B"], "{column:?}, {turn}");
+        }
+    }
+    let short = |root: &str| items[1].location_from(std::path::Path::new(root));
+    assert_eq!(short("/x"), "x/a-b");
+    assert_eq!(short("/x/a-b"), "a-b");
+    assert_eq!(short("/"), "/x/a-b");
+    assert_eq!(short("/outra/pasta"), "/x/a-b");
 }

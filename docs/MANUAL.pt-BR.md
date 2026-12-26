@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 0.0.20** no Windows e no Linux (Wayland e X11). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md).
+Este manual cobre o **GT Files 2.0.0** no Linux com Wayland.
 
 ## Sumário
 
@@ -23,18 +23,19 @@ Este manual cobre o **GT Files 0.0.20** no Windows e no Linux (Wayland e X11). P
 15. [Atalhos de teclado](#15-atalhos-de-teclado)
 16. [Arquivos do programa](#16-arquivos-do-programa)
 17. [Limites conhecidos](#17-limites-conhecidos)
-18. [Backup no Google Drive](#18-backup-no-google-drive)
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
-Para compilar o código-fonte no Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Na raiz do código-fonte, execute os comandos abaixo.
+Para compilar o código-fonte no Linux, instale Rust estável, Clang e LLD. Na raiz do código-fonte, execute os comandos abaixo.
 
 ```bash
 GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
+
+Para testar uma compilação local sem alterar o atalho da instalação principal, use `GT_NO_BUMP=1 GT_NO_DESKTOP_INTEGRATION=1 cargo build --release --locked` no código em desenvolvimento.
 
 No Linux, na primeira execução o programa registra o próprio ícone e um atalho no menu de aplicativos. Para instalar todos os tamanhos do ícone manualmente:
 
@@ -46,7 +47,6 @@ Programas opcionais, usados só pelos recursos indicados:
 
 | Recurso | Pacote |
 |---|---|
-| Backup no Google Drive | `rclone` |
 | Montar unidades USB, discos e volumes LUKS | `udisks2`, `util-linux`, um agente Polkit |
 | Encontrar computadores e pastas na rede | `avahi`, `smbclient` |
 | Conectar a SMB, SFTP, NFS, FTP e WebDAV | `kio-fuse` (KDE) ou `gvfs` (GNOME), `cifs-utils`, `sshfs` |
@@ -55,19 +55,18 @@ Programas opcionais, usados só pelos recursos indicados:
 | Pesquisar dentro de PDF | `poppler` (`pdftotext`) |
 | Escolher pasta ou arquivo em um diálogo do sistema | `kdialog` ou `zenity` |
 
-Copiar e colar arquivos entre o GT Files e outros gerenciadores (Dolphin, Nautilus, Thunar) funciona sem instalar nada no Wayland. No X11, instale o `xclip`.
+Copiar e colar arquivos entre o GT Files e outros gerenciadores (Dolphin, Nautilus, Thunar) funciona sem instalar nada.
 
 ## 2. A janela
 
-À esquerda fica a navegação do aplicativo, com seis páginas.
+À esquerda fica a navegação do aplicativo, com cinco páginas.
 
 - **Explorador**: as pastas e os arquivos.
 - **Pesquisa**: a pesquisa avançada por nome, conteúdo e datas.
-- [**Google Drive**](#18-backup-no-google-drive) para fazer backups e restaurar arquivos.
 - **Operações**: o andamento das cópias, movimentações, exclusões e compactações.
 - **Configurações** e **Sobre**, no rodapé.
 
-A navegação se adapta à largura da janela: aberta com rótulos em janelas largas, só ícones em janelas médias e escondida atrás do botão de menu em janelas estreitas.
+Em janelas largas, o botão de menu alterna entre os rótulos e só os ícones. Em janelas médias e estreitas ficam só os ícones.
 
 A página Explorador tem estas partes:
 
@@ -76,7 +75,7 @@ A página Explorador tem estas partes:
 - **Caixa de busca**, à direita do endereço.
 - **Barra de comandos**: Nova pasta, Recortar, Copiar, Colar, Renomear, Excluir, Compactar e Propriedades. À direita ficam Pesquisa avançada, Pesquisar também nas subpastas, Mostrar ocultos, Detalhes, Operações em andamento e Preferências.
 - **Painel esquerdo**, com quatro grupos: **Árvore de pastas** (Início e Sistema de arquivos), **Favoritos**, **Este computador** (discos e partições) e **Rede**. A seta de cada grupo expande ou recolhe.
-- **Lista de arquivos**, com as colunas Nome, Modificado em, Tipo e Tamanho. Clique no título de uma coluna para ordenar por ela; clique de novo para inverter. As pastas ficam sempre antes dos arquivos.
+- **Lista de arquivos**, com as colunas Nome, Modificado em, Tipo e Tamanho. Clique no título de uma coluna para ordenar por ela; clique de novo para inverter. O primeiro clique traz os maiores em Tamanho, os mais recentes em Modificado em e a ordem alfabética em Nome e Tipo. Arraste um título para mudar a coluna de lugar e a divisória entre dois títulos para mudar a largura; dois cliques na divisória voltam às larguras padrão. O botão direito no título faz o mesmo sem arrastar. Pelo teclado, chegue aos títulos com `Tab`, escolha um com as setas, ordene com `Enter` e use a tecla Menu ou `Shift+F10` para mudar o lugar ou a largura. As pastas ficam sempre antes dos arquivos.
 - **Painel de detalhes**, à direita, com as informações do item selecionado e uma prévia de arquivos de texto. Ele aparece em janelas largas.
 - **Barra de status**, embaixo, com a quantidade de pastas e arquivos, o tamanho total, a seleção, o tempo de leitura da pasta e o número de threads em uso.
 
@@ -112,11 +111,13 @@ Se uma pasta deixou de existir (foi apagada ou a unidade foi removida), o progra
 
 A área de transferência é a do sistema: o que for copiado no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
 
+**Duplicar na mesma pasta.** Clique com o botão direito sobre um arquivo, uma pasta ou uma seleção e escolha **Duplicar**. A cópia de `relatório.txt` recebe o nome `relatório (2).txt`. Se ele já existir, o GT Files tenta `(3)` e assim por diante. A ação mantém o conteúdo da área de transferência e inclui as subpastas vazias. Na árvore lateral e nos resultados da busca, a cópia fica ao lado do original. No Explorador, use `Ctrl+Z` e confirme para remover as cópias criadas pelo lote.
+
 **Escolhendo o destino.** No menu de contexto, **Copiar para…** e **Mover para…** abrem um seletor de pasta.
 
-**Enviar para outro aplicativo.** Selecione os arquivos e arraste pelo nome ou ícone para fora da janela. Na pesquisa, arraste pelo caminho do arquivo. O GT Files passa o gesto ao sistema ao cruzar a borda da janela. No Linux, o destino pode receber a seleção como cópia via Wayland ou X11. No Windows, o destino negocia a ação com o sistema. Use `Ctrl+Shift+C` para copiar apenas os caminhos como texto.
+**Enviar para outro aplicativo.** Selecione os arquivos e arraste pelo nome ou ícone para fora da janela. Na pesquisa, arraste pela linha do arquivo. O GT Files passa o gesto ao sistema ao cruzar a borda da janela. O destino recebe a seleção como cópia pelo Wayland. Use `Ctrl+Shift+C` para copiar apenas os caminhos como texto.
 
-**Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. No Explorador, arquivos arrastados de outro programa são copiados para a pasta atual. Na página Google Drive, eles entram na seleção do backup.
+**Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. No Explorador, arquivos arrastados de outro programa são copiados para a pasta atual.
 
 **Quando já existe um item com o mesmo nome.** O programa pergunta antes de começar:
 
@@ -128,7 +129,7 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 
 **Ao mover entre discos**, a origem só é apagada depois que tudo foi copiado sem erro.
 
-**Como administrador.** No Linux, o Polkit pede autorização para copiar, mover, colar ou excluir em pastas protegidas. No Windows, o controle de conta de usuário (UAC) permite autorizar cópias e exclusões.
+**Como administrador.** O Polkit pede autorização para copiar, mover, colar ou excluir em pastas protegidas.
 
 ## 6. Criar, renomear e excluir
 
@@ -152,7 +153,7 @@ O desfazer age só sobre os itens da própria operação. Exclusões não podem 
 
 ## 8. Buscar e pesquisar
 
-**Busca rápida.** `Ctrl+F` leva à caixa de busca. Ela filtra a pasta atual pelo nome enquanto você digita. Com **Pesquisar também nas subpastas** ligado, a busca varre as subpastas em paralelo. `Esc` cancela uma busca em andamento.
+**Busca rápida.** `Ctrl+F` leva à caixa de busca. Ela filtra a pasta atual pelo nome enquanto você digita. Com **Pesquisar também nas subpastas** ligado, a busca varre as subpastas em paralelo. A coluna **Local** identifica a pasta de cada resultado, inclusive em janelas estreitas. `Esc` cancela uma busca em andamento.
 
 **Pesquisa avançada.** `Ctrl+Shift+F` ou a página Pesquisa. Pressione `Enter` em qualquer campo dos critérios para pesquisar.
 
@@ -164,11 +165,15 @@ O desfazer age só sobre os itens da própria operação. Exclusões não podem 
 
 Arquivos binários (imagens, vídeos, executáveis) são reconhecidos e ignorados na pesquisa por conteúdo.
 
+Os resultados usam as mesmas colunas da lista do Explorador, com **Local** sempre à vista, e as linhas encontradas aparecem embaixo de cada arquivo. Ordenar, mudar de lugar e mudar a largura funcionam do mesmo jeito; a ordem e as larguras valem para as duas listas, e a ordenação é de cada uma. A exportação segue a ordem da tela.
+
 Nos resultados, o menu de contexto de cada linha abre o arquivo, abre a pasta dele já com o arquivo selecionado ou copia o caminho. **Exportar com linhas…** grava os resultados com as linhas encontradas e **Exportar caminhos…** grava só a lista de arquivos. Uma pesquisa guarda no máximo 1.000.000 de resultados; acima disso o programa avisa que o resultado é parcial.
 
 **Salvar a lista de uma pasta.** No menu de contexto, **Salvar lista de pastas e arquivos…** grava em um arquivo de texto tudo o que existe na pasta e nas subpastas.
 
 ### Índice local opcional no Linux
+
+Por padrão, a pesquisa lê os arquivos diretamente. Quando você ativa o índice, o GT Files grava os dados em arquivos binários próprios.
 
 Em **Pesquisa avançada**, marque **Índice local (texto literal)** para repetir pesquisas em uma árvore de código. A primeira pesquisa constrói o índice e pode demorar mais. Cada nova busca confere os metadados e relê os candidatos. Para fontes ABL antigos, mantenha a opção de UTF-8 com fallback para Windows-1252.
 
@@ -189,11 +194,22 @@ Em **Configurações → Desempenho (threads de E/S)** ficam quatro ajustes, cad
 | Exclusão: scanners | threads que fazem o inventário | 32 |
 | Exclusão: workers | arquivos excluídos ao mesmo tempo | 8 |
 
-Há três perfis prontos:
+Em **Perfis prontos**, o botão destacado indica qual perfil corresponde aos quatro limites atuais. Se você ajustar um valor manualmente e nenhum perfil corresponder, nenhum botão fica destacado.
 
-- **Padrão**: 32 scanners e 8 workers.
-- **HD/USB**: poucas threads, para discos mecânicos e pendrives, onde muita concorrência atrapalha.
-- **NVMe máximo**: scanners e workers no limite do processador.
+- **Padrão** usa 32 scanners e 8 workers na cópia e na exclusão.
+- **HD/USB** usa 4 scanners, 2 workers de cópia e 4 de exclusão. É uma opção para discos mecânicos e pendrives.
+- **Maquina DEV** reduz a concorrência para quem compila enquanto copia ou exclui arquivos.
+- **NVMe máximo** ajusta os limites ao número de threads lógicas do processador.
+
+### Maquina DEV
+
+Este perfil está disponível nas compilações de desenvolvimento posteriores ao pacote 2.0.0. Em janelas largas, a barra de status mostra o perfil correspondente aos quatro limites ou **Personalizado**.
+
+Abra **Configurações → Desempenho → Perfis prontos** e clique em **Maquina DEV**. O GT Files calcula os limites ao clicar. Para a cópia e a exclusão, usa metade das threads lógicas para o inventário e um quarto para a execução, com limites de 8 scanners e 4 workers. Arredonda para uma opção disponível, com o mínimo de 1. Em uma máquina com 8 threads são 4 e 2. Com 16 ou mais, como no Core i9-14900HX, são 8 e 4.
+
+O aplicativo salva os quatro valores para as próximas operações. A pesquisa, o modo de gravação e o intervalo de atualização mantêm os próprios ajustes. O perfil pode reduzir o tempo de CPU e aumentar a duração de uma cópia. Para voltar aos limites originais, clique em **Padrão**.
+
+### Modo de gravação
 
 No Linux, **Modo de gravação** vale para as próximas cópias e para a etapa de cópia ao mover arquivos entre discos.
 
@@ -222,6 +238,8 @@ O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz testes med
 
 **Rede.** O grupo mostra os computadores encontrados na rede local e os atalhos salvos. **Conectar a servidor…** abre o formulário de conexão para SMB, SFTP, NFS, FTP e WebDAV, com servidor, pasta, usuário, domínio e porta. Os atalhos de rede são lembrados, mas as senhas não são gravadas.
 
+**Cópias por SMB, WebDAV e FTP no KDE.** Alguns servidores não aceitam datas ou permissões do Linux. Com o KIO-FUSE, uma cópia pode receber a data do servidor e ficar acessível apenas ao proprietário. O GT Files verifica o tamanho e as permissões informadas pela montagem antes de publicar o arquivo. Se uma movimentação entre volumes não puder preservar os metadados, o original permanece na origem.
+
 **Compartilhar uma pasta.** Em **Propriedades** de uma pasta, a aba **Compartilhar** publica a pasta na rede local pelo Samba: nome do compartilhamento, acesso de convidados e permissão por usuário. **Mostrar o status do Samba** confere se o serviço está instalado e em execução, e **Ver endereços** mostra por quais endereços os outros computadores alcançam a pasta.
 
 ## 11. Compactar e extrair (7-Zip)
@@ -248,18 +266,18 @@ Todas as opções valem na hora, sem botão Salvar.
 
 | Grupo | Opções |
 |---|---|
-| Aparência | tema claro, escuro ou o do sistema; idioma (português, inglês ou o do sistema); altura das linhas da lista |
+| Aparência | tema claro, escuro ou o do sistema; cor de destaque; idioma (português, inglês ou o do sistema); altura das linhas da lista |
 | Painel de detalhes | mostrar ou esconder o painel à direita |
-| Atualizações (Windows e Linux) | procurar versão nova no GitHub ao abrir; se houver, a barra de status mostra um link para a página de download |
-| Colunas da lista de arquivos | mostrar ou esconder Modificado em, Tipo e Tamanho |
-| Janela | lembrar posição e tamanho; abrir via X11/XWayland |
+| Atualizações (Linux x86-64) | procurar versão nova no GitHub ao abrir; se houver, a barra de status mostra um link para a página de download |
+| Colunas da lista de arquivos | mostrar ou esconder Modificado em, Tipo e Tamanho; a ordem e a largura mudam na própria lista |
+| Janela | lembrar tamanho e posição |
 | Desempenho (threads de E/S) | scanners e workers de cópia e exclusão, perfis prontos, modo de gravação no Linux e intervalo de atualização do progresso |
 | Pesquisa | buscar também nas subpastas |
 | Painel esquerdo ao abrir o app | quais grupos começam abertos |
 | Menu das pastas: terminal | quais comandos aparecem no menu de contexto |
 | Arquivo de configuração | onde as preferências são gravadas |
 
-Sobre a posição da janela: no Wayland os aplicativos não podem escolher a própria posição. O tamanho é guardado pelo programa. Para a posição, no KDE Plasma o botão **Criar regra** cria uma regra de janela do KWin. A alternativa é **Abrir via X11/XWayland**, que lembra a posição mas deixa o texto menos nítido em escala fracionária.
+O GT Files lembra o tamanho da janela. No Wayland, o compositor decide a posição. No KDE Plasma, **Criar regra** permite que o KWin restaure essa posição.
 
 ## 15. Atalhos de teclado
 
@@ -302,59 +320,5 @@ Atenção: `cargo clean` apaga a pasta `target/` e, com ela, o `GTFiles.conf` qu
 - A exclusão é sempre permanente. Não há lixeira.
 - A interface existe só em português e inglês. As datas aparecem sempre como dia/mês/ano.
 - No Explorador, os arquivos de outro programa caem na pasta atual, mesmo quando soltos sobre uma subpasta.
-- No Wayland, lembrar a posição da janela depende de uma regra do KDE ou de abrir via X11.
-- No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.
-
-## 18. Backup no Google Drive
-
-
-Abra **Google Drive** na barra lateral. Se aparecerem só ícones, use o menu no canto superior esquerdo para ver os nomes.
-
-![Opções de envio pelo site e backup automático](images/10_google_drive.pt-BR.png)
-
-### Enviar agora pelo site
-
-Clique em **Abrir o Drive**. No [Google Drive](https://drive.google.com/drive/my-drive), escolha **Novo → Upload de pasta** ou **Upload de arquivo**. Selecione os itens e acompanhe o envio no navegador. O [envio manual](https://support.google.com/drive/answer/2424368?hl=pt-BR) funciona sem configurar o rclone. O site não recebe automaticamente a seleção feita no GT Files. O agendamento, o histórico e a verificação do GT Files valem para o backup integrado.
-
-### Configurar o backup automático
-
-Clique em **Configurar conexão própria**. Isso permite usar o GT Files com a cota do seu próprio aplicativo. Se já tem o JSON do Google para computador, pule para a etapa 5.
-
-1. No [Google Cloud](https://console.cloud.google.com/projectcreate), crie ou selecione um projeto seu, por exemplo, **GTFiles**. Use o mesmo projeto nas próximas etapas.
-2. Abra [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) e clique em **Ativar**.
-3. Em [Branding](https://console.cloud.google.com/auth/branding), clique em **Começar** se necessário. Informe o nome do aplicativo e seu e-mail. Para uma conta pessoal, escolha **Externo**. Em [Público-alvo](https://console.cloud.google.com/auth/audience), adicione sua conta aos usuários de teste se o projeto estiver em teste.
-4. Em [Clientes](https://console.cloud.google.com/auth/clients), clique em **Criar cliente OAuth**, escolha **Aplicativo para computador**, clique em **Criar** e baixe o arquivo JSON. Guarde-o fora das pastas de backup. Veja também o [guia do Google](https://developers.google.com/workspace/drive/api/quickstart/go?hl=pt-br#authorize_credentials_for_a_desktop_application).
-5. Na tela **Conexão própria** do GT Files, arraste o JSON para a janela ou clique em **Escolher JSON e conectar…**. No navegador, confira o nome do aplicativo, escolha a conta e autorize. Informe sua senha somente na página do Google. A conexão só é salva depois de verificar o acesso.
-
-![Guia para configurar o cliente do Google e importar o JSON](images/11_google_drive.pt-BR.png)
-
-Em projetos externos em teste, o [Google limita a autorização do Drive a sete dias](https://developers.google.com/identity/protocols/oauth2#expiration). Para uso contínuo, consulte os requisitos do Google e o status de publicação em **Público-alvo**.
-
-### Primeiro backup
-
-1. Clique em **Escolher pasta** ou arraste os arquivos e pastas para a página do Drive. Confira a lista.
-2. Clique em **Fazer backup** e aguarde **Backup verificado**. As cópias ficam em **Meu Drive → GTFiles → Atual**.
-3. Para repetir o backup, abra **Backup agendado**, escolha a frequência e clique em **Agendar seleção**. O login sozinho não ativa envios.
-
-### Se aparecer o erro 403 de limite de login
-
-**Tentar login compartilhado** pede acesso em nome do rclone. O [erro `rate_limit_exceeded`](https://support.google.com/cloud/answer/9028764?hl=pt-BR) indica que o Google limitou novas autorizações desse aplicativo. Mesmo que o aviso apareça apenas no navegador, volte ao GT Files e clique em **Abrir o Drive** ou **Configurar conexão própria**. A tentativa anterior será encerrada e sua seleção será preservada. Você pode tentar o login compartilhado mais tarde.
-
-Se a página de autorização não abrir, use **Reabrir navegador**. A espera termina após cinco minutos. **Cancelar** encerra a tentativa sem criar um novo destino.
-
-### Copiar e recuperar
-
-- No Explorador, selecione arquivos ou pastas e clique com o botão direito em **Backup no Google Drive…**. A seleção permanece na lista enquanto você entra na conta. Use **Simular** para estimar o envio e **Ver espaço livre** para consultar a capacidade.
-- Cada origem ganha um identificador baseado no caminho em `GTFiles/Atual`. Uma nova execução copia os arquivos novos e alterados. As exclusões locais não apagam cópias remotas. As versões substituídas ficam em `GTFiles/Historico`, agrupadas por execução. O histórico ocupa espaço até você removê-lo. Não representa uma cópia completa de cada data.
-- A verificação de integridade roda depois da transferência. Links simbólicos não são seguidos. Se a seleção incluir a configuração do rclone, escolha pastas de dados separadas. O cancelamento pode deixar arquivos já transferidos. Execute novamente para concluir.
-- Em **Histórico e restauração**, abra uma pasta e use **Restaurar pasta**, ou clique no arquivo desejado. Escolha a pasta de destino. O GT Files cria uma subpasta nova e verifica os arquivos restaurados. Teste a recuperação antes de depender da cópia.
-- **Backup agendado → Agendar seleção** guarda um plano por usuário. O primeiro envio ocorre após um dia, uma semana ou um mês, no horário em que o plano foi criado. Se o app estiver fechado, a tarefa atrasada roda na próxima abertura. Não há serviço em segundo plano após sair. Use **Desativar agendamento** antes de trocar a conexão ou mudar as origens.
-
-### Opções avançadas e privacidade
-
-- Para o backup integrado, instale o [rclone](https://rclone.org/install/) e clique em **Atualizar conexões**. O GT Files procura o executável no PATH e também em `~/.local/bin` no Linux. A integração foi testada com a versão 1.76.1.
-- Em **Opções avançadas**, você também pode informar o ID e o segredo de um cliente para computador. Não publique nem compartilhe o JSON. O GT Files protege o arquivo no caminho de importação, inclusive quando a seleção contém a pasta dele. Guarde eventuais cópias e arquivos movidos fora do backup.
-- As novas conexões usam a permissão [drive.file](https://rclone.org/drive/#drive-file). O acesso depende do cliente usado ao criar os arquivos. Se você mudar de cliente ou revogar o acesso, os backups antigos podem ficar visíveis apenas no site. Use o mesmo cliente para reencontrá-los.
-- Se você já usa o rclone, selecione uma conexão `drive` autorizada ou um [destino criptografado](https://rclone.org/crypt/) do tipo `crypt`. Confira se o destino aponta para a conta correta e guarde a chave fora do backup. Conexões externas conservam as próprias permissões e configurações.
-
-No Linux, a conexão criada pelo GT Files fica em `$XDG_CONFIG_HOME/gt-files/drive/rclone.conf` (normalmente `~/.config/gt-files/drive/rclone.conf`). No Windows fica em `%APPDATA%/GTFiles/drive` e no macOS em `~/Library/Application Support/GTFiles/drive`. O plano fica ao lado em `schedule.json`. Proteja esse diretório. A configuração do rclone contém credenciais e fica separada de `GTFiles.conf`. **Desconectar** remove a conexão local criada pelo aplicativo. Para revogar o acesso, use sua Conta Google. Gerencie conexões externas com `rclone config`.
+- No Linux, o programa precisa de uma sessão Wayland; não abre no X11.
+- No Wayland, lembrar a posição da janela depende de uma regra do KDE.

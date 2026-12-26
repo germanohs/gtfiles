@@ -2,6 +2,21 @@
 
 [English](README.md) · **Português** · [GT Files](../../README.pt-BR.md) · [Relatório 0.0.13](../releases/v0.0.13.md)
 
+## Uso e desempenho no Linux
+
+[Testes da versão em desenvolvimento, 26 de dezembro de 2026](estudos/usabilidade-desempenho-2026-12-26.md) · Duplicação, perfil Maquina DEV, navegação, pesquisa, cópia e recuperação de falhas.
+
+## Abertura no Wayland
+
+Em 26 de dezembro de 2026, abrimos cada versão para Linux x64 cinco vezes em uma sessão virtual do KWin. As duas abriram a mesma pasta com 100 mil arquivos de texto vazios em tmpfs, com janela de 1200 × 800 e a busca por atualizações desligada. Invertemos a ordem das versões a cada rodada.
+
+| Mediana por processo | 0.0.20 | 2.0.0 |
+|---|---:|---:|
+| Tempo de CPU nos três primeiros segundos | 350 ms | 600 ms |
+| Memória residente após três segundos | 185,1 MiB | 253,4 MiB |
+
+O tempo de CPU soma o tempo de usuário e de sistema em `/proc/PID/stat`. A memória vem de `VmRSS` em `/proc/PID/status`. Os valores descrevem o consumo de recursos em uma máquina. O teste não mede quanto tempo a janela leva para responder. [Medições por rodada](estudos/interface-wayland-2026-12-26.csv)
+
 ## Estudos no Linux
 
 - [Limite de antecipação de gravação no Btrfs de 64 para 32 MiB](estudos/limite-32-mib-btrfs-2026-12-20.md) · [Medições por rodada](estudos/limite-32-mib-btrfs-2026-12-20.csv)
@@ -17,61 +32,6 @@
 - [Gravação contínua em dois SSDs no Linux](estudos/io-2026-12-19.md) · [Medições por rodada](estudos/io-2026-12-19.csv)
 - [Distribuição da cópia por quantidade e tamanho dos arquivos](estudos/fila-copia-2026-12-19.md) · [Medições por rodada](estudos/fila-copia-2026-12-19.csv)
 - [Melhorias no Linux incluídas na 0.0.15](../../README.pt-BR.md#desempenho) · [Dados por rodada](estudos/revisao-2026-12-18.csv) · [Método](estudos/revisao-2026-12-18.md)
-
-## macOS · 0.0.14
-
-[Como repetir](../macOS.md#repetir-os-testes-publicados) · [48 medições de cópia](v0.0.14/macos.csv) · [12 medições de busca](v0.0.14/macos-search.csv) · [Gerador dos gráficos](../../scripts/macos/plot-macos.py)
-
-### Arquivos pequenos
-
-Para copiar **10.000 arquivos de 4 KiB** no mesmo volume APFS, o GT Files levou **75,8% menos tempo** que o Finder. Entre volumes, as medianas foram **2.415 ms** no GT Files e **3.023 ms** no Finder.
-
-![Cópia de arquivos pequenos no GT Files e no Finder](v0.0.14/macos-small-pt.svg)
-
-Usamos o pacote universal da versão 0.0.14, revisão macos.2. Cada amostra tinha 100 pastas com 100 arquivos de 4 KiB. Descartamos uma rodada de aquecimento por aplicativo e verificamos todas as cópias por SHA-256 fora do cronômetro. A clonagem de blocos pode acelerar as cópias no mesmo volume. [CSV](v0.0.14/macos-small.csv)
-
-### Universal · 1 GiB
-
-![Cópia de 1 GiB entre volumes APFS com o GT Files e o Finder](v0.0.14/macos-large-pt.svg)
-
-Na VM com macOS Sonoma 14.8.9, o GT Files registrou mediana de **824,5 ms** e o Finder de **818,5 ms**. O GT Files terminou primeiro em 2 das 6 rodadas. [Medições em CSV](v0.0.14/macos-large.csv)
-
-O GT Files usa blocos de 8 MiB e solicita escrita sem cache no destino para arquivos de pelo menos 1 GiB entre volumes. Testamos o ZIP universal no Sonoma x86_64. O segundo volume era uma imagem no mesmo disco virtual. Descartamos um aquecimento por aplicativo, alternamos a ordem e conferimos cada cópia por SHA-256 fora do cronômetro.
-
-| Rodada | GT Files | Finder |
-|---:|---:|---:|
-| 1 | 763 ms | 854 ms |
-| 2 | 835 ms | 783 ms |
-| 3 | 814 ms | 859 ms |
-| 4 | 1133 ms | 935 ms |
-| 5 | 876 ms | 683 ms |
-| 6 | 704 ms | 702 ms |
-
-### Resultados históricos (macos.1) · Cópia com o Finder
-
-![Cópias no macOS com o GT Files e o Finder, no mesmo volume APFS e entre volumes](v0.0.14/macos-pt.svg)
-
-Mediana em milissegundos, com o menor e o maior tempo entre parênteses.
-
-| Destino APFS | Amostra | GT Files | Finder |
-|---|---|---:|---:|
-| Mesmo volume | 10.000 × 4 KiB | **675,5 ms** (618–1.050) | 3.546,5 ms (3.056–3.966) |
-| Mesmo volume | 1 × 1 GiB | **37 ms** (33–40) | 79 ms (51–738) |
-| Outro volume | 10.000 × 4 KiB | **2.574 ms** (2.041–3.434) | 3.180 ms (3.066–4.275) |
-| Outro volume | 1 × 1 GiB | 3.448,5 ms (823–7.291) | **1.179 ms** (907–1.389) |
-
-- **Ambiente.** macOS Sonoma 14.8.9 em VM QEMU/KVM x86_64, 8 vCPUs, 8 GiB de RAM e disco SATA virtual de 128 GiB. O segundo volume era uma imagem APFS expansível de 4 GiB no mesmo disco. Esses tempos descrevem a VM. A clonagem no mesmo volume pode evitar a gravação de todos os bytes.
-- **Amostras.** Uma pasta com 100 subpastas de 100 arquivos de 4 KiB ou uma pasta com um arquivo de 1 GiB gerado com dados aleatórios. Cada cópia teve destino novo. A verificação de nomes, tamanhos e SHA-256 ficou fora do cronômetro, ignorando `.DS_Store`. Todas as cópias passaram.
-- **Método.** O Finder recebeu o comando síncrono `duplicate` via AppleScript. O [aplicativo universal](https://github.com/germanohs/gtfiles/tree/v0.0.14-macos.1) registrou `wall_ms` do início da operação até a interface detectar o fim, com 32 leitores de diretório e 8 threads de cópia. Abertura dos aplicativos e preparação ficaram de fora. Sem limpeza de cache ou sincronização forçada do disco.
-- **Variação.** Cada teste descartou um aquecimento por programa e alternou a ordem nas seis rodadas seguintes. O GT Files teve a menor mediana em três cenários. O Finder venceu quatro das seis rodadas de 1 GiB entre volumes. Nesse caso o GT Files variou de 823 a 7.291 ms.
-
-### Busca por conteúdo
-
-![Busca de conteúdo no GT Files e no Spotlight](v0.0.14/macos-search-pt.svg)
-
-Em 10.000 arquivos de texto, os dois comandos retornaram os mesmos 100 caminhos. O GT Files leu o conteúdo em **33,92 ms** e o Spotlight consultou o índice já pronto em **120,34 ms**.
-
-O [teste de busca](../../scripts/macos/benchmark-spotlight.command) usou 100 pastas com 100 textos de 4 KiB cada. Conferiu os 10.000 caminhos no índice do Spotlight com um termo de controle antes de pesquisar `cobaltharvest`. Cada consulta precisou devolver a lista exata de 100 caminhos. O [programa auxiliar](../../examples/bench_macos_search.rs) usa a pesquisa literal do GT Files sem índice. A consulta `mdfind` usa o Spotlight. O cronômetro inclui iniciar o processo e receber a lista. A criação do índice e a interface do Finder ficam fora da medição. Os tempos são medianas de seis rodadas alternadas após aquecimento.
 
 ## Linux · 0.0.13
 
@@ -89,23 +49,6 @@ Linux com Intel Core i9-14900HX e Samsung 9100 PRO. Oito rodadas por versão ap�
 Em projetos com codificações mistas, prefira **Auto (UTF-8 → ISO-8859-1)**. A busca por `cod-estabel` encontrou 176.824 linhas nesse modo e 9.902 no estrito. Compare os tempos dentro do mesmo modo.
 
 [CSV](v0.0.13/medicoes.csv) · [Latin-1](v0.0.13/flex.csv)
-
-## Windows · 0.0.14
-
-![Tempos de cópia e exclusão no Windows](v0.0.14/windows-pt.svg)
-
-| Windows, mesmo disco virtual | GT Files 0.0.14 | GT Files 0.0.13 | RustyFiles | Explorador | `robocopy` / `rd` |
-|---|---:|---:|---:|---:|---:|
-| Cópia: 10.000 arquivos pequenos (40 MB) | 1,16 s | 1,22 s | 1,72 s | 9,15 s | 1,55 s |
-| Cópia: 150 mídias (3,3 GB) | 0,32 s | 0,33 s | 0,46 s | 0,83 s | 0,31 s |
-| Cópia: Um arquivo de 1,5 GB | 0,33 s | 0,47 s | 0,33 s | 0,35 s | 0,33 s |
-| Cópia: Um arquivo de 4,3 GB | 0,93 s | 1,77 s | 1,35 s | 1,38 s | 1,39 s |
-| Exclusão: 10.000 arquivos pequenos (40 MB) | 0,26 s | 0,30 s | 0,30 s | 0,90 s | 0,41 s |
-| Exclusão: 150 mídias (3,3 GB) | 0,28 s | 0,28 s | 0,28 s | 0,28 s | 0,29 s |
-| Exclusão: Um arquivo de 1,5 GB | 0,001 s | 0,11 s | 0,11 s | 0,12 s | 0,11 s |
-| Exclusão: Um arquivo de 4,3 GB | 0,001 s | 0,27 s | 0,28 s | 0,30 s | 0,28 s |
-
-Máquina virtual com Windows Server 2025 (10 núcleos, 8 GB), copiando dentro do disco virtual C: e depois excluindo a cópia de vez. Nenhum programa teve janela: o GT Files pelo `tests/bench_engine.rs`, com as threads padrão do app; o RustyFiles por um programa pequeno que chama `fastcopy::transfer` e `fastdelete::delete_permanent` dele (código do commit c1114dd, compilado com o mesmo alvo `x86_64-pc-windows-gnu`); o Explorador pelo `IFileOperation`, o motor que o Copiar, o Colar e o Excluir dele chamam, sem perguntas (opções `0x0614`); o `robocopy /MT:128` na cópia e o `rd /s /q` na exclusão. Os cinco se revezaram em cada rodada; mediana de 5 rodadas, 9 nos dois arquivos grandes. Na 0.0.14 os arquivos de 1 GiB ou mais não passam pelo cache do Windows, e é por isso também que a cópia deles é excluída em cerca de 1 ms. Discos reais, HDs e pen drives não foram testados. [CSV](v0.0.14/windows.csv)
 
 ## Linux · 0.0.14
 
@@ -146,18 +89,7 @@ As leituras aleatórias sintéticas de 4 KiB medem o SSD separadamente do GT Fil
 [0.0.12 · Linux](../releases/v0.0.12.md) · [0.0.11 · Linux](../releases/v0.0.11.md) · [0.0.10](../releases/v0.0.10.md) · [0.0.9](../releases/v0.0.9.md) · [0.0.8](../releases/v0.0.8.md) · [0.0.7](../releases/v0.0.7.md) · [0.0.7 × 0.0.6](v0.0.7/README.pt-BR.md)
 
 <details>
-<summary>Windows · GT Files 0.0.11 × RustyFiles</summary>
-
-GT Files 0.0.11 e RustyFiles c1114dd em uma VM Windows Server 2025. Cada motor executou três rodadas no mesmo disco virtual. A exclusão removeu a cópia de teste de forma permanente.
-
-![Windows · GT Files 0.0.11 × RustyFiles](imagens/windows-contra-rustyfiles.svg)
-
-[CSV](dados/windows-0.0.11-rustyfiles.csv) · [RustyFiles](https://github.com/gelenmedya/rustyfiles)
-
-</details>
-
-<details>
-<summary>Gráficos anteriores de Linux e Windows, scripts e dados brutos</summary>
+<summary>Gráficos anteriores do Linux, scripts e dados brutos</summary>
 
 ## Desempenho no Linux · 0.0.10 × 0.0.11
 
@@ -213,7 +145,7 @@ A pasta Fontes (122.996 arquivos, 1.742 pastas, 3,6 GB) copiada e depois excluí
 ### O que concluir
 
 - **As rodadas foram ruidosas.** O `cp` levou de 1,6 a 3,0 s e o Dolphin de 251 a 360 s. O GT Files teve a melhor mediana na cópia, mas na melhor rodada dele (1,59 s) o `cp` levou 1,61 s: os dois não se distinguem nesta série. Na exclusão o `rm` ficou à frente na mediana, e a faixa do GT Files (0,97 a 1,52 s) se cruza com a do Dolphin.
-- **A primeira série completa foi descartada.** Ela rodou com a máquina virtual do Windows aberta (8 GB de memória, com o PC usando swap) e todos os programas ficaram cerca de duas vezes mais lentos, então foi refeita com a máquina fechada. A série acima é a segunda.
+- **A primeira série completa foi descartada.** Ela rodou com a máquina virtual aberta (8 GB de memória, com o PC usando swap) e todos os programas ficaram cerca de duas vezes mais lentos, então foi refeita com a máquina fechada. A série acima é a segunda.
 - **Conferência do motor.** Para ver se a versão 0.0.4 perdeu velocidade em relação à 0.0.3, o teste do motor (`tests/bench_engine.rs`, o mesmo motor sem a janela) foi rodado 3 vezes ao lado do `cp` e do `rm`: o GT Files copiou em 2,38, 2,23 e 2,24 s (`cp`: 3,13, 3,11 e 3,10 s) e excluiu em 1,74, 1,58 e 1,76 s (`rm`: 1,44, 1,77 e 1,57 s). Então o motor é mais rápido que o `cp` e igual ao `rm`. A versão 0.0.3 não foi medida de novo, então não se sabe se a 0.0.4 perdeu algo na exclusão: a exclusão de 0,87 s de 08/12 estava à frente do `rm`, e hoje não está.
 - **Sem Nautilus na primeira tentativa.** Ele não estava instalado nesse dia e foi instalado para a segunda série.
 
@@ -222,73 +154,6 @@ A página Operações no fim da última rodada de cada um (o programa estava em 
 ![GT Files 0.0.4, cópia](imagens/gt-operacoes-copia-0.0.4.png)
 
 ![GT Files 0.0.4, exclusão](imagens/gt-operacoes-exclusao-0.0.4.png)
-
-## GT Files 0.0.4 no Windows (09/12/2026)
-
-A primeira série no Windows, com o código da versão 0.0.4. Duas pastas foram copiadas e depois excluídas (exclusão definitiva) com o motor do GT Files, o `robocopy` com várias quantidades de threads, o `rd /s /q` e o motor do Explorador de Arquivos. Tempos em segundos, mediana de 3 rodadas, com a ordem dos programas trocando a cada rodada. A origem fica sempre no disco virtual (C:). O destino muda entre duas séries: o próprio disco virtual, e uma pasta do PC compartilhada com a máquina virtual (Z:, um compartilhamento `virtiofs`). Dados brutos: [`dados/windows-0.0.4.tsv`](dados/windows-0.0.4.tsv) (destino C:) e [`dados/windows-0.0.4-destino-z.tsv`](dados/windows-0.0.4-destino-z.tsv) (destino Z:).
-
-### Destino no disco virtual (C:): 40.000 arquivos pequenos (400 pastas, 313 MiB)
-
-![Tempo de cópia no Windows, destino C:](imagens/windows-copia.svg)
-
-![Tempo de exclusão no Windows, destino C:](imagens/windows-exclusao.svg)
-
-| Programa | Cópia | Exclusão | GT Files é (cópia / exclusão) |
-|---|---:|---:|---:|
-| **GT Files 0.0.4** | **4,92 s** | **2,33 s** | |
-| `robocopy /MT:128` | 9,03 s | 4,79 s | 1,8x / 2,1x mais rápido |
-| `robocopy /MT:32` | 11,14 s | 5,06 s | 2,3x / 2,2x mais rápido |
-| `robocopy` (padrão, 1 thread) | 14,36 s | 4,14 s | 2,9x / 1,8x mais rápido |
-| `robocopy /MT:8` | 20,58 s | 4,18 s | 4,2x / 1,8x mais rápido |
-| Explorador de Arquivos (`IFileOperation`) | 38,90 s | 6,60 s | 7,9x / 2,8x mais rápido |
-
-A coluna de exclusão das linhas do `robocopy` é o `rd /s /q` na cópia que o `robocopy` tinha acabado de fazer. A barra do `rd` no gráfico é a mediana das 12 rodadas dele, 4,28 s.
-
-### Destino na pasta compartilhada (Z:): 40.000 arquivos pequenos
-
-![Tempo de cópia no Windows, destino Z:](imagens/windows-z-copia.svg)
-
-![Tempo de exclusão no Windows, destino Z:](imagens/windows-z-exclusao.svg)
-
-| Programa | Rodada 1 | Rodada 2 | Rodada 3 | **Mediana** (cópia) | **Mediana** (exclusão) |
-|---|---:|---:|---:|---:|---:|
-| Explorador de Arquivos | 86,36 | 87,37 | 92,74 | **87,37 s** | 516,38 s |
-| **GT Files 0.0.4** | 99,36 | 90,76 | 93,43 | **93,43 s** | **38,03 s** |
-| `robocopy` (padrão, 1 thread) | 97,83 | 113,56 | 95,36 | **97,83 s** | `rd`: 37,97 s |
-| `robocopy /MT:8` | 105,28 | 122,18 | 117,22 | **117,22 s** | |
-| `robocopy /MT:128` | 128,23 | 123,60 | 119,09 | **123,60 s** | |
-| `robocopy /MT:32` | 129,45 | 125,83 | 119,79 | **125,83 s** | |
-
-A coluna de exclusão das linhas do `robocopy` é o `rd /s /q` na cópia que o `robocopy` tinha acabado de fazer, mediana das 12 rodadas dele.
-
-Aqui a pasta compartilhada dita o ritmo, e os programas ficam próximos: o Explorador copiou 6% mais rápido que o GT Files, e o GT Files e o `rd` empataram na exclusão (38,03 e 37,97 s). O Explorador levou cerca de 8,6 minutos para excluir (499,5, 516,4 e 517,5 s), 13,6 vezes mais. Mais threads deixaram o `robocopy` mais lento, não mais rápido, porque todas esperam a mesma camada de compartilhamento.
-
-### 4 arquivos grandes (512 MiB cada, 2 GiB)
-
-| Programa | Cópia para C: | Cópia para Z: |
-|---|---:|---:|
-| **GT Files 0.0.4** | **0,62 s** | 1,86 s |
-| `robocopy /MT:8` | 0,57 s | 1,92 s |
-| `robocopy /MT:128` | 0,63 s | 1,85 s |
-| `robocopy /MT:32` | 0,80 s | 1,87 s |
-| `robocopy` (padrão, 1 thread) | 0,93 s | 2,49 s |
-| Explorador de Arquivos (`IFileOperation`) | 0,94 s | 1,75 s |
-
-Com arquivos grandes não há vencedor claro em nenhum dos discos: o `robocopy /MT:8` foi 8% mais rápido que o GT Files copiando para C:, e o Explorador foi o mais rápido para Z:. 2 GiB em 0,6 s é mais rápido do que o disco virtual grava, então esses números medem sobretudo o cache do sistema, igual para todos os programas. Excluir quatro arquivos grandes leva dezenas de milissegundos para todos.
-
-### Como foi medido
-
-- **Máquina:** uma máquina virtual com Windows Server 2025 (QEMU/KVM, 16 processadores virtuais, 8 GB de memória, NTFS num disco virtio com o cache de gravação do hospedeiro) num PC com Linux. O PC estava com outros programas abertos durante o teste, o que explica parte da variação entre rodadas, principalmente no `robocopy`. A série do Z: rodou com o PC com pouca memória livre (usando swap), o que provavelmente a deixou mais lenta do que num PC folgado.
-- **GT Files:** o motor de cópia e exclusão do programa, chamado direto pelo teste `tests/bench_engine.rs` (as threads padrão: 32 de varredura e 8 de cópia), com o tempo contado do pedido ao fim da operação. Numa medição anterior, a mesma cópia pedida pela janela levou de 4,5 a 4,7 s para C: e a exclusão de 1,9 a 2,0 s; a página Operações dessa rodada está abaixo.
-- **Explorador de Arquivos:** a interface `IFileOperation`, a mesma que o próprio Explorador chama em Copiar/Colar e Excluir, sem janela e sem perguntas (o caso mais favorável a ele). Chamada por [`scripts/windows/explorador.ps1`](../../scripts/windows/explorador.ps1).
-- **`robocopy` e `rd`:** [`scripts/windows/mede.ps1`](../../scripts/windows/mede.ps1), que também roda o motor do GT Files. O cache de leitura foi aquecido antes de cada série, para todos partirem do mesmo estado. As pastas de teste são criadas por [`scripts/windows/gera-massa.ps1`](../../scripts/windows/gera-massa.ps1). O destino da série Z: é `target/bench/win-dst`, dentro do projeto.
-- Toda cópia foi conferida pela quantidade de arquivos e de bytes.
-
-A página Operações no fim de uma cópia e de uma exclusão pela janela, para C: (o programa estava em português):
-
-![GT Files 0.0.4 no Windows, cópia: 40.000 arquivos em 4,615 s](imagens/windows-operacoes-copia.png)
-
-![GT Files 0.0.4 no Windows, exclusão: 40.000 arquivos em 2,006 s](imagens/windows-operacoes-exclusao.png)
 
 ## GT Files 0.0.3 contra outros programas (08/12/2026)
 

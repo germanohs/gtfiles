@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::validate::{probe_destination_path, source_metadata};
-use super::{CopyConflictMode, FileOperationService, OperationLog, TransferNames};
+use super::{CopyConflictMode, FileOperationService, Operation, OperationLog, TransferNames};
 use crate::core::operation_progress::{
     CancelToken, OperationPhase, OperationProgress, OperationResult, ProgressCallback,
 };
@@ -196,8 +196,13 @@ impl FileOperationService {
         cb: Option<ProgressCallback>,
         names: TransferNames,
     ) -> OperationResult {
-        let (mut result, plan) =
-            self.run(paths, Some(dest), cancel, conflict_mode, cb.clone(), names);
+        let (mut result, plan) = self.run(
+            paths,
+            Operation::Move(dest, names),
+            cancel,
+            conflict_mode,
+            cb.clone(),
+        );
         // Um item que manteve a origem não foi movido: só a exclusão devolve os pares ao resultado.
         let copied = std::mem::take(&mut result.created);
         // Nunca remova a origem se a fila não concluiu todo o inventário.
@@ -340,7 +345,6 @@ mod tests {
         assert_eq!(fs::read(dest.join("item (2)")).unwrap(), b"incoming");
     }
 
-    #[cfg(unix)]
     #[test]
     fn same_volume_move_rejects_a_link_in_any_destination_component() {
         let dir = tempfile::tempdir().unwrap();

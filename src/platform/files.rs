@@ -7,7 +7,6 @@ use uuid::Uuid;
 use super::copier::{NativeCopier, rename_noreplace};
 use super::fs_ops::same_path;
 use crate::core::file_snapshot::{EntryKind, ScanEntry};
-#[cfg(not(target_os = "macos"))]
 use crate::core::{
     file_snapshot::FileSnapshot,
     operation_progress::CancelToken,
@@ -47,7 +46,6 @@ pub fn cancelled_error() -> io::Error {
     )
 }
 
-#[cfg(not(target_os = "macos"))]
 impl NativeCopier {
     /// O motor escolhe o nome temporário e publica o arquivo depois da verificação.
     pub fn copy_to_new_file<F>(
@@ -66,7 +64,6 @@ impl NativeCopier {
         }
         let mut options = File::options();
         options.write(true).create_new(true);
-        #[cfg(target_os = "linux")]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options
@@ -74,14 +71,11 @@ impl NativeCopier {
                 .mode(0o600);
         }
         let mut dst = options.open(path)?;
-        #[cfg(windows)]
-        let _ = dst.set_len(meta.len);
-        self.fill(src, meta, &mut dst, cancel, on_written)?;
+        self.fill(src, meta, &mut dst, cancel, on_written, Some(path))?;
         Ok(true)
     }
 }
 
-#[cfg(not(target_os = "macos"))]
 pub(super) fn truncated_error() -> io::Error {
     io::Error::new(
         io::ErrorKind::UnexpectedEof,
@@ -94,7 +88,6 @@ pub(super) fn truncated_error() -> io::Error {
 
 /// Caminho comum de cópia com o buffer reutilizado pelo leitor. O intervalo
 /// pode acabar antes do fim do arquivo, por exemplo, numa região esparsa.
-#[cfg(not(target_os = "macos"))]
 pub(super) fn copy_buffered(
     src: &mut File,
     dst: &mut File,
@@ -175,7 +168,17 @@ pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
     // Nem a troca de nome nem a recuperação podem sobrescrever uma entrada criada no meio.
     let tmp = source.with_file_name(format!(".gt-rename-{}", Uuid::new_v4().simple()));
     rename_noreplace(source, &tmp)?;
-    if let Err(err) = rename_noreplace(&tmp, target) {
+    // Uma troca de caixa libera o destino. Outro link físico continua ocupando o nome.
+    // A publicação continua sem substituição, mesmo se o nome surgir entre as chamadas.
+    let publish = match fs::symlink_metadata(target) {
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            t!("Destino já existe", "Destination already exists"),
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => rename_noreplace(&tmp, target),
+        Err(e) => Err(e),
+    };
+    if let Err(err) = publish {
         if let Err(restore) = rename_noreplace(&tmp, source) {
             return Err(io::Error::other(tf!(
                 "{err}. Falha ao restaurar o nome ({restore}). Verifique o arquivo em {}.",
@@ -188,8 +191,7 @@ pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Os comandos Linux e o auxiliar do Windows usam os mesmos caminhos validados.
-#[cfg(not(target_os = "macos"))]
+/// Valida os caminhos antes de executar uma transferência como root.
 pub(super) fn transfer_paths(
     sources: &[PathBuf],
     destination: &Path,
@@ -255,7 +257,6 @@ pub(super) fn transfer_paths(
     Ok((paths, dest))
 }
 
-#[cfg(not(target_os = "macos"))]
 pub(super) fn deletion_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     if paths.is_empty() {
         return Err(t!(
@@ -286,7 +287,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn buffered_copy_respects_length_cancellation_and_eof() {
         let dir = tempfile::tempdir().unwrap();
@@ -347,6 +347,21 @@ mod tests {
         assert!(entries.contains(&dst));
         assert_eq!(fs::read_to_string(dst).unwrap(), "original");
         assert_eq!(fs::read_to_string(other).unwrap(), "existente");
+    }
+
+    #[test]
+    fn case_only_rename_preserves_the_contents_and_requested_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("documento.txt");
+        let b = dir.path().join("Documento.txt");
+        fs::write(&a, b"data").unwrap();
+        safe_rename(&a, &b).unwrap();
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["Documento.txt"]);
+        assert_eq!(fs::read(b).unwrap(), b"data");
     }
 
     #[test]

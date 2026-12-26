@@ -1,10 +1,7 @@
-// No Windows, o executável de uso (release) não abre uma janela de console junto.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use jiff::ZonedDateTime;
 use std::fs;
 use std::panic;
 
-#[cfg(target_os = "linux")]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
@@ -33,10 +30,6 @@ fn install_panic_hook() {
 
 fn main() {
     install_panic_hook();
-
-    if let Some(code) = gt_files::platform::elevation::run_elevated_job_if_asked() {
-        std::process::exit(code);
-    }
 
     #[cfg(feature = "gui")]
     {

@@ -1,23 +1,23 @@
-//! Retângulo de seleção, área vazia da lista e rolagem automática nas bordas.
-use eframe::egui::{self, Pos2, Rect, Sense, Stroke, StrokeKind};
+//! Ponteiro na lista: cliques, menu do botão direito e o retângulo de seleção.
 use std::collections::BTreeSet;
 
-use crate::fluent;
+use kit_rune::prelude::*;
+use kit_rune::rune::{Drag, Phase, PointerEvent};
+
 use crate::gui::app::GtApp;
+use crate::gui::menus::MenuKind;
 
-/// Faixa junto às bordas da lista em que o arrasto do retângulo começa a rolar.
+/// Quanto o ponteiro anda com o botão apertado até virar arrasto.
+const DRAG_START: f32 = 4.0;
+/// Faixa junto às bordas da lista em que o retângulo de seleção começa a rolar.
 const BAND_EDGE: f32 = 8.0;
-/// Velocidade da rolagem automática: px/s por px de distância além da borda.
-const BAND_SCROLL_GAIN: f32 = 15.0;
-/// Opacidade do preenchimento do retângulo de seleção.
-const BAND_FILL_ALPHA: f32 = 0.2;
-/// Faixa junto às bordas da lista que rola a lista enquanto itens são arrastados.
-const DRAG_SCROLL_EDGE: f32 = fluent::SP_XL;
 
-/// Retângulo de seleção (arrastar a partir de área vazia, como no Windows Explorer).
+/// Retângulo de seleção (arrastar a partir de área vazia).
 pub struct Band {
-    /// Onde o arrasto começou: `x` na tela, `y` no conteúdo da lista (independe da rolagem).
-    origin: Pos2,
+    /// Onde o arrasto começou: `x` na lista, `y` no conteúdo (independe da rolagem).
+    origin: [f32; 2],
+    /// Onde o ponteiro está, na área visível da lista.
+    end: [f32; 2],
     /// Ctrl/Shift no início do arrasto: o retângulo alterna os itens sobre a seleção que havia.
     additive: bool,
     /// Seleção no início do arrasto (vazia quando não é aditivo).
@@ -26,136 +26,116 @@ pub struct Band {
     rows: Option<(usize, usize)>,
 }
 
-/// Parte visível da lista depois de desenhada.
-pub(super) struct Viewport {
-    pub(super) inner: Rect,
-    pub(super) offset: f32,
-    pub(super) content_h: f32,
-    pub(super) row_h: f32,
-    pub(super) rows: usize,
-}
-
-/// Onde fica o pedido de rolagem automática, atendido no quadro seguinte.
-pub(super) fn scroll_request_id(ui: &egui::Ui) -> egui::Id {
-    ui.scope_id().with("gt-band-scroll")
-}
-
-/// Rolagem automática quando o cursor chega a `edge` px da borda (ou passa dela).
-fn edge_scroll(ui: &egui::Ui, view: &Viewport, pos: Pos2, edge: f32) {
-    let inner = view.inner;
-    let over = if pos.y < inner.top() + edge {
-        pos.y - (inner.top() + edge)
-    } else if pos.y > inner.bottom() - edge {
-        pos.y - (inner.bottom() - edge)
-    } else {
-        return;
-    };
-    let max_offset = (view.content_h - inner.height()).max(0.0);
-    let dt = ui.input(|i| i.stable_dt).min(0.05);
-    let step = (over + edge.copysign(over)) * BAND_SCROLL_GAIN * dt;
-    let target = (view.offset + step).clamp(0.0, max_offset);
-    if target != view.offset {
-        // Aplicada no próximo frame (o estado da rolagem não tem como ser alterado daqui).
-        ui.data_mut(|d| d.insert_temp(scroll_request_id(ui), target));
-        ui.ctx().request_repaint();
-    }
-}
-
 impl GtApp {
-    /// Área abaixo da última linha: clique limpa a seleção, botão direito abre o menu da pasta e
-    /// arrasto começa o retângulo de seleção.
-    pub(super) fn list_background(
-        &mut self,
-        ui: &mut egui::Ui,
-        view: &Viewport,
-        band_start: &mut Option<Pos2>,
-    ) {
-        let content_bottom = view.inner.top() + view.rows as f32 * view.row_h - view.offset;
-        let empty = Rect::from_min_max(
-            Pos2::new(view.inner.left(), content_bottom.max(view.inner.top())),
-            view.inner.right_bottom(),
-        );
-        if empty.height() > 4.0 {
-            let r = ui.interact(
-                empty,
-                ui.scope_id().with("gt-list-empty"),
-                Sense::click_and_drag(),
-            );
-            // Ctrl+clique no vazio preserva a seleção (como no Explorer); o botão direito sempre limpa.
-            if (r.clicked() && !ui.input(|i| i.modifiers.command)) || r.secondary_clicked() {
-                self.clear_selection();
+    /// Linha na altura `y` da área visível da lista.
+    fn row_at(&self, y: f32) -> Option<usize> {
+        let row = ((y + self.list.offset) / self.row_height()) as usize;
+        (y >= 0.0 && row < self.ctrl.state.visible.len()).then_some(row)
+    }
+
+    /// Botão principal em qualquer ponto da lista fora do ícone e do nome.
+    pub(super) fn list_pointer(&mut self, d: &mut Drag, tx: &mut Tx) {
+        if d.phase == Phase::Up {
+            self.list.drag_scroll = 0.0;
+        }
+        if self.list_blocked() {
+            // Solto durante uma recarga, o retângulo termina do mesmo jeito.
+            if d.phase == Phase::Up {
+                self.band = None;
             }
-            if r.drag_started_by(egui::PointerButton::Primary)
-                && let Some(origin) = ui.input(|i| i.pointer.press_origin())
-            {
-                *band_start = Some(Pos2::new(
-                    origin.x,
-                    origin.y - view.inner.top() + view.offset,
-                ));
+            return;
+        }
+        match d.phase {
+            Phase::Down => {
+                tx.focus("list", false);
+                self.rename = None;
             }
-            fluent::context_menu(&r, |ui| self.background_context_menu(ui));
+            Phase::Move => {
+                if self.band.is_none() {
+                    if d.dx.abs().max(d.dy.abs()) < DRAG_START {
+                        return;
+                    }
+                    self.start_band(
+                        [d.start_x, d.start_y],
+                        d.press_mods.cmd || d.press_mods.shift,
+                    );
+                }
+                if let Some(band) = &mut self.band {
+                    band.end = [d.x.clamp(0.0, d.w), d.y.clamp(0.0, d.h)];
+                }
+                self.stretch_band();
+                self.scroll_at_edge(d.y, BAND_EDGE);
+            }
+            Phase::Up => {
+                if self.band.take().is_some() || d.cancelled() {
+                    return;
+                }
+                let mods = d.press_mods;
+                match self.row_at(d.start_y) {
+                    Some(row) => self.click_row(row, d.clicks, mods.shift, mods.cmd),
+                    // Ctrl+clique no vazio preserva a seleção, como no Explorer.
+                    None if !mods.cmd => self.clear_selection(),
+                    None => {}
+                }
+            }
         }
     }
 
-    pub(super) fn selection_band(
-        &mut self,
-        ui: &egui::Ui,
-        view: &Viewport,
-        band_start: Option<Pos2>,
-    ) {
-        if let Some(origin) = band_start {
-            self.start_band(ui, origin);
+    /// Botão direito: menu do item sob o ponteiro ou, no vazio, o da pasta. Pela tecla Menu, o dos
+    /// itens selecionados ou, sem nenhum, o da pasta.
+    pub(super) fn list_menu(&mut self, at: PointerEvent, tx: &mut Tx) {
+        if self.list_blocked() {
+            return;
         }
-        let (down, pointer) = ui.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
-        if !down {
-            self.band = None;
+        tx.focus("list", false);
+        let mut point = at.window();
+        if tx.by_keys() {
+            // Pelo teclado, `at` é só o canto da lista: o menu abre junto da linha do cursor.
+            let next = self.cursor_row.map_or(0, |row| row + 1);
+            let below = next as f32 * self.row_height() - self.list.offset;
+            point.y += below.clamp(0.0, at.h) - at.y;
+        } else if let Some(row) = self.row_at(at.y) {
+            // O menu age sobre a seleção, que tem de conter este item.
+            if !self.selected.contains(&self.ctrl.state.visible[row]) {
+                self.select_row(row, false, false);
+            }
+        } else {
+            self.clear_selection();
         }
-        let Some(pos) = pointer else { return };
-        let inner = view.inner;
-        // Arrastando itens: rola a lista quando o cursor fica junto à borda de cima ou de baixo.
-        if self.item_drag_active() && inner.contains(pos) {
-            edge_scroll(ui, view, pos, DRAG_SCROLL_EDGE);
-        }
-        if let Some(band) = self.band.take() {
-            // Ponta do retângulo presa à área visível; o que passa da borda vira rolagem.
-            let end = Pos2::new(
-                pos.x.clamp(inner.left(), inner.right()),
-                pos.y.clamp(inner.top(), inner.bottom()),
-            );
-            self.band = Some(self.select_band(ui, view, band, end));
-            edge_scroll(ui, view, pos, BAND_EDGE);
-        }
+        self.nav_focus = None;
+        let kind = if self.selected.is_empty() {
+            MenuKind::Folder
+        } else {
+            MenuKind::Items
+        };
+        self.open_menu(kind, point);
     }
 
-    fn start_band(&mut self, ui: &egui::Ui, origin: Pos2) {
-        let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+    fn start_band(&mut self, origin: [f32; 2], additive: bool) {
         if !additive {
             self.selected.clear();
-            self.selection_totals_cache = None;
+            self.selection_totals_cache.set(None);
         }
-        self.rename = None;
         self.nav_focus = None;
         self.band = Some(Band {
-            origin,
+            origin: [origin[0], origin[1] + self.list.offset],
+            end: origin,
             additive,
             base: self.selected.clone(),
             rows: None,
         });
     }
 
-    /// Seleciona as linhas cobertas pelo retângulo, da origem até `end`, e o desenha.
-    fn select_band(&mut self, ui: &egui::Ui, view: &Viewport, mut band: Band, end: Pos2) -> Band {
-        let &Viewport {
-            inner,
-            offset,
-            row_h,
-            rows: n,
-            ..
-        } = view;
-        let end_y = end.y - inner.top() + offset;
-        let (y0, y1) = (band.origin.y.min(end_y), band.origin.y.max(end_y));
-        // Interseção pela geometria das linhas (a lista é virtualizada: não depende do que está visível).
-        let rows = (y1 >= 0.0 && y0 < n as f32 * row_h).then(|| {
+    /// Seleciona as linhas cobertas pelo retângulo. Devolve `false` se não há um em andamento.
+    pub(super) fn stretch_band(&mut self) -> bool {
+        let Some(mut band) = self.band.take() else {
+            return false;
+        };
+        let (row_h, n) = (self.row_height(), self.ctrl.state.visible.len());
+        let end_y = band.end[1] + self.list.offset;
+        let (y0, y1) = (band.origin[1].min(end_y), band.origin[1].max(end_y));
+        // Interseção pela geometria das linhas: não depende do que está montado.
+        let rows = (n > 0 && y1 >= 0.0 && y0 < n as f32 * row_h).then(|| {
             (
                 (y0.max(0.0) / row_h) as usize,
                 ((y1 / row_h) as usize).min(n - 1),
@@ -163,32 +143,41 @@ impl GtApp {
         });
         if rows != band.rows {
             band.rows = rows;
-            let mut sel = band.base.clone();
+            let mut selected = band.base.clone();
             if let Some((a, b)) = rows {
                 for &idx in &self.ctrl.state.visible[a..=b] {
-                    if !band.additive || !sel.remove(&idx) {
-                        sel.insert(idx);
+                    if !band.additive || !selected.remove(&idx) {
+                        selected.insert(idx);
                     }
                 }
-                let origin_row = ((band.origin.y.max(0.0) / row_h) as usize).min(n - 1);
+                let origin_row = ((band.origin[1].max(0.0) / row_h) as usize).min(n - 1);
                 self.anchor_row = Some(origin_row);
-                self.cursor_row = Some(if end_y >= band.origin.y { b } else { a });
+                self.cursor_row = Some(if end_y >= band.origin[1] { b } else { a });
             }
-            self.selected = sel;
-            self.selection_totals_cache = None;
-            ui.ctx().request_repaint();
+            self.selected = selected;
+            self.selection_totals_cache.set(None);
         }
-        let origin = Pos2::new(band.origin.x, band.origin.y - offset + inner.top());
-        let shape = Rect::from_two_pos(origin, end);
-        let painter = ui.painter().with_clip_rect(inner);
-        let accent = fluent::accent().fill;
-        painter.rect_filled(shape, fluent::cr(0), fluent::fade(accent, BAND_FILL_ALPHA));
-        painter.rect_stroke(
-            shape,
-            fluent::cr(0),
-            Stroke::new(1.0, accent),
-            StrokeKind::Inside,
+        self.band = Some(band);
+        true
+    }
+
+    /// O desenho do retângulo, por cima da lista.
+    pub(super) fn band_box(&self, k: &Kit) -> Option<El> {
+        let band = self.band.as_ref()?;
+        let origin_y = band.origin[1] - self.list.offset;
+        let (x0, x1) = (
+            band.origin[0].min(band.end[0]),
+            band.origin[0].max(band.end[0]),
         );
-        band
+        let top = origin_y.min(band.end[1]).max(0.0);
+        let bottom = origin_y.max(band.end[1]).min(self.list.height);
+        Some(
+            el().key("band")
+                .absolute(x0, top)
+                .size(x1 - x0, (bottom - top).max(1.0))
+                .fill(k.c.bg_accent.alpha(0.2))
+                .border(1.0, k.c.bg_accent)
+                .a11y_hidden(),
+        )
     }
 }

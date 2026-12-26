@@ -4,9 +4,7 @@ use flate2::write::DeflateEncoder;
 use rawzip::{CompressionMethod, ZipArchiveWriter};
 use std::fs::{self, File};
 use std::io::Write;
-#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-#[cfg(unix)]
 pub use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -16,27 +14,9 @@ use gt_files::app::controller::{EventOutcome, ExplorerController};
 use gt_files::app::file_operations::{CopyConflictMode, FileOperationService};
 use gt_files::core::operation_progress::{CancelToken, OperationResult};
 
-/// No Windows o link precisa saber se aponta para pasta ou para arquivo.
-#[cfg(windows)]
-pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
-    if target.as_ref().is_dir() {
-        std::os::windows::fs::symlink_dir(target, link)
-    } else {
-        std::os::windows::fs::symlink_file(target, link)
-    }
-}
-
-#[cfg(unix)]
 pub fn set_read_only(path: &Path, read_only: bool) {
     let mode = if read_only { 0o444 } else { 0o644 };
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-}
-
-#[cfg(windows)]
-pub fn set_read_only(path: &Path, read_only: bool) {
-    let mut permissions = fs::metadata(path).unwrap().permissions();
-    permissions.set_readonly(read_only);
-    fs::set_permissions(path, permissions).unwrap();
 }
 
 /// 60 arquivos em seis ramos e uma pasta vazia.

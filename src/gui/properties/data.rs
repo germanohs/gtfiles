@@ -1,7 +1,8 @@
 //! Dados da janela, lidos fora da interface, e a soma das subpastas.
-use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
+
+use kit_rune::rune::Waker;
 
 use crate::app::folder_stats::{FolderStatistics, FolderStatisticsService};
 use crate::core::models::{ExplorerItem, folder_display_name};
@@ -107,10 +108,14 @@ impl Properties {
             tf!(
                 "Propriedades — {}",
                 "Properties — {}",
-                v.volume.display_name
+                short_name(&v.volume.display_name)
             )
         } else if let Some(item) = &self.item {
-            tf!("Propriedades — {}", "Properties — {}", item.name)
+            tf!(
+                "Propriedades — {}",
+                "Properties — {}",
+                short_name(&item.name)
+            )
         } else {
             tf!(
                 "Propriedades — {} itens",
@@ -140,6 +145,17 @@ impl Properties {
     }
 }
 
+/// O título não quebra palavras: um nome comprido perde o meio, que a janela mostra inteiro embaixo.
+fn short_name(name: &str) -> String {
+    let count = name.chars().count();
+    if count <= 32 {
+        return name.to_owned();
+    }
+    let head: String = name.chars().take(20).collect();
+    let tail: String = name.chars().skip(count - 11).collect();
+    format!("{head}…{tail}")
+}
+
 /// Progresso intermediário e resultado ficam na janela que iniciou a varredura.
 /// Fechar a janela descarta seus canais e cancela a leitura das demais pastas.
 pub(super) struct FolderScan {
@@ -150,7 +166,7 @@ pub(super) struct FolderScan {
 
 impl FolderScan {
     pub(super) fn start(
-        ctx: &egui::Context,
+        waker: &Waker,
         props: &mut Properties,
         workers: usize,
         cancel: CancelToken,
@@ -158,9 +174,8 @@ impl FolderScan {
         let dirs = std::mem::take(&mut props.dirs);
         let (files, bytes) = (props.files, props.bytes);
         let (tx, progress) = mpsc::channel();
-        let viewport = ctx.viewport_id();
-        let repaint = ctx.clone();
-        let job = Request::start(ctx, move || {
+        let wake = waker.clone();
+        let job = Request::start(waker, move || {
             FolderStatisticsService::scan_roots(
                 dirs,
                 workers,
@@ -170,7 +185,7 @@ impl FolderScan {
                     stats.files += files;
                     stats.bytes = stats.bytes.saturating_add(bytes);
                     if tx.send(stats).is_ok() {
-                        repaint.request_repaint_of(viewport);
+                        wake();
                     }
                 }),
             );
@@ -190,13 +205,17 @@ impl FolderScan {
         }
     }
 
-    pub(super) fn poll(&mut self) {
+    /// Devolve true quando chegaram totais novos ou a varredura terminou.
+    pub(super) fn poll(&mut self) -> bool {
         if !self.job.pending() {
-            return;
+            return false;
         }
-        self.job.poll();
-        if let Some(stats) = self.progress.try_iter().last() {
-            self.latest = Some(stats);
+        let ended = self.job.poll();
+        let news = self.progress.try_iter().last();
+        let changed = ended || news.is_some();
+        if news.is_some() {
+            self.latest = news;
         }
+        changed
     }
 }

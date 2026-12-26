@@ -1,243 +1,263 @@
-//! Barra lateral: lugares XDG, favoritos, unidades (USB/discos/LUKS) e rede.
+//! Painel esquerdo: árvore de pastas, favoritos, unidades (USB, discos, LUKS) e rede.
+mod menu;
 mod places;
+#[cfg(test)]
+mod tests;
 mod tree;
 
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use kit_rune::prelude::*;
+use kit_rune::rune::{Current, FocusGroupAxis, Icon, PointerPress, ScrollSpec};
+use kit_rune::rune_kit::{ControlSize, IconButton, ScrollBar};
+
+use self::tree::Tree;
 use super::app::GtApp;
-use super::controls::paint_row_background;
-use super::modals::Modal;
-use crate::fluent::{self, icon as I};
+use super::menus::MenuKind;
+use crate::core::network_models::{MountedNetworkShare, NetworkBookmark};
+use crate::platform::StorageVolume;
 
-/// Pedido feito nas linhas. O menu pode remover a própria linha, por isso ele só é aplicado
-/// depois de a lista ser desenhada.
-enum Action {
-    /// Clique em uma pasta: abre e dá foco a ela no painel (Ctrl+C/X/V passam a agir nela).
-    Open(PathBuf),
-    Navigate(PathBuf),
-    NewTab(PathBuf),
-    RemoveFavorite(PathBuf),
-    Mount(usize),
-    Unmount(usize, bool),
-    Properties(usize),
-    Disconnect(usize),
-    RemoveBookmark(usize),
+/// Altura de cada linha do painel.
+const ROW_H: f32 = 30.0;
+
+/// O que o painel esquerdo guarda entre um quadro e outro.
+#[derive(Default)]
+pub struct SidebarState {
+    tree: Tree,
+}
+
+/// A linha do painel em que o menu do botão direito foi aberto.
+#[derive(Clone)]
+pub enum SidebarTarget {
+    /// Uma pasta da árvore.
+    Folder(PathBuf),
+    Favorite(PathBuf),
+    Volume(StorageVolume),
+    /// Um compartilhamento de rede montado.
+    Share(MountedNetworkShare),
+    /// Um servidor salvo que não está conectado.
+    Server(NetworkBookmark),
+}
+
+impl SidebarTarget {
+    /// A pasta da linha, para saber se o menu mostra os comandos do cargo.
+    pub(super) fn folder(&self) -> Option<&Path> {
+        match self {
+            Self::Folder(path) => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// Como uma linha do painel aparece.
+struct Line<'a> {
+    /// O que vem antes do ícone: a seta, na árvore.
+    lead: Option<El>,
+    glyph: &'static Icon,
+    color: Color,
+    name: &'a str,
+    /// Texto curto à direita: tamanho ou protocolo.
+    note: Option<&'a str>,
+    /// Dica da linha. Sem ela, a dica é o nome inteiro quando ele não cabe.
+    tip: Option<String>,
+    /// A linha é a pasta atual.
+    active: bool,
 }
 
 impl GtApp {
-    /// Estado inicial dos grupos do painel esquerdo, conforme Preferências → "Ao abrir o app".
-    pub fn apply_sidebar_start_state(&mut self) {
+    /// Estado inicial dos grupos, conforme Configurações → "Ao abrir o app".
+    pub(super) fn apply_sidebar_start_state(&mut self) {
         let closed = self.ctrl.state.settings.start_closed.clone();
-        let is_closed = |k: &str| closed.iter().any(|c| c == k);
+        let is_closed = |key: &str| closed.iter().any(|c| c == key);
         self.ctrl.state.settings.collapsed_sections = ["arvore", "favoritos", "unidades", "rede"]
-            .iter()
-            .filter(|k| is_closed(k))
-            .map(|k| k.to_string())
+            .into_iter()
+            .filter(|key| is_closed(key))
+            .map(String::from)
             .collect();
-        self.tree_expanded.clear();
-        let home = crate::platform::paths::home_dir();
-        if !is_closed("sistema") {
-            let root = crate::platform::paths::fallback_root();
-            self.tree_expanded.insert(root.clone());
-            self.tree_request(&root);
-        }
-        if !is_closed("inicio") {
-            // Início aberto: já mostra o caminho até a pasta atual.
-            let cur = self.ctrl.state.active_tab().current_path.clone();
-            if cur.starts_with(&home) {
-                self.reveal_in_tree(&cur);
-            } else {
-                self.tree_expanded.insert(home.clone());
-                self.tree_request(&home);
-            }
-        }
+        self.apply_tree_start_state(is_closed("inicio"), is_closed("sistema"));
     }
 
-    fn sidebar_row(
-        ui: &mut egui::Ui,
-        icon: &str,
-        icon_color: Color32,
-        label: &str,
-        trailing: Option<&str>,
-        active: bool,
-    ) -> egui::Response {
-        let p = fluent::pal();
-        let w = ui.available_width();
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
-        if ui.is_rect_visible(rect) {
-            // NavigationView Fluent: item selecionado = preenchimento sutil + pílula de acento 3×16.
-            paint_row_background(ui, rect, active, resp.hovered(), 16.0);
-            ui.painter().text(
-                Pos2::new(rect.left() + 18.0, rect.center().y),
-                Align2::CENTER_CENTER,
-                icon,
-                fluent::icon_fill_font(16.0),
-                icon_color,
-            );
-            let right_reserved = if trailing.is_some() { 64.0 } else { 6.0 };
-            let clip = Rect::from_min_max(
-                Pos2::new(rect.left() + 34.0, rect.top()),
-                Pos2::new(rect.right() - right_reserved, rect.bottom()),
-            );
-            ui.painter().with_clip_rect(clip).text(
-                Pos2::new(clip.left(), rect.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                egui::FontId::proportional(13.0),
-                if active { p.text } else { p.text_secondary },
-            );
-            if let Some(t) = trailing {
-                ui.painter().text(
-                    Pos2::new(rect.right() - 8.0, rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    t,
-                    egui::FontId::proportional(10.5),
-                    p.text_tertiary,
-                );
-            }
-        }
-        resp
+    pub(super) fn sidebar(&self, k: &Kit, width: f32) -> El {
+        let (left, right) = (8.0, 12.0);
+        col()
+            .key("sidebar")
+            .role("navigation")
+            .label(t!("Painel esquerdo", "Left pane"))
+            .w_full()
+            .pl(left)
+            // A barra de rolagem fica à direita das linhas, sem cobrir o destaque delas.
+            .pr(right)
+            .py(8.0)
+            .gap(12.0)
+            .child(self.tree_group(k, width - left - right))
+            .child(self.favorites_group(k))
+            .child(self.volumes_group(k))
+            .child(self.network_group(k))
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .scroll_bar_styled(kit_rune::theme::scroll_bar(k))
+            .w_full()
+            .h_full()
     }
 
-    /// Cabeçalho de seção recolhível (clique no título); `extra` desenha botões à direita.
-    fn section_header(
-        &mut self,
-        ui: &mut egui::Ui,
-        key: &str,
-        label: &str,
-        extra: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) -> bool {
-        let p = fluent::pal();
-        let collapsed = self
-            .ctrl
-            .state
-            .settings
-            .collapsed_sections
-            .iter()
-            .any(|k| k == key);
-        let mut toggle = false;
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            // Cabeçalho de grupo (BodyStrong) com chevron. Uma única área clicável cobre a linha
-            // inteira (seta, nome e o espaço vazio); os botões de `extra`, adicionados depois,
-            // ficam por cima dela e continuam recebendo os próprios cliques.
-            let hover_bg = ui.painter().add(egui::Shape::Noop);
-            let caret = ui.label(
-                fluent::icon_text(
-                    if collapsed {
-                        I::CARET_RIGHT
-                    } else {
-                        I::CARET_DOWN
-                    },
-                    12.0,
-                )
-                .color(p.text_secondary),
-            );
-            let name = ui.label(fluent::body_strong(label));
-            let text = caret.rect.union(name.rect);
-            let row = Rect::from_min_max(
-                Pos2::new(ui.max_rect().left(), text.top() - fluent::SP_XS),
-                Pos2::new(ui.max_rect().right(), text.bottom() + fluent::SP_XS),
-            );
-            let r = ui.interact(row, ui.scope_id().with(("gt-section", key)), Sense::click());
-            if r.hovered() {
-                ui.painter().set(
-                    hover_bg,
-                    egui::Shape::rect_filled(row, fluent::cr(fluent::RADIUS_CONTROL), p.subtle),
-                );
-            }
-            if r.clicked() {
-                toggle = true;
-            }
-            r.on_hover_text(if collapsed {
+    fn section_collapsed(&self, key: &str) -> bool {
+        let collapsed = &self.ctrl.state.settings.collapsed_sections;
+        collapsed.iter().any(|c| c == key)
+    }
+
+    fn toggle_section(&mut self, key: &'static str) {
+        let collapsed = self.section_collapsed(key);
+        let list = &mut self.ctrl.state.settings.collapsed_sections;
+        if collapsed {
+            list.retain(|c| c != key);
+        } else {
+            list.push(key.to_string());
+        }
+        self.ctrl.state.save_settings();
+    }
+
+    /// Um grupo do painel: o título, que abre e fecha, um botão à direita dele e as linhas.
+    fn section(
+        &self,
+        k: &Kit,
+        key: &'static str,
+        label: &'static str,
+        action: IconButton,
+        rows: impl FnOnce() -> El,
+    ) -> El {
+        let collapsed = self.section_collapsed(key);
+        let title = row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .expanded(!collapsed)
+            .focusable(true)
+            .keyboard_focus_only()
+            .focus_ring(2.0, -2.0, k.c.border_focus)
+            .help(if collapsed {
                 t!("Mostrar seção", "Show section")
             } else {
                 t!("Recolher seção", "Collapse section")
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                extra(self, ui)
-            });
-        });
-        ui.add_space(2.0);
-        if toggle {
-            let list = &mut self.ctrl.state.settings.collapsed_sections;
-            if collapsed {
-                list.retain(|k| k != key);
-            } else {
-                list.push(key.to_string());
-            }
-            self.ctrl.state.save_settings();
+            })
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .px(8.0)
+            .gap(8.0)
+            .items_center()
+            .radius(6.0)
+            .hover(k.c.hover)
+            .on_press(move |s: &mut GtApp| s.toggle_section(key))
+            .child(row().w(16.0).justify_center().child(caret(k, !collapsed)))
+            .child(
+                text(label)
+                    .font(k.ty.small_medium)
+                    .color(k.c.text_muted)
+                    .truncate(),
+            );
+        let action = action
+            .control_size(ControlSize::Small)
+            .build(k)
+            .key(format!("{key}-action"))
+            .keyboard_focus_only();
+        let head = row()
+            .w_full()
+            .h(ROW_H)
+            .gap(4.0)
+            .items_center()
+            .child(title)
+            .child(action);
+        let group = col().w_full().gap(2.0).child(head);
+        if collapsed {
+            group
+        } else {
+            group.child(rows())
         }
-        !(collapsed ^ toggle)
     }
 
-    pub fn sidebar(&mut self, ui: &mut egui::Ui) {
-        let current = self.ctrl.state.active_tab().current_path.clone();
-        let mut action = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                self.tree_group(ui, &current, &mut action);
-                self.favorites_group(ui, &current, &mut action);
-                self.volumes_group(ui, &current, &mut action);
-                self.network_group(ui, &current, &mut action);
-                ui.add_space(8.0);
-            });
-        if let Some(action) = action {
-            self.apply_sidebar_action(action);
+    /// Clique em uma pasta: abre e dá foco a ela no painel (Ctrl+C/X/V passam a agir nela).
+    fn open_place(&mut self, path: &Path) {
+        if self.navigate(path.to_path_buf()) {
+            self.nav_focus = Some(path.to_path_buf());
         }
     }
+}
 
-    fn apply_sidebar_action(&mut self, action: Action) {
-        match action {
-            Action::Open(path) => {
-                if self.navigate(path.clone()) {
-                    self.nav_focus = Some(path);
-                }
-            }
-            Action::Navigate(path) => {
-                self.navigate(path);
-            }
-            Action::NewTab(path) => self.open_tab(path),
-            Action::RemoveFavorite(path) => self.ctrl.remove_favorite(&path),
-            Action::Mount(i) => {
-                let v = &self.ctrl.state.storage_volumes[i];
-                if let Some(device) = v.device_path.clone() {
-                    let label = v.display_name.clone();
-                    if v.is_encrypted {
-                        self.modal = Some(Modal::LuksPassword {
-                            device,
-                            label,
-                            pass: String::new(),
-                        });
-                    } else {
-                        self.ctrl.mount_volume(device, label);
-                    }
-                }
-            }
-            Action::Unmount(i, eject) => {
-                let v = &self.ctrl.state.storage_volumes[i];
-                if let Some(device) = v.device_path.clone() {
-                    self.ctrl.unmount_or_eject_volume(
-                        device,
-                        v.parent_disk.clone(),
-                        v.display_name.clone(),
-                        eject,
-                    );
-                }
-            }
-            Action::Properties(i) => {
-                self.open_volume_properties(self.ctrl.state.storage_volumes[i].clone())
-            }
-            Action::Disconnect(i) => self
-                .ctrl
-                .disconnect_network(self.ctrl.state.mounted_network_shares[i].clone()),
-            Action::RemoveBookmark(i) => {
-                let bookmark = self.ctrl.state.settings.network_bookmarks[i].clone();
-                self.ctrl.delete_network_bookmark(&bookmark);
-            }
-        }
+/// Seta de aberto ou fechado.
+fn caret(k: &Kit, open: bool) -> El {
+    let glyph = if open {
+        &icon::CARET_DOWN
+    } else {
+        &icon::CARET_RIGHT
+    };
+    icon(glyph, 12.0).color(k.c.text_muted).a11y_hidden()
+}
+
+/// Uma linha do painel, ainda sem ações. O clique não tira o teclado da lista de arquivos; o Tab
+/// chega na linha e as setas andam entre elas.
+fn line(k: &Kit, line: Line<'_>) -> El {
+    let mut name = text(line.name)
+        .font(k.ty.small)
+        .color(k.c.text_base)
+        .truncate()
+        .grow(1.0)
+        .min_w(0.0);
+    if line.tip.is_none() {
+        name = name.help_when_truncated(line.name);
     }
+    let mut shown = row()
+        .label(match line.note {
+            Some(note) => format!("{} {note}", line.name),
+            None => line.name.to_string(),
+        })
+        .w_full()
+        .h(ROW_H)
+        .px(8.0)
+        .gap(8.0)
+        .items_center()
+        .radius(6.0)
+        .focusable(true)
+        .keyboard_focus_only()
+        .focus_ring(2.0, -2.0, k.c.border_focus)
+        .child(
+            row()
+                .items_center()
+                .children(line.lead)
+                .child(icon(line.glyph, 16.0).color(line.color).a11y_hidden()),
+        )
+        .child(name)
+        .children(
+            line.note
+                .map(|note| text(note).font(kit_rune::theme::TINY).color(k.c.text_muted)),
+        );
+    if let Some(tip) = line.tip {
+        shown = shown.help(tip);
+    }
+    if line.active {
+        shown
+            .fill(kit_rune::theme::table_style(k).selected)
+            .current(Current::Location)
+    } else {
+        shown.hover(k.c.hover)
+    }
+}
+
+/// Linhas de um grupo: um só Tab chega nelas e as setas andam.
+fn lines(label: &str, rows: impl IntoIterator<Item = El>) -> El {
+    col()
+        .w_full()
+        .role("group")
+        .label(label)
+        .focus_group()
+        .focus_group_axis(FocusGroupAxis::Vertical)
+        .focus_group_wrap(false)
+        .children(rows)
+}
+
+/// Botão direito (ou a tecla Menu) na linha: abre o menu dela.
+fn with_menu(row: El, target: SidebarTarget) -> El {
+    row.on_secondary_press(move |s: &mut GtApp, at: PointerPress, _: &mut Tx| {
+        s.open_menu(MenuKind::Sidebar(target.clone()), at);
+    })
 }

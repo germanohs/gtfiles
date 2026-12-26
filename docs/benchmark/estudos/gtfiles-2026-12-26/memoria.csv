@@ -1,0 +1,9 @@
+cenario,avisos,contextos,perda_definitiva_bytes,perda_indireta_bytes,perda_possivel_bytes
+calendario_inicial,168,9,0,0,3749
+calendario_revisada,30,3,0,0,4053
+onze_casos_otimizado,54,3,0,0,57264
+onze_casos_controle_rune,0,0,0,0,57264
+onze_casos_segundo_controle,0,0,0,0,57264
+exemplo_rust_O0,0,0,0,0,0
+exemplo_rust_O2,96,3,0,0,0
+exemplo_rust_O3,96,3,0,0,0

@@ -65,7 +65,9 @@ fn explorer() {
             black_box(order)[N / 2]
         });
     }
-    measure("ResultRows", || ResultRows::build(&items, &indices).len());
+    measure("ResultRows", || {
+        ResultRows::build(&items, &indices, (SortColumn::Location, true)).len()
+    });
 }
 
 #[test]

@@ -1,10 +1,7 @@
 //! Discos e volumes do sistema.
-#[cfg(unix)]
 use std::path::Path;
-#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
-#[cfg(target_os = "linux")]
 use gt_files::platform::linux::storage_parsers::{
     parse_lsblk_json, parse_udisks_mount_output, parse_udisks_unlock_output,
 };
@@ -15,12 +12,10 @@ fn storage_lists_system_root() {
     let live = list_storage_volumes();
     assert!(!live.is_empty());
     assert!(live[0].is_system_root);
-    #[cfg(unix)]
     assert_eq!(live[0].mount_point.as_deref(), Some(Path::new("/")));
     assert_eq!(storage_state_signature(), storage_state_signature());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn secondary_usb_and_encrypted_volumes_are_listed() {
     // Realistic multi-disk Linux lsblk JSON:
@@ -149,7 +144,6 @@ fn secondary_usb_and_encrypted_volumes_are_listed() {
     assert!(luks.display_name.contains("(LUKS)"));
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn udisks_answers_are_read_in_english_and_portuguese() {
     assert_eq!(

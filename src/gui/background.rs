@@ -1,6 +1,6 @@
 //! Consultas da interface que produzem uma só resposta. Substituir ou descartar a
 //! consulta também descarta o canal, sem misturar respostas de janelas diferentes.
-use eframe::egui;
+use kit_rune::rune::Waker;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Default)]
@@ -13,17 +13,16 @@ pub enum Request<T> {
 
 impl<T: Send + 'static> Request<T> {
     pub(super) fn start(
-        ctx: &egui::Context,
+        waker: &Waker,
         job: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
-        let viewport = ctx.viewport_id();
-        let ctx = ctx.clone();
+        let waker = waker.clone();
         match std::thread::Builder::new()
             .name("gt-ui".into())
             .spawn(move || {
                 if tx.send(job()).is_ok() {
-                    ctx.request_repaint_of(viewport);
+                    waker();
                 }
             }) {
             Ok(_) => Self::Pending(rx),
@@ -71,7 +70,7 @@ mod tests {
 
     #[test]
     fn nova_consulta_descarta_resultado_anterior_sem_bloquear() {
-        let ctx = egui::Context::default();
+        let ctx: Waker = std::sync::Arc::new(|| {});
         let (release, wait) = mpsc::channel();
         let mut request = Request::Done(Ok(1));
         assert!(!request.pending());

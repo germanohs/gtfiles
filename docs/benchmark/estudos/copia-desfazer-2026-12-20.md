@@ -15,7 +15,7 @@ O [CSV da interface](copia-interface-2026-12-20.csv) contém as séries comparat
 
 - Para cada destino, as séries `final` e `repeat` somam 20 pares entre o executável da revisão anterior (`prev`) e o novo (`final`). A ordem alternou por par, com o primeiro par de aquecimento descartado em cada série. Os tempos na pasta cheia variaram entre 45 e 114 ms na anterior e entre 9 e 25 ms na nova. Na pasta vazia os intervalos foram de 9 a 16 ms e de 9 a 15 ms, respectivamente.
 - Na série exploratória `inter`, uma tarefa separada para consultar o destino exigia mais um quadro da interface para iniciar a cópia. Em dez pares, isso aumentou de 9 para 18 ms a mediana com a pasta vazia. O problema motivou a junção das etapas. As medianas da tabela usam apenas as duas séries finais.
-- O [cenário de automação](../../../src/gui/app/automation.rs) usa `GT_SCENE=copy`, `GT_COPY_SRC`, `GT_COPY_DST` e `GT_SCREENSHOT` no executável de release em Xvfb, com desenho por software e CPUs 20 a 27. A janela exibia outra pasta vazia. A origem e o destino ficavam em `tmpfs`. As execuções alternaram entre aplicativos recém-abertos. Cada cópia foi comparada byte a byte com a origem e removida antes da próxima execução.
+- O cenário de automação (`src/gui/app/automation.rs` na versão testada) usa `GT_SCENE=copy`, `GT_COPY_SRC`, `GT_COPY_DST` e `GT_SCREENSHOT` no executável de release em Xvfb, com desenho por software e CPUs 20 a 27. A janela exibia outra pasta vazia. A origem e o destino ficavam em `tmpfs`. As execuções alternaram entre aplicativos recém-abertos. Cada cópia foi comparada byte a byte com a origem e removida antes da próxima execução.
 - `total_ms` mede o intervalo da chamada de importação até o quadro que reconhece a conclusão. A leitura da área de transferência e a captura da tela ficam fora do intervalo. O campo `motor_ms` tem resolução de milissegundos inteiros. Uma operação inferior a 1 ms aparece como zero. A taxa de quadros e a carga do ambiente gráfico influenciam esses tempos.
 
 ## Motor de cópia
@@ -56,6 +56,6 @@ A revisão terminou a cópia de arquivos pequenos antes da versão anterior em 1
 
 ## Validação
 
-Passaram 178 testes da suíte padrão e 11 executados separadamente, incluindo os de interface, medições e integrações locais. O Clippy passou com e sem GUI e avisos tratados como erros. A compilação de release foi feita com `GT_NO_BUMP=1 cargo build --locked --release`. Windows e macOS passaram nas verificações de compilação individuais. A execução foi testada apenas no Linux.
+Passaram 178 testes da suíte padrão e 11 executados separadamente, incluindo os de interface, medições e integrações locais. O Clippy passou com e sem GUI e avisos tratados como erros. A compilação de release foi feita com `GT_NO_BUMP=1 cargo build --locked --release`.
 
 No Xvfb foram conferidas as janelas de propriedades de uma pasta, de um volume e a aba Compartilhar. Também foram testados criar, renomear, desfazer, recusar a remoção de uma pasta com conteúdo, tentar novamente, cancelar e confirmar a exclusão de uma cópia e devolver um arquivo movido com nome em conflito. A leitura e a gravação da área de transferência Wayland foram verificadas em KWin virtual. Os testes usaram arquivos temporários. Não houve alteração na configuração do Samba nem teste de latência com compartilhamento de rede real.

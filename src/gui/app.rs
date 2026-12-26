@@ -1,245 +1,365 @@
 //! Estado da interface e a sua criação a partir das preferências e da linha de comando.
 mod actions;
-mod automation;
-mod details;
 mod events;
 mod explorer;
-mod frame;
-mod geometry;
 mod navigation;
+mod session;
 mod shortcuts;
 mod status_bar;
-mod toasts;
+#[cfg(test)]
+pub(super) mod tests;
 mod toolbar;
 
-use eframe::egui::{self, Color32};
-use std::collections::BTreeSet;
+use std::cell::Cell;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-pub use self::toasts::{Toast, ToastKind};
+use kit_rune::prelude::*;
+use kit_rune::rune::{WakeKey, Waker};
+
 use super::background::Request;
 use super::desktop::NativeDialogs;
+use super::icons;
+use super::menus::ContextMenu;
 use super::modals::Modal;
 use super::network_dialog::NetworkForm;
-use super::pages::{AdvancedSearchForm, Page};
-use super::properties::PropertiesWindow;
+use super::pages::Page;
 use crate::app::controller::ExplorerController;
 pub use crate::app::state::Transfer;
+use crate::app::state::{AppState, TransferConflict};
 use crate::core::parallel::{available_threads, recommended_io_threads};
 use crate::core::paths::normalize_lexical;
-use crate::fluent;
+use crate::core::settings::{ExplorerSettings, Language as Saved, ThemeMode};
 
-/// Abaixo desta largura de área útil, barras quebram em linhas e o painel de pastas some.
+/// De quanto em quanto tempo a pasta aberta e as unidades são conferidas.
+const DISK_POLL: Duration = Duration::from_secs(2);
+/// Largura abaixo da qual o painel esquerdo e parte da barra de status somem.
 const NARROW_W: f32 = 700.0;
+/// Espera depois da última tecla antes de filtrar a lista.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(220);
+
+#[derive(Clone, Copy)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
 
 pub struct GtApp {
+    pub ui: Ui,
+    /// Acorda a janela a partir de outra thread. Chega em [`GtApp::connect`].
+    pub waker: Waker,
     pub ctrl: ExplorerController,
     // Seleção: índices em `state.all_items` (válidos até a próxima carga).
     pub selected: BTreeSet<usize>,
     pub anchor_row: Option<usize>,
     pub cursor_row: Option<usize>,
-    /// Retângulo de seleção em andamento na lista de arquivos (arrasto a partir de área vazia).
+    /// Medidas da lista desenhada: rolagem, altura e versão das linhas.
+    pub(super) list: super::filelist::ListView,
+    /// Retângulo de seleção em andamento (arrasto a partir de área vazia).
     pub band: Option<super::filelist::Band>,
-    /// Itens da lista sendo arrastados para outra pasta.
+    /// Itens da lista sendo arrastados.
     pub drag: Option<super::dragdrop::ItemDrag>,
-    /// O arrasto saiu da janela e está com o sistema; ao terminar, a lista é lida de novo.
-    #[cfg(target_os = "linux")]
-    pub native_drag: super::native_drag::NativeDrag,
-    pub dragged_out: bool,
-    /// Depois do arrasto para fora: até quando vigiar a data da pasta atual e a última vista. O
-    /// outro programa pode copiar ou mover os itens depois de o botão ser solto.
-    pub drag_out_watch: Option<(std::time::Instant, Option<std::time::SystemTime>)>,
+    /// Arquivos de outro programa estão sobre a janela.
+    pub(super) drop_hint: bool,
+    /// Depois do arrasto para outro programa: até quando vigiar a data da pasta atual e a última
+    /// vista. O outro programa pode copiar ou mover os itens depois de o botão ser solto.
+    pub drag_out_watch: Option<(Instant, Option<std::time::SystemTime>)>,
     pub scroll_to_row: Option<usize>,
-    pub(super) offsets: std::collections::VecDeque<(PathBuf, f32)>,
+    pub(super) offsets: VecDeque<(PathBuf, f32)>,
     pub(super) restore_offset: Option<f32>,
     submitted_address: Option<(u64, String)>,
+    /// Endereço em edição; `None` mostra as pastas do caminho.
+    pub address: Option<TextEdit>,
 
-    pub address_edit: Option<String>,
-    pub focus_address: bool,
-    pub search_input: String,
-    pub focus_search: bool,
+    pub search: TextEdit,
     pub search_debounce: Option<Instant>,
 
-    pub show_details: bool,
-    // Prévia de um único arquivo e alvo de symlink, invalidados ao trocar de seleção ou recarregar.
-    preview: Option<details::ItemPreview>,
-    cargo_dir_cache: Option<(PathBuf, bool)>,
-    pub(super) selection_totals_cache: Option<(usize, u64)>,
+    pub(super) selection_totals_cache: Cell<Option<(usize, u64)>>,
+    pub menu: Option<ContextMenu>,
     pub modal: Option<Modal>,
-    pub properties: Vec<PropertiesWindow>,
-    pub next_window_id: u64,
-    pub adv_search: AdvancedSearchForm,
+    /// O que está digitado no diálogo aberto (nome, caminho ou senha).
+    pub modal_text: TextEdit,
+    pub network: Option<NetworkForm>,
+    pub(super) properties: super::properties::PropertiesState,
+    pub(super) sidebar: super::sidebar::SidebarState,
+    pub(super) details: super::details::DetailsState,
+    pub details_open: bool,
+    pub(super) adv_search: super::pages::SearchForm,
+    pub(super) settings_view: super::pages::SettingsState,
+    panes: explorer::Panes,
     pub ops_open: bool,
     /// O painel de operações foi aberto por uma operação (e não pelo usuário): fecha sozinho
     /// quando tudo terminar. Guarda quantas operações com erro havia ao abrir.
     pub ops_auto_close: Option<usize>,
-    pub network: Option<NetworkForm>,
-    pub(super) drive: super::drive::DrivePanel,
     pub dialogs: NativeDialogs,
-    pub toasts: Vec<Toast>,
-    pub rename: Option<(usize, String, bool)>,
+    /// Avisos à espera do próximo [`View::poll`], que é quem tem o `Tx` para mostrá-los.
+    toasts: Vec<Notice>,
+    /// Item com o nome em edição na própria linha. O texto fica em `rename_text`.
+    pub rename: Option<usize>,
+    pub rename_text: TextEdit,
+    /// Campo que deve receber o foco assim que aparecer.
+    pub focus: Option<&'static str>,
     /// O conteúdo de `state.clipboard_paths` foi recortado (Ctrl+X) → colar move.
     pub clipboard_cut: bool,
     /// A última cópia/recorte daqui também foi publicada na área de transferência do sistema.
     clipboard_on_system: bool,
     paste_request: Request<actions::Paste>,
-    conflicts: std::collections::VecDeque<crate::app::state::TransferConflict>,
-    status_pending_since: Option<Instant>,
+    conflicts: VecDeque<TransferConflict>,
     /// Pilha de desfazer (Ctrl+Z).
     pub undo: super::undo::UndoStack,
     /// Pasta do painel esquerdo com foco (árvore/favoritos/unidades): Ctrl+C/X/V agem nela.
     pub nav_focus: Option<PathBuf>,
     /// Busca por digitação na lista (posiciona no item que começa com as letras digitadas).
     pub type_ahead: super::typeahead::TypeAhead,
-    /// NavigationView (padrão WinUI 3) e página atual.
-    pub nav: fluent::NavState,
     pub page: Page,
-    /// Árvore de pastas: subpastas já lidas, nós expandidos e pedidos em andamento.
-    pub tree_children: std::collections::HashMap<PathBuf, std::sync::Arc<Vec<(String, PathBuf)>>>,
-    pub tree_expanded: std::collections::HashSet<PathBuf>,
-    pub tree_pending: std::collections::HashMap<u64, PathBuf>,
-
-    pub icon_tex: egui::TextureHandle,
-    pub(super) accent_base: Color32,
-    pub(super) accent_request: Request<Option<Color32>>,
-    last_hotplug_poll: Instant,
-    last_geometry_save: Instant,
-    pub threads: usize,
-    /// A janela abriu em X11/XWayland (posição pode ser lida/definida).
-    pub on_x11: bool,
-    /// Situação da regra de janela do KDE (lida uma vez; relida depois de criar a regra).
-    pub kwin_rule: Option<super::desktop::KwinRule>,
-    /// Resultado da última tentativa de criar a regra: (deu erro?, mensagem).
-    pub kwin_message: Option<(bool, String)>,
-    /// Criação da regra em andamento: os comandos do KDE rodam fora do frame.
-    pub(super) kwin_job: Request<bool>,
-    /// Consulta de versão nova no GitHub, iniciada pela barra de status.
-    pub(super) update_job: Request<Option<String>>,
-    /// Posição pedida ao abrir e a diferença que o gerenciador de janelas aplicou (barra de título).
-    requested_pos: Option<(f32, f32)>,
-    pos_delta: Option<(f32, f32)>,
-    pub io_threads: usize,
-    quit_confirmed: bool,
-    close_after_edit: bool,
-    frame_no: u64,
+    last_disk_poll: Instant,
     /// Caminhos a re-selecionar depois de recarregar a pasta (F5, fim de operação…).
     pub(super) reselect: Vec<PathBuf>,
-    shot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// Teste de cópia automatizado (`GT_SCENE=copy`): início e quadro da captura final.
-    bench: Option<(Instant, Option<u64>)>,
+    status_pending_since: Option<Instant>,
+    /// Essa espera já passou do prazo e a barra de status avisa.
+    status_late: bool,
+    update_job: Request<Option<String>>,
+    pub(super) threads: usize,
+    pub(super) io_threads: usize,
+    /// O pedido de fechar espera a edição em andamento.
+    close_after_edit: bool,
+    /// Último lugar da janela solta. No Wayland o sistema não informa.
+    position: Option<(i32, i32)>,
+    /// Tamanho da janela no último quadro, em pontos.
+    window_size: Cell<(f32, f32)>,
+    /// O último tamanho com ela solta, nem maximizada nem em tela cheia.
+    normal_size: Cell<(f32, f32)>,
 }
 
 impl GtApp {
-    pub(super) fn from_state(
-        cc: &eframe::CreationContext<'_>,
-        mut state: crate::app::state::AppState,
-    ) -> Self {
+    pub(super) fn from_state(mut state: AppState) -> Self {
+        crate::i18n::set(state.settings.language.lang());
         // Resolva a pasta inicial antes de iniciar a única leitura em segundo plano.
         restore_tabs(&mut state);
         let mut ctrl = ExplorerController::from_state(state);
         // Gravar as preferências (com fsync) fica fora da thread da interface.
         ctrl.start_settings_writer();
-        super::install_theme(&cc.egui_ctx, ctrl.state.settings.theme_mode);
-        let ctrl_x11 = ctrl.state.settings.window_use_x11;
-        let ctrl_pos = match (ctrl.state.settings.window_x, ctrl.state.settings.window_y) {
-            (Some(x), Some(y)) => Some((x as f32, y as f32)),
-            _ => None,
-        };
-        let repaint_ctx = cc.egui_ctx.clone();
-        ctrl.set_notifier(move || repaint_ctx.request_repaint());
-        let show_details =
-            ctrl.state.settings.show_details_panel && ctrl.state.settings.window_width >= 1200;
-        Self {
+        let ui = saved_appearance(&ctrl.state.settings);
+        let settings = &ctrl.state.settings;
+        let details_open = settings.show_details_panel && settings.window_width >= 1200;
+        let list = super::filelist::ListView::new(settings);
+        let mut app = Self {
+            ui,
+            waker: std::sync::Arc::new(|| {}),
             ctrl,
             selected: BTreeSet::new(),
             anchor_row: None,
             cursor_row: None,
+            list,
             band: None,
             drag: None,
-            #[cfg(target_os = "linux")]
-            native_drag: super::native_drag::NativeDrag::new(cc),
-            dragged_out: false,
+            drop_hint: false,
             drag_out_watch: None,
             scroll_to_row: None,
             offsets: Default::default(),
             restore_offset: None,
             submitted_address: None,
-            address_edit: None,
-            focus_address: false,
-            search_input: String::new(),
-            focus_search: false,
+            address: None,
+            search: TextEdit::default(),
             search_debounce: None,
-            show_details,
-            preview: None,
-            cargo_dir_cache: None,
-            selection_totals_cache: None,
+            selection_totals_cache: Cell::new(None),
+            menu: None,
             modal: None,
-            properties: Vec::new(),
-            next_window_id: 1,
-            adv_search: AdvancedSearchForm::default(),
+            modal_text: TextEdit::default(),
+            network: None,
+            properties: Default::default(),
+            sidebar: Default::default(),
+            details: Default::default(),
+            details_open,
+            adv_search: Default::default(),
+            settings_view: Default::default(),
+            panes: Default::default(),
             ops_open: false,
             ops_auto_close: None,
-            network: None,
-            drive: Default::default(),
             dialogs: NativeDialogs::default(),
             toasts: Vec::new(),
             rename: None,
+            rename_text: TextEdit::default(),
+            focus: None,
             clipboard_cut: false,
             clipboard_on_system: false,
             paste_request: Request::Idle,
             conflicts: Default::default(),
-            status_pending_since: None,
             undo: Default::default(),
             nav_focus: None,
             type_ahead: Default::default(),
-            nav: fluent::NavState {
-                collapsed: true,
-                overlay: false,
-            },
             page: Page::Explorer,
-            tree_children: Default::default(),
-            tree_expanded: Default::default(),
-            tree_pending: Default::default(),
-            icon_tex: load_icon(&cc.egui_ctx),
-            accent_base: fluent::ACCENT_BLUE,
-            accent_request: if cfg!(target_os = "linux") {
-                Request::start(&cc.egui_ctx, || Ok(fluent::system_accent()))
-            } else {
-                Request::Idle
-            },
-            last_hotplug_poll: Instant::now(),
-            last_geometry_save: Instant::now(),
-            threads: available_threads(),
-            on_x11: super::running_on_x11(ctrl_x11),
-            kwin_rule: None,
-            kwin_message: None,
-            kwin_job: Request::Idle,
-            update_job: Request::Idle,
-            requested_pos: ctrl_pos,
-            pos_delta: None,
-            io_threads: recommended_io_threads(),
-            quit_confirmed: false,
-            close_after_edit: false,
-            frame_no: 0,
+            last_disk_poll: Instant::now(),
             reselect: Vec::new(),
-            shot_done: Default::default(),
-            bench: None,
-        }
+            status_pending_since: None,
+            status_late: false,
+            update_job: Request::Idle,
+            threads: available_threads(),
+            io_threads: recommended_io_threads(),
+            close_after_edit: false,
+            position: None,
+            window_size: Cell::default(),
+            normal_size: Cell::default(),
+        };
+        app.apply_sidebar_start_state();
+        app
+    }
+
+    /// A janela existe: as threads de trabalho passam a acordá-la.
+    pub(super) fn connect(&mut self, waker: Waker) {
+        self.waker = waker.clone();
+        self.ctrl.set_notifier(move || waker());
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>, kind: ToastKind) {
+        self.toasts.push(match kind {
+            ToastKind::Info => Notice::info(text),
+            ToastKind::Success => Notice::success(text),
+            ToastKind::Warning => Notice::warning(text),
+            ToastKind::Error => Notice::error(text),
+        });
     }
 }
 
-fn load_icon(ctx: &egui::Context) -> egui::TextureHandle {
-    let icon = super::app_icon();
-    let image = egui::ColorImage::from_rgba_unmultiplied(
-        [icon.width as usize, icon.height as usize],
-        &icon.rgba,
-    );
-    ctx.load_texture("gt-app-icon", image, egui::TextureOptions::LINEAR)
+impl View for GtApp {
+    fn ui(&self) -> &Ui {
+        &self.ui
+    }
+
+    fn ui_mut(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+
+    fn view(&self, k: &Kit, cx: &mut Cx<Self>, layer: &mut Vec<El>) -> El {
+        let size = (cx.window_width(), cx.window_height());
+        self.window_size.set(size);
+        if !cx.is_maximized() && !cx.is_full_screen() {
+            self.normal_size.set(size);
+        }
+        let nav = Nav::new(
+            "GT Files",
+            &icons::FOLDER_FILL,
+            self.page,
+            |s: &mut Self, page| {
+                s.page = page;
+            },
+        )
+        .item(Page::Explorer, &icon::FOLDER, t!("Explorador", "Explorer"))
+        .item(
+            Page::Search,
+            &icon::MAGNIFYING_GLASS,
+            t!("Pesquisa", "Search"),
+        )
+        .item(
+            Page::Operations,
+            &icons::STACK,
+            t!("Operações", "Operations"),
+        )
+        .count(self.ctrl.state.active_operation_count())
+        .footer(Page::Settings, &icon::GEAR, t!("Configurações", "Settings"))
+        .footer(Page::About, &icon::INFO, t!("Sobre", "About"))
+        .collapsible(self);
+        let width = nav.content_width(cx);
+        let page = match self.page {
+            Page::Explorer => {
+                // O explorador ocupa também as margens de uma página comum.
+                let size = (width + 48.0, cx.window_height());
+                self.explorer_page(k, size, layer)
+            }
+            Page::Search => self.search_page(k, width, layer).build(k),
+            Page::Operations => self.operations_page(k).build(k),
+            Page::Settings => self.settings_page(k, layer).build(k),
+            Page::About => self.about_page(k).build(k),
+        };
+        self.show_properties(k, layer);
+        self.network_window(k, layer);
+        self.show_modal(k, layer);
+        self.current_folder_zone(nav.build(k, cx, page), k)
+    }
+
+    /// Roda depois de cada evento, quando uma thread acorda a janela e nos prazos marcados aqui.
+    fn poll(&mut self, _clock: f64, tx: &mut Tx) -> bool {
+        let mut changed = self.pump_events();
+        changed |= self.handle_dialog_outcomes();
+        changed |= self.poll_status(tx);
+        changed |= self.poll_properties(tx);
+        changed |= self.poll_network(tx);
+        changed |= self.poll_details(tx);
+        changed |= self.poll_settings(tx);
+        changed |= self.poll_search_input(tx);
+        changed |= self.poll_result_sort(tx);
+        changed |= self.watch_drag_out(tx);
+        self.scroll_dragged_list(tx);
+        changed |= self.poll_disks(tx);
+        changed |= self.sync_list(tx);
+        self.sync_appearance();
+        self.close_when_idle(tx);
+        for notice in std::mem::take(&mut self.toasts) {
+            self.ui.notify(notice, tx);
+            changed = true;
+        }
+        if let Some(key) = self.focus.take() {
+            tx.focus_when_shown(key, false);
+        }
+        changed
+    }
+}
+
+impl GtApp {
+    /// Filtra a lista quando a pessoa para de digitar na busca.
+    fn poll_search_input(&mut self, tx: &mut Tx) -> bool {
+        let Some(typed) = self.search_debounce else {
+            return false;
+        };
+        if let Some(left) = SEARCH_DEBOUNCE.checked_sub(typed.elapsed()) {
+            tx.wake_after_key(WakeKey::new(4), left + Duration::from_millis(1));
+            return false;
+        }
+        self.search_debounce = None;
+        self.apply_search_input();
+        true
+    }
+
+    /// Mudanças na pasta aberta e nas unidades, a cada 2 segundos.
+    fn poll_disks(&mut self, tx: &mut Tx) -> bool {
+        let elapsed = self.last_disk_poll.elapsed();
+        if elapsed < DISK_POLL {
+            tx.wake_after_key(WakeKey::new(1), DISK_POLL - elapsed);
+            return false;
+        }
+        self.last_disk_poll = Instant::now();
+        tx.wake_after_key(WakeKey::new(1), DISK_POLL);
+        self.ctrl.poll_storage_hotplug();
+        if self.rename.is_none() && self.modal.is_none() && self.ctrl.directory_changed() {
+            self.reload_keep_selection();
+            return true;
+        }
+        false
+    }
+}
+
+/// Tema, cor e idioma das preferências. O menu lateral começa recolhido, só com os ícones.
+fn saved_appearance(settings: &ExplorerSettings) -> Ui {
+    let mut ui = Ui::new(match settings.theme_mode {
+        ThemeMode::System => ColorScheme::System,
+        ThemeMode::Light => ColorScheme::Light,
+        ThemeMode::Dark => ColorScheme::Dark,
+    });
+    ui.set_accent(settings.accent_color);
+    ui.set_language(match settings.language {
+        Saved::System => Language::System,
+        Saved::Portuguese => Language::Portuguese,
+        Saved::English => Language::English,
+    });
+    ui.collapse_menu();
+    ui
 }
 
 /// Pasta pedida na linha de comando ou, sem ela, as abas da sessão anterior.
-fn restore_tabs(state: &mut crate::app::state::AppState) {
+fn restore_tabs(state: &mut AppState) {
     if let Some(arg) = first_path_arg() {
         let path = crate::core::paths::parse_uri_list(&arg)
             .into_iter()
@@ -275,13 +395,17 @@ fn restore_tabs(state: &mut crate::app::state::AppState) {
 
 /// Primeiro argumento que é um caminho (ignora `--config <arquivo>` e outras opções).
 fn first_path_arg() -> Option<String> {
+    // Num teste ou numa captura os argumentos são de quem roda o app.
+    if cfg!(test) || kit_rune::rune::is_headless() {
+        return None;
+    }
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--config" {
             args.next();
             continue;
         }
-        if a.starts_with("--") || (cfg!(target_os = "macos") && a.starts_with("-psn_")) {
+        if a.starts_with("--") {
             continue;
         }
         return Some(a);

@@ -14,16 +14,7 @@ pub fn share_addresses(name: &str) -> Vec<(String, String)> {
         .unwrap_or_default()
         .trim()
         .to_string();
-    let mut out = vec![
-        (
-            "Windows".to_string(),
-            format!("\\\\{}\\{}", host.to_uppercase(), name),
-        ),
-        (
-            "Linux / macOS".to_string(),
-            format!("smb://{host}.local/{name}"),
-        ),
-    ];
+    let mut out = vec![("SMB".to_string(), format!("smb://{host}.local/{name}"))];
     for ip in local_ipv4() {
         out.push((format!("IP {ip}"), format!("smb://{ip}/{name}")));
     }

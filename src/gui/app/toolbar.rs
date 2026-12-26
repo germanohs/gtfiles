@@ -2,276 +2,247 @@
 mod address;
 mod tabs;
 
-use eframe::egui::{self, Align, Align2, Layout, Vec2};
+use kit_rune::prelude::*;
+use kit_rune::rune::Icon;
+use kit_rune::rune_kit::Spinner;
 
-use super::{GtApp, Modal, NARROW_W, Page};
-use crate::fluent::{self, icon as I};
+use super::GtApp;
+use crate::gui::controls::{quiet, separator, tool};
+use crate::gui::icons;
+use crate::gui::modals::PromptKind;
+use crate::gui::pages::Page;
+
+/// Largura a partir da qual os comandos mostram o rótulo.
+const LABELS_MIN_W: f32 = 1100.0;
+
+/// Comando com rótulo quando cabe e só com o ícone quando não cabe.
+struct Command {
+    icon: &'static Icon,
+    label: &'static str,
+    key: &'static str,
+    disabled: bool,
+    pressed: Option<bool>,
+}
+
+impl Command {
+    fn build(self, k: &Kit, labels: bool, act: impl Fn(&mut GtApp) + 'static) -> El {
+        let button = if labels {
+            let mut button = quiet(self.icon, self.label).disabled(self.disabled);
+            if let Some(on) = self.pressed {
+                button = button.pressed(on);
+            }
+            button.on_press(act).build(k)
+        } else {
+            let mut button = tool(self.icon, self.label).disabled(self.disabled);
+            if let Some(on) = self.pressed {
+                button = button.pressed(on);
+            }
+            button.on_press(act).build(k)
+        };
+        button.key(self.key).keyboard_focus_only()
+    }
+}
 
 impl GtApp {
-    /// Linha 3 (camada): barra de comandos no estilo do Explorador do Windows 11.
-    pub(super) fn list_toolbar(&mut self, ui: &mut egui::Ui) {
-        let compact = ui.available_width() < 1100.0;
-        // Janela estreita: os grupos da barra quebram em linhas (horizontal_wrapped).
-        let narrow = ui.available_width() < NARROW_W;
-        let layout = if narrow {
-            Layout::left_to_right(Align::Center).with_main_wrap(true)
-        } else {
-            Layout::left_to_right(Align::Center)
+    /// Comandos dos itens à esquerda; exibição, pesquisa e painéis à direita. O clique num botão
+    /// não leva o foco (`keyboard_focus_only`): o Enter seguinte é da lista, não dele.
+    pub(super) fn list_toolbar(&self, k: &Kit, width: f32) -> El {
+        let labels = width >= LABELS_MIN_W;
+        let new_folder = Command {
+            icon: &icons::FOLDER_PLUS,
+            label: t!("Nova pasta", "New folder"),
+            key: "new-folder",
+            disabled: false,
+            pressed: None,
         };
-        ui.with_layout(layout, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            self.new_folder_command(ui, compact);
-            fluent::command_separator(ui);
-            self.selection_commands(ui);
-            fluent::command_separator(ui);
-            self.item_commands(ui, compact);
-            if narrow {
-                fluent::command_separator(ui);
-                self.command_bar_right(ui, compact);
-            } else {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.command_bar_right(ui, compact)
-                });
-            }
-        });
-    }
-
-    fn new_folder_command(&mut self, ui: &mut egui::Ui, compact: bool) {
-        let new_folder = if compact {
-            fluent::icon_button(
-                ui,
-                I::FOLDER_PLUS,
-                shortcut!("Nova pasta", "New folder", "Shift+N"),
+        row()
+            .key("commands")
+            .role("toolbar")
+            .label(t!("Comandos", "Commands"))
+            .w_full()
+            .px(8.0)
+            .pb(6.0)
+            .gaps(2.0, 4.0)
+            .flex_wrap()
+            .items_center()
+            .child(new_folder.build(k, labels, |s| s.open_prompt(PromptKind::NewFolder)))
+            .child(separator(k))
+            .children(self.selection_commands(k).map(El::keyboard_focus_only))
+            .child(separator(k))
+            .children(self.item_commands(k, labels))
+            .child(el().grow(1.0))
+            .children(
+                self.search_status(k)
+                    .into_iter()
+                    .map(El::keyboard_focus_only),
             )
-        } else {
-            fluent::button(
-                ui,
-                fluent::BtnKind::Subtle,
-                Some(I::FOLDER_PLUS),
-                t!("Nova pasta", "New folder"),
-            )
+            .children(self.view_toggles(k).map(El::keyboard_focus_only))
+            .child(separator(k))
+            .child(self.details_toggle(k, labels))
+            .child(self.operations_toggle(k))
+    }
+
+    /// Área de transferência, renomear e excluir: só com ícones.
+    fn selection_commands(&self, k: &Kit) -> [El; 5] {
+        let none = self.selected.is_empty();
+        [
+            tool(&icons::SCISSORS, shortcut!("Recortar", "Cut", "X"))
+                .disabled(none)
+                .on_press(|s: &mut GtApp| s.cut_selection_to_clipboard())
+                .build(k)
+                .key("cut"),
+            tool(&icon::COPY, shortcut!("Copiar", "Copy", "C"))
+                .disabled(none)
+                .on_press(|s: &mut GtApp| s.copy_selection_to_clipboard())
+                .build(k)
+                .key("copy"),
+            tool(&icon::CLIPBOARD, shortcut!("Colar", "Paste", "V"))
+                .on_press(|s: &mut GtApp| s.paste_into(None, false))
+                .build(k)
+                .key("paste"),
+            tool(&icon::PENCIL_SIMPLE, t!("Renomear (F2)", "Rename (F2)"))
+                .disabled(self.selected.len() != 1)
+                .on_press(|s: &mut GtApp| s.begin_rename_selected())
+                .build(k)
+                .key("rename-command"),
+            tool(&icon::TRASH, t!("Excluir (Delete)", "Delete (Delete)"))
+                .disabled(none)
+                .on_press(|s: &mut GtApp| s.request_delete(false))
+                .build(k)
+                .key("delete"),
+        ]
+    }
+
+    fn item_commands(&self, k: &Kit, labels: bool) -> [El; 2] {
+        let compress = Command {
+            icon: &icons::ARCHIVE,
+            label: t!("Compactar", "Compress"),
+            key: "compress",
+            disabled: self.selected.is_empty(),
+            pressed: None,
         };
-        if new_folder.clicked() {
-            self.modal = Some(Modal::new_folder());
-        }
-    }
-
-    /// Área de transferência, renomear e excluir: só com ícones, como no Windows 11.
-    fn selection_commands(&mut self, ui: &mut egui::Ui) {
-        let has_sel = !self.selected.is_empty();
-        if fluent::enabled_if(ui, has_sel, |ui| {
-            fluent::icon_button(ui, I::SCISSORS, shortcut!("Recortar", "Cut", "X"))
-        })
-        .clicked()
-        {
-            self.cut_selection_to_clipboard();
-        }
-        if fluent::enabled_if(ui, has_sel, |ui| {
-            fluent::icon_button(ui, I::COPY, shortcut!("Copiar", "Copy", "C"))
-        })
-        .clicked()
-        {
-            self.copy_selection_to_clipboard();
-        }
-        if fluent::icon_button(ui, I::CLIPBOARD, shortcut!("Colar", "Paste", "V")).clicked() {
-            self.paste_into(ui.ctx(), None, false);
-        }
-        if fluent::enabled_if(ui, self.selected.len() == 1, |ui| {
-            fluent::icon_button(ui, I::PENCIL_SIMPLE, t!("Renomear (F2)", "Rename (F2)"))
-        })
-        .clicked()
-        {
-            self.begin_rename_selected();
-        }
-        if fluent::enabled_if(ui, has_sel, |ui| {
-            fluent::icon_button(ui, I::TRASH, t!("Excluir (Delete)", "Delete (Delete)"))
-        })
-        .clicked()
-        {
-            self.request_delete(false);
-        }
-    }
-
-    fn item_commands(&mut self, ui: &mut egui::Ui, compact: bool) {
-        let command = |ui: &mut egui::Ui, icon: &str, label: &str, enabled: bool| {
-            fluent::enabled_if(ui, enabled, |ui| {
-                if compact {
-                    fluent::icon_button(ui, icon, label)
-                } else {
-                    fluent::button(ui, fluent::BtnKind::Subtle, Some(icon), label)
-                }
-            })
-            .clicked()
+        let properties = Command {
+            icon: &icon::INFO,
+            label: t!("Propriedades", "Properties"),
+            key: "properties",
+            disabled: false,
+            pressed: None,
         };
-        let has_sel = !self.selected.is_empty();
-        if command(ui, I::ARCHIVE, t!("Compactar", "Compress"), has_sel) {
-            let paths = self.selected_paths();
-            self.modal = Some(Modal::compress(paths));
-        }
-        if command(ui, I::INFO, t!("Propriedades", "Properties"), true) {
-            let paths = self.selected_paths();
-            self.open_properties(paths);
-        }
+        [
+            compress.build(k, labels, |s| s.compress_dialog(s.selected_paths())),
+            properties.build(k, labels, |s| s.open_properties(s.selected_paths())),
+        ]
     }
 
-    /// Lado direito da barra de comandos (exibição, pesquisa, operações, configurações).
-    fn command_bar_right(&mut self, ui: &mut egui::Ui, compact: bool) {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if fluent::icon_button(ui, I::GEAR_SIX, shortcut!("Preferências", "Settings", ","))
-            .clicked()
-        {
-            self.page = Page::Settings;
-        }
-        self.operations_toggle(ui);
-        self.details_toggle(ui, compact);
-        fluent::command_separator(ui);
-        self.view_toggles(ui);
-        self.search_status(ui);
-    }
-
-    fn operations_toggle(&mut self, ui: &mut egui::Ui) {
+    fn operations_toggle(&self, k: &Kit) -> El {
         let running = self.ctrl.state.active_operation_count();
-        let ops_resp = fluent::icon_toggle(
-            ui,
-            I::STACK,
+        let button = tool(
+            &icons::STACK,
             t!("Operações em andamento", "Operations in progress"),
-            self.ops_open,
-        );
-        if running > 0 {
-            let c = ops_resp.rect.right_top() + Vec2::new(-5.0, 5.0);
-            ui.painter().circle_filled(c, 7.0, fluent::accent().fill);
-            ui.painter().text(
-                c,
-                Align2::CENTER_CENTER,
-                running.to_string(),
-                egui::FontId::proportional(9.5),
-                fluent::accent().on_accent,
-            );
-        }
-        if ops_resp.clicked() {
-            self.ops_open = !self.ops_open;
-            self.ops_auto_close = None;
-        }
+        )
+        .pressed(self.ops_open)
+        .on_press(|s: &mut GtApp| {
+            s.ops_open = !s.ops_open;
+            s.ops_auto_close = None;
+        })
+        .build(k)
+        .key("operations-toggle")
+        .keyboard_focus_only();
+        let count = (running > 0).then(|| {
+            text(running.to_string())
+                .font(k.ty.small_medium)
+                .color(k.c.text_accent)
+                .px(4.0)
+        });
+        row().items_center().child(button).children(count)
     }
 
-    fn details_toggle(&mut self, ui: &mut egui::Ui, compact: bool) {
-        let details = if compact {
-            fluent::icon_toggle(
-                ui,
-                I::SIDEBAR_SIMPLE,
-                t!("Painel de detalhes", "Details pane"),
-                self.show_details,
-            )
-        } else {
-            let r = fluent::button(
-                ui,
-                fluent::BtnKind::Subtle,
-                Some(I::SIDEBAR_SIMPLE),
-                t!("Detalhes", "Details"),
-            );
-            if self.show_details {
-                ui.painter().rect_filled(
-                    r.rect,
-                    fluent::cr(fluent::RADIUS_CONTROL),
-                    fluent::pal().subtle,
-                );
-            }
-            r
+    fn details_toggle(&self, k: &Kit, labels: bool) -> El {
+        let details = Command {
+            icon: &icons::SIDEBAR_SIMPLE,
+            label: t!("Detalhes", "Details"),
+            key: "details-toggle",
+            disabled: false,
+            pressed: Some(self.details_open),
         };
-        if details.clicked() {
-            self.show_details = !self.show_details;
-        }
+        details.build(k, labels, |s| s.details_open = !s.details_open)
     }
 
     /// Itens ocultos, busca nas subpastas e pesquisa avançada.
-    fn view_toggles(&mut self, ui: &mut egui::Ui) {
+    fn view_toggles(&self, k: &Kit) -> [El; 3] {
         let hidden = self.ctrl.state.show_hidden;
-        if fluent::icon_toggle(
-            ui,
-            if hidden { I::EYE } else { I::EYE_SLASH },
-            if cfg!(target_os = "macos") {
-                shortcut!("Mostrar ocultos", "Show hidden files", "Shift+.")
-            } else {
-                shortcut!("Mostrar ocultos", "Show hidden files", "H")
-            },
-            hidden,
-        )
-        .clicked()
-        {
-            self.set_show_hidden(!hidden);
-        }
-        let sub = self.ctrl.state.settings.search_subfolders;
-        if fluent::icon_toggle(
-            ui,
-            I::TREE_STRUCTURE,
-            t!(
-                "Pesquisar também nas subpastas",
-                "Also search in subfolders"
-            ),
-            sub,
-        )
-        .clicked()
-        {
-            self.ctrl.set_search_subfolders(!sub);
-            self.ctrl.state.save_settings();
-        }
-        if fluent::icon_button(
-            ui,
-            I::FUNNEL,
-            shortcut!("Pesquisa avançada", "Advanced search", "Shift+F"),
-        )
-        .clicked()
-        {
-            self.page = Page::Search;
-        }
+        let subfolders = self.ctrl.state.settings.search_subfolders;
+        [
+            tool(
+                if hidden { &icon::EYE } else { &icon::EYE_SLASH },
+                shortcut!("Mostrar ocultos", "Show hidden files", "H"),
+            )
+            .pressed(hidden)
+            .on_press(move |s: &mut GtApp| s.set_show_hidden(!hidden))
+            .build(k)
+            .key("show-hidden"),
+            tool(
+                &icons::TREE_STRUCTURE,
+                t!(
+                    "Pesquisar também nas subpastas",
+                    "Also search in subfolders"
+                ),
+            )
+            .pressed(subfolders)
+            .on_press(move |s: &mut GtApp| {
+                s.ctrl.set_search_subfolders(!subfolders);
+                s.ctrl.state.save_settings();
+            })
+            .build(k)
+            .key("search-subfolders"),
+            tool(
+                &icon::FUNNEL,
+                shortcut!("Pesquisa avançada", "Advanced search", "Shift+F"),
+            )
+            .on_press(|s: &mut GtApp| s.page = Page::Search)
+            .build(k)
+            .key("advanced-search"),
+        ]
     }
 
     /// Andamento da leitura ou da busca e a saída do modo de pesquisa.
-    fn search_status(&mut self, ui: &mut egui::Ui) {
-        let (loading, searching, adv) = {
-            let st = &self.ctrl.state;
-            (
-                st.is_loading,
-                st.is_searching,
-                st.active_tab().active_search_request.is_some(),
-            )
-        };
-        if loading || searching {
-            ui.add_space(4.0);
-            ui.add(egui::Spinner::new().size(15.0).color(fluent::accent().fill));
-            if searching
-                && fluent::button(
-                    ui,
-                    fluent::BtnKind::Standard,
-                    Some(I::STOP),
-                    t!("Parar", "Stop"),
-                )
-                .clicked()
-            {
-                self.ctrl.cancel_search();
-            }
+    fn search_status(&self, k: &Kit) -> Vec<El> {
+        let st = &self.ctrl.state;
+        let mut shown = Vec::new();
+        if st.is_loading || st.is_searching {
+            shown.push(
+                Spinner::new()
+                    .size(16.0)
+                    .color(k.c.text_accent)
+                    .build(k)
+                    .key("search-spinner"),
+            );
         }
-        if adv {
-            if fluent::button(
-                ui,
-                fluent::BtnKind::Standard,
-                Some(I::X),
-                t!("Sair da pesquisa", "Exit search"),
-            )
-            .clicked()
-            {
-                self.exit_search();
-            }
-            if fluent::button(
-                ui,
-                fluent::BtnKind::Standard,
-                Some(I::ROWS),
-                t!("Resultados", "Results"),
-            )
-            .clicked()
-            {
-                self.page = Page::Search;
-            }
+        if st.is_searching {
+            shown.push(
+                Button::new(t!("Parar", "Stop"))
+                    .icon(&icon::STOP)
+                    .on_press(|s: &mut GtApp| s.cancel_search_input())
+                    .build(k)
+                    .key("stop-search"),
+            );
         }
+        if st.active_tab().active_search_request.is_some() {
+            shown.push(
+                Button::new(t!("Sair da pesquisa", "Exit search"))
+                    .icon(&icon::X)
+                    .on_press(|s: &mut GtApp| s.exit_search())
+                    .build(k)
+                    .key("exit-search"),
+            );
+            shown.push(
+                Button::new(t!("Resultados", "Results"))
+                    .icon(&icons::ROWS)
+                    .on_press(|s: &mut GtApp| s.page = Page::Search)
+                    .build(k)
+                    .key("search-results"),
+            );
+        }
+        shown
     }
 }

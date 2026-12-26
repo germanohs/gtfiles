@@ -175,9 +175,19 @@ fn export_keeps_its_original_order_across_sort_and_navigation() {
     let mut ctrl = ExplorerController::new();
     ctrl.navigate(folder.clone(), false);
     wait(&mut ctrl);
-    ctrl.set_sort(SortColumn::Name, false);
-    ctrl.export_search_results_async(out.clone(), false);
-    ctrl.set_sort(SortColumn::Name, true);
+    ctrl.start_advanced_search(SearchRequest {
+        name_query: "*".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(wait(&mut ctrl).search_finished);
+    // De A a Z e, na segunda vez, de Z a A.
+    ctrl.sort_results(SortColumn::Name);
+    ctrl.sort_results(SortColumn::Name);
+    let files = ctrl.state.result_rows.files().collect();
+    let items = ctrl.state.all_items.clone();
+    ctrl.export_search_results_async(out.clone(), items, files, false);
+    ctrl.sort_results(SortColumn::Name);
     ctrl.navigate(other.clone(), true);
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut exported = false;

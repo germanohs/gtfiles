@@ -1,8 +1,8 @@
 //! Testes de integração: o programa pela API pública, com arquivos de verdade em pastas
 //! temporárias. Um módulo por assunto, em um só executável.
 //!
-//! Fora daqui ficam os testes que precisam de um processo próprio (`i18n`, pelo idioma global, e
-//! `drive_local`, pelo ambiente) e as medições feitas à mão (`bench_*`).
+//! Fora daqui ficam o teste que precisa de um processo próprio (`i18n`, pelo idioma global) e as
+//! medições feitas à mão (`bench_*`).
 mod common;
 
 mod archives;

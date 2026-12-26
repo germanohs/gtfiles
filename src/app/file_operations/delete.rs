@@ -207,7 +207,7 @@ fn delete_planned_file(dir: Option<&fs::File>, file: &PlannedFile) -> io::Result
     fs::remove_file(&file.source)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::operation_progress::OperationProgress;

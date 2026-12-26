@@ -29,12 +29,7 @@ impl Cache {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub use crate::platform::macos::watch::Watch;
-
-#[cfg(target_os = "linux")]
 pub struct Watch(inotify::Inotify);
-#[cfg(target_os = "linux")]
 impl Watch {
     pub fn start(path: &Path) -> Option<Self> {
         use inotify::{Inotify, WatchMask as W};
@@ -95,7 +90,10 @@ pub(super) fn read_directory(
             .metadata()
             .map_err(|_| skipped.fetch_add(1, Ordering::Relaxed))
             .ok()?;
-        let full = path.join(&name);
+        // Path::join copiaria a pasta antes de realocar para acrescentar o nome.
+        let mut full = PathBuf::with_capacity(path.as_os_str().len() + name.len() + 1);
+        full.push(path);
+        full.push(&name);
         let name = name
             .into_string()
             .unwrap_or_else(|s| s.to_string_lossy().into_owned());

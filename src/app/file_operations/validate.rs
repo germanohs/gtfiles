@@ -110,7 +110,6 @@ impl PlannedFile {
 
     /// A dica é opcional e só vale para o mesmo arquivo local do inventário.
     /// Feche o descritor e libere a trava antes de copiar o item da vez.
-    #[cfg(target_os = "linux")]
     pub(super) fn prefetch(&self) {
         if self.snapshot.len > 0
             && let Ok((src, current)) = self.open_checked()

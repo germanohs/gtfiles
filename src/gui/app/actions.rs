@@ -1,12 +1,11 @@
 //! Ações de arquivo, área de transferência, terminal e resultados dos diálogos nativos.
-use eframe::egui;
 use std::path::PathBuf;
+
+use kit_rune::prelude::{TextEdit, Tx};
 
 use super::{GtApp, Request, ToastKind, Transfer};
 use crate::app::file_operations::CopyConflictMode;
 use crate::core::paths::normalize_lexical;
-use crate::fluent::icon as I;
-use crate::gui::controls::menu_choice;
 use crate::gui::desktop::{self, DialogOutcome, DialogPurpose};
 use crate::gui::modals::Modal;
 
@@ -17,7 +16,7 @@ pub(super) struct Paste {
 }
 
 impl GtApp {
-    pub fn copy_path_text(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
+    pub fn copy_path_text(&mut self, tx: &mut Tx, paths: &[PathBuf]) {
         if paths.is_empty() {
             return;
         }
@@ -25,13 +24,8 @@ impl GtApp {
         self.ctrl.state.clipboard_paths.clear();
         self.clipboard_cut = false;
         self.clipboard_on_system = false;
-        ctx.copy_text(
-            paths
-                .iter()
-                .map(|p| p.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
+        let lines: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+        tx.copy(lines.join("\n"));
         self.toast(
             t!("Caminho copiado como texto", "Path copied as text"),
             ToastKind::Info,
@@ -88,12 +82,7 @@ impl GtApp {
 
     /// Cola na pasta atual (ou em `into`, quando colado sobre uma pasta).
     /// Recortado aqui (Ctrl+X) ou no Dolphin/Nautilus → MOVE; copiado → COPIA.
-    pub(in crate::gui) fn paste_into(
-        &mut self,
-        ctx: &egui::Context,
-        into: Option<PathBuf>,
-        as_root: bool,
-    ) {
+    pub(in crate::gui) fn paste_into(&mut self, into: Option<PathBuf>, as_root: bool) {
         if self.paste_request.pending() {
             return;
         }
@@ -106,22 +95,14 @@ impl GtApp {
                 as_root,
             })
         };
-        // No macOS a marca do recorte local fica na thread da interface (thread_local).
-        #[cfg(not(target_os = "macos"))]
-        {
-            self.paste_request = Request::start(ctx, read);
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = ctx;
-            self.paste_request = Request::Done(read());
-        }
+        self.paste_request = Request::start(&self.waker, read);
         self.poll_paste();
     }
 
-    pub(super) fn poll_paste(&mut self) {
+    /// Aplica a leitura da área de transferência. Devolve `true` se ela chegou agora.
+    pub(super) fn poll_paste(&mut self) -> bool {
         let Some(result) = self.paste_request.take_result() else {
-            return;
+            return false;
         };
         let Paste {
             source,
@@ -131,7 +112,7 @@ impl GtApp {
             Ok(paste) => paste,
             Err(message) => {
                 self.toast(message, ToastKind::Error);
-                return;
+                return true;
             }
         };
         let (paths, cut) = paste_source(
@@ -148,7 +129,7 @@ impl GtApp {
                 ),
                 ToastKind::Warning,
             );
-            return;
+            return true;
         }
         let kind = if cut { Transfer::Move } else { Transfer::Copy };
         if cut {
@@ -157,11 +138,26 @@ impl GtApp {
             self.clipboard_cut = false;
         }
         self.transfer(paths, target, kind, as_root);
+        true
     }
 
     /// Copia (ou move) `paths` para `target`, perguntando o que fazer se houver nomes iguais.
     pub fn import_paths(&mut self, paths: Vec<PathBuf>, target: PathBuf, as_root: bool) {
         self.transfer(paths, target, Transfer::Copy, as_root);
+    }
+
+    /// Não alterar a área de transferência nem o recorte pendente.
+    pub(in crate::gui) fn duplicate(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let parents = self.tree_parents(&paths);
+        if let Some(id) = self.ctrl.start_duplicate(paths) {
+            self.refresh_tree_after(id, parents);
+            self.show_ops_panel();
+        } else {
+            self.toast(self.ctrl.state.status.clone(), ToastKind::Error);
+        }
     }
 
     pub fn transfer(
@@ -245,46 +241,6 @@ impl GtApp {
         }
     }
 
-    /// Itens de terminal dos menus de pasta: abrir o terminal em `dir` e, se a pasta for um
-    /// projeto Rust (tem `Cargo.toml`), compilar nela com a saída visível no terminal.
-    pub fn terminal_menu_items(
-        &mut self,
-        ui: &mut egui::Ui,
-        dir: &std::path::Path,
-        shortcut: &str,
-    ) {
-        // Quais itens aparecem é escolha do usuário (Configurações → Menu das pastas: terminal).
-        let is_cargo = match &self.cargo_dir_cache {
-            Some((cached_dir, v)) if cached_dir == dir => *v,
-            _ => {
-                let v = dir.join("Cargo.toml").is_file();
-                self.cargo_dir_cache = Some((dir.to_path_buf(), v));
-                v
-            }
-        };
-        for (key, label, command) in crate::core::settings::TERMINAL_MENU {
-            let label = crate::core::settings::terminal_menu_label(key, label);
-            let mut shown = self.ctrl.state.settings.terminal_menu.iter();
-            if !shown.any(|k| k == key) {
-                continue;
-            }
-            match command {
-                None => {
-                    if menu_choice(ui, Some(I::TERMINAL_WINDOW), label, shortcut) {
-                        self.open_terminal_at(dir);
-                    }
-                }
-                Some(cmd) if is_cargo => {
-                    let label = tf!("{label} (no terminal)", "{label} (in the terminal)");
-                    if menu_choice(ui, Some(I::TERMINAL_WINDOW), &label, "") {
-                        self.run_in_terminal_at(dir, cmd);
-                    }
-                }
-                Some(_) => {}
-            }
-        }
-    }
-
     /// Abre `dir` no terminal padrão e avisa se nenhum terminal abriu.
     pub fn open_terminal_at(&mut self, dir: &std::path::Path) {
         if let Err(msg) = crate::platform::desktop::open_terminal(dir) {
@@ -298,40 +254,50 @@ impl GtApp {
             // O editor só existe na linha desenhada: rola até ela; item fora da lista filtrada não abre.
             let row = self.ctrl.state.visible.iter().position(|&v| v == idx);
             if let (Some(item), Some(row)) = (self.ctrl.state.all_items.get(idx), row) {
-                self.rename = Some((idx, item.name.clone(), true));
+                // Vem marcado sem a extensão, para digitar só o nome novo.
+                let stem = match item.name.rfind('.') {
+                    Some(dot) if dot > 0 && !item.is_directory => dot,
+                    _ => item.name.len(),
+                };
+                self.rename_text = TextEdit::new(item.name.as_str());
+                self.rename_text.set_selection(0, stem);
+                self.rename = Some(idx);
+                self.focus = Some("rename");
                 self.scroll_to_row = Some(row);
             }
         }
     }
 
-    pub fn handle_dialog_outcomes(&mut self) {
+    /// Aplica as respostas dos seletores do sistema. Devolve `true` se chegou alguma.
+    pub fn handle_dialog_outcomes(&mut self) -> bool {
+        let mut received = false;
         while let Some(outcome) = self.dialogs.poll() {
+            received = true;
             match outcome {
                 DialogOutcome::Cancelled => {}
                 DialogOutcome::Picked(purpose, path) => self.apply_dialog(purpose, path),
                 DialogOutcome::Unavailable(purpose, start) => {
-                    self.modal = Some(Modal::PathInput {
-                        purpose,
-                        value: start.to_string_lossy().into_owned(),
-                    });
+                    self.open_path_input(purpose, &start);
                 }
             }
         }
+        received
     }
 
     pub fn apply_dialog(&mut self, purpose: DialogPurpose, path: PathBuf) {
         match purpose {
-            DialogPurpose::DriveCredentials => self.drive.connect_file(path),
-            DialogPurpose::DriveSource => self.drive.add_sources(vec![path]),
-            DialogPurpose::DriveRestore(remote, item) => self.drive.restore(remote, item, path),
             DialogPurpose::CopyAsRootTo(paths) => self.import_paths(paths, path, true),
             DialogPurpose::CopyTo(paths) => self.import_paths(paths, path, false),
             DialogPurpose::MoveTo(paths) => self.transfer(paths, path, Transfer::Move, false),
             DialogPurpose::MoveAsRootTo(paths) => self.transfer(paths, path, Transfer::Move, true),
             DialogPurpose::ExportTree(dir) => self.ctrl.export_directory_tree_async(dir, path),
-            DialogPurpose::ExportResults { include_lines } => {
-                self.ctrl.export_search_results_async(path, include_lines);
-            }
+            DialogPurpose::ExportResults {
+                items,
+                files,
+                include_lines,
+            } => self
+                .ctrl
+                .export_search_results_async(path, items, files, include_lines),
         }
     }
 }
@@ -356,6 +322,26 @@ fn paste_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::app::tests::{Folder, open};
+
+    /// A resposta chega de outra thread, sem um clique ou uma tecla que refaça a tela.
+    #[test]
+    fn o_aviso_da_colagem_aparece_assim_que_a_resposta_chega() {
+        let dir = Folder::new("colar-nela");
+        let mut rt = open(&dir.0, (1000.0, 600.0), true);
+        rt.state.paste_request = Request::Done(Ok(Paste {
+            source: desktop::ClipboardFiles {
+                paths: vec![dir.0.clone()],
+                cut: true,
+                readable: true,
+            },
+            target: dir.0.join("sub"),
+            as_root: false,
+        }));
+        rt.frame(1.0 / 60.0);
+        assert!(matches!(rt.state.modal, Some(Modal::Message { .. })));
+        assert!(rt.find("dismiss").is_some(), "o aviso está na tela");
+    }
 
     #[test]
     fn colagem_respeita_copia_externa_depois_de_recortar() {

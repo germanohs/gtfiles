@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 0.0.20** on Windows and Linux (Wayland and X11). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md#english).
+This manual covers **GT Files 2.0.0** on Linux with Wayland.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -25,18 +25,19 @@ The interface is available in Portuguese and English. It follows the system lang
 15. [Keyboard shortcuts](#15-keyboard-shortcuts)
 16. [Program files](#16-program-files)
 17. [Known limits](#17-known-limits)
-18. [Google Drive backup](#18-google-drive-backup)
 
 ## 1. Install and run
 
-Download and extract the [0.0.20 package](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [2.0.0 package](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
-To build from source on Linux, install stable Rust, Clang, LLD and OpenGL development libraries. Run these commands in the source directory.
+To build from source on Linux, install stable Rust, Clang and LLD. Run these commands in the source directory.
 
 ```bash
 GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
+
+To try a local build and keep your existing application shortcut, use `GT_NO_BUMP=1 GT_NO_DESKTOP_INTEGRATION=1 cargo build --release --locked` in the development source tree.
 
 On Linux, the first run registers its own icon and a shortcut in the application menu. To install every icon size by hand:
 
@@ -48,7 +49,6 @@ Optional programs, used only by the features listed:
 
 | Feature | Package |
 |---|---|
-| Google Drive backup | `rclone` |
 | Mount USB drives, disks and LUKS volumes | `udisks2`, `util-linux`, a Polkit agent |
 | Find computers and shared folders on the network | `avahi`, `smbclient` |
 | Connect to SMB, SFTP, NFS, FTP and WebDAV | `kio-fuse` (KDE) or `gvfs` (GNOME), `cifs-utils`, `sshfs` |
@@ -57,19 +57,18 @@ Optional programs, used only by the features listed:
 | Search inside PDF files | `poppler` (`pdftotext`) |
 | Pick a folder or a file in a system dialog | `kdialog` or `zenity` |
 
-Copying and pasting files between GT Files and other file managers (Dolphin, Nautilus, Thunar) works on Wayland with nothing extra installed. On X11, install `xclip`.
+Copying and pasting files between GT Files and other file managers (Dolphin, Nautilus, Thunar) works with nothing extra installed.
 
 ## 2. The window
 
-On the left is the application navigation, with six pages.
+On the left is the application navigation, with five pages.
 
 - **Explorer**: the folders and the files.
 - **Search**: the advanced search by name, content and dates.
-- [**Google Drive**](#18-google-drive-backup) for backups and restores.
 - **Operations**: the progress of copies, moves, deletions and compressions.
 - **Settings** and **About**, at the bottom.
 
-The navigation adapts to the window width: open with labels in wide windows, icons only in medium windows and hidden behind the menu button in narrow windows.
+In wide windows, the menu button switches between labels and icons only. Medium and narrow windows show icons only.
 
 The Explorer page has these parts:
 
@@ -78,7 +77,7 @@ The Explorer page has these parts:
 - **Search box**, to the right of the address.
 - **Command bar**: New folder, Cut, Copy, Paste, Rename, Delete, Compress and Properties. On the right are Advanced search, Also search in subfolders, Show hidden files, Details, Operations in progress and Settings.
 - **Left pane**, with four groups: **Folder tree** (with Home, your home folder, and File system, the root), **Favorites**, **This computer** (disks and partitions) and **Network**. The arrow of each group expands or collapses it.
-- **File list**, with the columns Name, Date modified, Type and Size. Click a column header to sort by it; click again to reverse. Folders always come before files.
+- **File list**, with the columns Name, Date modified, Type and Size. Click a column header to sort by it; click again to reverse. The first click puts the largest first in Size, the most recent first in Date modified, and alphabetical order in Name and Type. Drag a header to move its column, and the divider between two headers to change the width; double-click a divider to restore the default widths. Right-click a header to do the same without dragging. From the keyboard, press `Tab` to reach the headers, use the arrows to choose one, `Enter` to sort and the Menu key or `Shift+F10` to move or resize it. Folders always come before files.
 - **Details pane**, on the right, with information about the selected item and a preview of text files. It appears in wide windows.
 - **Status bar**, at the bottom, with the number of folders and files, the total size, the selection, the time taken to read the folder and the number of threads in use.
 
@@ -114,11 +113,13 @@ If a folder no longer exists (it was deleted or the drive was removed), the prog
 
 The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way around.
 
+**Duplicate in place.** Right-click a file, folder or selection and choose **Duplicate**. A copy of `report.txt` is named `report (2).txt`. If that name is taken, GT Files tries `(3)` and so on. The command leaves the clipboard unchanged and includes empty subfolders. In the folder tree and search results, each copy stays beside its original. In Explorer, press `Ctrl+Z` and confirm to remove the copies created by the batch.
+
 **Choosing the destination.** In the context menu, **Copy to…** and **Move to…** open a folder picker.
 
-**Send to another application.** Drag selected files by their names or icons across the window edge. In search results, drag the file path. On Linux, GT Files offers a copy through Wayland or X11. On Windows, the destination negotiates the action with the system. Use `Ctrl+Shift+C` to copy paths as text.
+**Send to another application.** Drag selected files by their names or icons across the window edge. In search results, drag the file's row. The destination receives the selection as a copy through Wayland. Use `Ctrl+Shift+C` to copy paths as text.
 
-**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. In Explorer, files dropped from another program are copied to the current folder. On the Google Drive page, they join the backup selection.
+**Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. In Explorer, files dropped from another program are copied to the current folder.
 
 **When an item with the same name already exists.** The program asks before starting:
 
@@ -130,7 +131,7 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 
 **When moving between disks**, the source is only deleted after everything has been copied without errors.
 
-**As administrator.** On Linux, Polkit asks for permission to copy, move, paste or delete items in protected folders. On Windows, User Account Control (UAC) can authorize copies and deletions.
+**As administrator.** Polkit asks for permission to copy, move, paste or delete items in protected folders.
 
 ## 6. Create, rename and delete
 
@@ -154,7 +155,7 @@ Undo acts only on the items of that operation. Deletions cannot be undone.
 
 ## 8. Quick search and advanced search
 
-**Quick search.** `Ctrl+F` goes to the search box. It filters the current folder by name as you type. With **Also search in subfolders** turned on, the search walks the subfolders in parallel. `Esc` cancels a search in progress.
+**Quick search.** `Ctrl+F` goes to the search box. It filters the current folder by name as you type. With **Also search in subfolders** turned on, the search walks the subfolders in parallel. The **Location** column identifies the folder for each match, even in narrow windows. `Esc` cancels a search in progress.
 
 **Advanced search.** `Ctrl+Shift+F` or the Search page. Press `Enter` in any criteria field to search.
 
@@ -166,11 +167,15 @@ Undo acts only on the items of that operation. Deletions cannot be undone.
 
 Binary files (images, videos, executables) are recognized and skipped in the content search.
 
+The results use the same columns as the Explorer list, with **Location** always shown, and the matching lines appear under each file. Sorting, moving and resizing work the same way; the order and widths apply to both lists, and each list keeps its own sorting. The export follows the order on screen.
+
 In the results, the context menu of each row opens the file, opens its folder with the file already selected, or copies the path. **Export with lines…** writes the results with the matching lines and **Export paths…** writes only the list of files. A search keeps at most 1,000,000 results; above that the program warns that the result is partial.
 
 **Saving the listing of a folder.** In the context menu, **Save list of folders and files…** writes to a text file everything that exists in the folder and its subfolders.
 
 ### Optional local index on Linux
+
+By default, search reads files directly. When you enable indexing, GT Files stores the index in its own binary files.
 
 In **Advanced search**, enable **Local index (literal text)** for repeated searches in source trees. Building the index can slow down the first search. Each subsequent search checks file metadata and reads candidate files to verify matches. Keep the UTF-8 option with Windows-1252 fallback for legacy ABL sources.
 
@@ -191,11 +196,22 @@ The **Operations** page shows progress, file and byte counts, speed, files per s
 | Delete: scanners | threads that take the inventory | 32 |
 | Delete: workers | files deleted at the same time | 8 |
 
-There are three presets:
+Under **Presets**, the highlighted button matches the four current limits. If you change a value manually and no preset matches, none of the buttons is highlighted.
 
-- **Default**: 32 scanners and 8 workers.
-- **HD/USB**: few threads, for mechanical disks and USB sticks, where too much concurrency gets in the way.
-- **NVMe max**: scanners and workers at the limit of the processor.
+- **Default** uses 32 scanners and 8 workers for copying and deleting.
+- **HD/USB** uses 4 scanners, 2 copy workers and 4 delete workers for mechanical drives and USB sticks.
+- **Maquina DEV** reduces concurrency when you run a build while copying or deleting files.
+- **NVMe max** sets the limits according to the processor's logical thread count.
+
+### Maquina DEV
+
+This preset is available in development builds after the 2.0.0 package. In wide windows, the status bar shows the preset matching all four limits or **Custom**.
+
+Open **Settings → Performance → Presets** and click **Maquina DEV**. GT Files calculates the limits when you click the button. For both copying and deleting, it uses half the logical threads for scanning and a quarter for processing, up to 8 scanners and 4 workers. It rounds to an available value with a minimum of 1. A machine with 8 threads gets 4 scanners and 2 workers. With 16 or more logical threads, as on a Core i9-14900HX, the limits are 8 and 4.
+
+GT Files saves all four values for future operations. The search settings, write mode and progress interval stay the same. The preset may save CPU time while taking longer to finish a copy. Click **Default** to restore the original limits.
+
+### Write mode
 
 On Linux, **Write mode** applies to new copies and to the copy stage of moves between drives.
 
@@ -224,6 +240,8 @@ The file [benchmark/README.md](benchmark/README.md) has measured copy and delete
 
 **Network.** The group shows the computers found on the local network and the saved shortcuts. **Connect to server…** opens the connection form for SMB, SFTP, NFS, FTP and WebDAV, with server, folder, user, domain and port. Network shortcuts are remembered, but passwords are not stored.
 
+**SMB, WebDAV and FTP copies on KDE.** Some servers do not support Linux timestamps or permissions. With KIO-FUSE, a copy may use the server's timestamp and allow access only to its owner. GT Files checks the size and permissions reported by the mount before publishing the file. If a cross-volume move cannot preserve the metadata, the original stays in place.
+
 **Sharing a folder.** In the **Properties** of a folder, the **Share** tab publishes the folder on the local network through Samba: share name, guest access and per-user permission. **Show Samba status** checks whether the service is installed and running, and **View addresses** shows the addresses by which other computers reach the folder.
 
 ## 11. Compress and extract (7-Zip)
@@ -250,18 +268,18 @@ Every option takes effect immediately, with no Save button.
 
 | Group | Options |
 |---|---|
-| Appearance | light, dark or system theme; language (Portuguese, English or the system's); row height of the list |
+| Appearance | light, dark or system theme; accent color; language (Portuguese, English or the system's); row height of the list |
 | Details pane | show or hide the pane on the right |
-| Updates (Windows and Linux) | check GitHub for a newer version on startup; when one exists, the status bar links to its download page |
-| File list columns | show or hide Date modified, Type and Size |
-| Window | remember position and size; open through X11/XWayland |
+| Updates (Linux x86-64) | check GitHub for a newer version on startup; when one exists, the status bar links to its download page |
+| File list columns | show or hide Date modified, Type and Size; order and width change in the list itself |
+| Window | remember size and position |
 | Performance (I/O threads) | copy and delete scanners and workers, presets, write mode on Linux and progress update interval |
 | Search | also search in subfolders |
 | Left pane when the app opens | which groups start open |
 | Folder menu: terminal | which commands appear in the context menu |
 | Configuration file | where the preferences are stored |
 
-About the window position: on Wayland, applications cannot choose their own position. The size is stored by the program. For the position, on KDE Plasma the **Create rule** button creates a KWin window rule. The alternative is **Open via X11/XWayland**, which remembers the position but makes the text less sharp at fractional scaling.
+GT Files remembers the window size. On Wayland, the compositor determines window placement. On KDE Plasma, **Create rule** lets KWin restore the position.
 
 ## 15. Keyboard shortcuts
 
@@ -304,59 +322,5 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 - Deletion is always permanent. There is no trash.
 - The interface is available in Portuguese and English only. Dates are always shown as day/month/year.
 - In Explorer, files dragged from another program land in the current folder, even when dropped on a subfolder.
-- On Wayland, remembering the window position depends on a KDE rule or on opening through X11.
-- On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.
-
-## 18. Google Drive backup
-
-
-Open **Google Drive** in the sidebar. If you see only icons, open the menu in the upper left to show their names.
-
-![Website upload and automatic backup options](images/10_google_drive.png)
-
-### Upload on the website
-
-Click **Open Drive**. In [Google Drive](https://drive.google.com/drive/my-drive), choose **New → Folder upload** or **File upload**. Select the items and follow the transfer in the browser. [Manual uploads](https://support.google.com/drive/answer/2424368?hl=en) work without rclone. Your GT Files selection is not automatically sent to the website. Scheduling, history and verification in GT Files apply to integrated backups.
-
-### Set up automatic backup
-
-Click **Set up your own connection** to use your own app’s sign-in quota. If you already have a Google desktop client JSON file, skip to step 5.
-
-1. In [Google Cloud](https://console.cloud.google.com/projectcreate), create or choose your own project, for example **GTFiles**. Keep the same project selected throughout.
-2. Open [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) and click **Enable**.
-3. Under [Branding](https://console.cloud.google.com/auth/branding), click **Get started** if needed. Enter your app name and email. For a personal account, choose **External**. Under [Audience](https://console.cloud.google.com/auth/audience), add your email to the test user list if your project is in testing.
-4. Under [Clients](https://console.cloud.google.com/auth/clients), click **Create OAuth client**, choose **Desktop app** and click **Create**. Download the JSON file and keep it outside your backup folders. See [Google's guide](https://developers.google.com/workspace/drive/api/quickstart/go#authorize_credentials_for_a_desktop_application).
-5. In GT Files, drop the JSON file on the **Your own connection** screen or click **Choose JSON and connect…**. In your browser, check the app name, choose your account and grant access. Enter your password only on Google's page. GT Files saves the connection after verifying access.
-
-![Guide for creating a desktop client and importing its JSON file](images/11_google_drive.png)
-
-For external projects in testing, [Google limits Drive authorization to seven days](https://developers.google.com/identity/protocols/oauth2#expiration). For ongoing use, review Google's requirements and the publishing status under **Audience**.
-
-### First backup
-
-1. Click **Choose folder** or drag your files and folders onto the Drive page. Check the list.
-2. Click **Back up now** and wait for **Backup verified**. Your copies are in **My Drive → GTFiles → Atual**.
-3. To repeat the backup, expand **Scheduled backup**, choose the frequency and click **Schedule selection**. Signing in alone does not start uploads.
-
-### If you see a 403 sign-in rate limit error
-
-**Try shared sign-in** requests access under rclone's name. The [`rate_limit_exceeded` error](https://support.google.com/cloud/answer/9028764?hl=en) indicates that Google has limited new authorizations for that app. Even if the error appears only in your browser, return to GT Files and click **Open Drive** or **Set up your own connection**. GT Files ends the previous attempt and keeps your selection. You can retry shared sign-in later.
-
-If the authorization page does not open, use **Reopen browser**. The wait ends after five minutes. **Cancel** stops the attempt without adding a new destination.
-
-### Back up and restore
-
-- In Explorer, select files or folders, right-click and choose **Back up to Google Drive…**. The selection stays in the list while you sign in. Click **Preview** to estimate the transfer and **Check free space** to see available storage.
-- Each source has a path-based identifier under `GTFiles/Atual`. Subsequent runs copy new and changed files. Local deletions leave remote copies intact. Replaced versions live under `GTFiles/Historico`, grouped by run. They take up space until you remove them. Each date holds only the replaced files.
-- Integrity checks run after transfer. Symbolic links are skipped. If the selection includes your rclone configuration, select data folders separately. Canceling can leave completed transfers in place. Run the backup again to finish.
-- In **History and restore**, open a folder and click **Restore folder**, or click a file. Choose the destination. GT Files creates a new subfolder and verifies restored files. Test recovery before relying on the backup.
-- **Scheduled backup → Schedule selection** saves one plan per user. The first run is one day, week or month later at the time of setup. An overdue job runs when the app reopens. No service runs after you quit. Use **Disable schedule** before changing the connection or sources.
-
-### Advanced options and privacy
-
-- For integrated backups, install [rclone](https://rclone.org/install/) and click **Refresh connections**. GT Files looks on your PATH and also in `~/.local/bin` on Linux. The integration was tested with version 1.76.1.
-- **Advanced options** also lets you enter a desktop client ID and secret manually. Do not share or publish your JSON file. GT Files protects the original path of the imported file, including when its parent folder is selected. Keep any moved files and copies outside your backups.
-- New connections request [drive.file](https://rclone.org/drive/#drive-file). Access depends on the client used to create the files. If you change clients or revoke access, previous backups may only be visible on the website. Use the same client to find them again.
-- If you already use rclone, select an authorized `drive` connection or an [encrypted destination](https://rclone.org/crypt/) of type `crypt`. Check that it points to the right account and keep its key outside the backup. External connections retain their own permissions and settings.
-
-On Linux, the connection created by GT Files is stored in `$XDG_CONFIG_HOME/gt-files/drive/rclone.conf` (normally `~/.config/gt-files/drive/rclone.conf`). The corresponding directories on Windows and macOS are `%APPDATA%/GTFiles/drive` and `~/Library/Application Support/GTFiles/drive`. The plan is stored alongside it in `schedule.json`. Protect this directory. The rclone configuration contains credentials and is separate from `GTFiles.conf`. **Disconnect** removes the local connection created by GT Files. Revoke access in your Google Account. Manage external remotes with `rclone config`.
+- On Linux, the program needs a Wayland session; it does not open on X11.
+- On Wayland, remembering the window position depends on a KDE rule.

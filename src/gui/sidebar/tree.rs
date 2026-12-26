@@ -1,304 +1,428 @@
-//! Árvore de pastas: subpastas lidas em segundo plano, nós abertos e menu de contexto.
-use eframe::egui::{self, Align2, Pos2, Rect, Sense, Vec2};
-use std::path::Path;
+//! Árvore de pastas: subpastas lidas em segundo plano e só as linhas à vista montadas.
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
 
-use super::Action;
+use kit_rune::prelude::*;
+use kit_rune::rune::{GrowthSpec, Key, KeyEvent, Mods};
+use kit_rune::rune_kit::Spinner;
+
+use super::{Line, ROW_H, SidebarTarget, caret, line, with_menu};
 use crate::core::models::IconKind;
-use crate::fluent::{self, icon as I};
 use crate::gui::app::GtApp;
-use crate::gui::controls::{menu_choice, paint_row_background};
+use crate::gui::controls::tool;
+use crate::gui::filelist::kind_color;
+use crate::gui::icons;
+use crate::platform::paths::{fallback_root, home_dir};
 
-/// Uma pasta da árvore.
-struct Node<'a> {
-    path: &'a Path,
-    label: &'a str,
-    icon: &'a str,
+/// Quanto cada nível entra para a direita.
+const INDENT: f32 = 14.0;
+/// Largura da seta, que é também a área de clique dela.
+const CARET_W: f32 = 20.0;
+/// Limite da recursão ao montar a árvore.
+const MAX_DEPTH: usize = 40;
+/// Pastas lidas guardadas na memória; passando disso, só as abertas ficam.
+const MAX_READ: usize = 4_000;
+
+/// Subpastas de uma pasta: nome e caminho.
+type Children = Arc<Vec<(String, PathBuf)>>;
+
+#[derive(Default)]
+pub(super) struct Tree {
+    /// Subpastas já lidas. Uma pasta aberta está aqui ou em `pending`.
+    pub(super) children: HashMap<PathBuf, Children>,
+    pub(super) expanded: HashSet<PathBuf>,
+    /// Leituras em andamento, pelo número do pedido.
+    pub(super) pending: HashMap<u64, PathBuf>,
+    /// Ramos a reler ao concluir uma duplicação ou seu desfazer, pelo id da operação.
+    refresh_after: HashMap<u64, Vec<PathBuf>>,
+    /// Linhas à mostra, refeitas quando a tela é desenhada depois de uma mudança.
+    rows: RefCell<Option<Rc<[Node]>>>,
+    revision: u64,
+}
+
+/// Uma linha da árvore.
+pub(super) struct Node {
+    /// A pasta é o item `at` das subpastas da pasta de cima.
+    siblings: Children,
+    at: usize,
     depth: usize,
+    /// A linha está em "Sistema de arquivos", e não em "Início". Uma pasta pode estar nos dois.
+    system: bool,
+    /// Aberta ou fechada; `None` quando não tem subpastas.
+    open: Option<bool>,
+    /// Aberta, à espera das subpastas.
+    loading: bool,
+}
+
+impl Node {
+    fn path(&self) -> &Path {
+        &self.siblings[self.at].1
+    }
+
+    fn name(&self) -> &str {
+        match (self.depth, self.system) {
+            (0, false) => t!("Início", "Home"),
+            (0, true) => t!("Sistema de arquivos", "File system"),
+            _ => &self.siblings[self.at].0,
+        }
+    }
+
+    fn key(&self) -> String {
+        folder_key(self.system, self.path())
+    }
+
+    /// O Rune expõe os níveis da árvore em uma lista plana. Distingue pastas
+    /// homônimas pela pasta pai, só nas linhas montadas, sem varrer a árvore.
+    fn accessible_label(&self) -> Option<String> {
+        let path = self.path();
+        let name = self.name();
+        if self.depth == 0 {
+            return Some(format!("{name} ({})", path.display()));
+        }
+        let parent = path.parent()?;
+        if self.system {
+            return Some(format!("{name} ({})", parent.display()));
+        }
+        // No ramo Início, o mesmo caminho pode aparecer também sob a raiz do sistema.
+        if self.depth == 1 {
+            return None;
+        }
+        let home = path.ancestors().nth(self.depth)?;
+        let relative = Path::new("~").join(parent.strip_prefix(home).ok()?);
+        Some(format!("{name} ({})", relative.display()))
+    }
+}
+
+/// Chave da linha de uma pasta. O resumo cobre também nomes que não são UTF-8.
+pub(super) fn folder_key(system: bool, path: &Path) -> String {
+    let mut hasher = DefaultHasher::new();
+    (system, path).hash(&mut hasher);
+    format!("n{:x}", hasher.finish())
+}
+
+impl Tree {
+    fn changed(&mut self) {
+        self.rows.take();
+        self.revision += 1;
+    }
+
+    pub(super) fn rows(&self) -> Rc<[Node]> {
+        let build = || {
+            let mut rows = Vec::new();
+            for (system, path) in [(false, home_dir()), (true, fallback_root())] {
+                let base = Arc::new(vec![(String::new(), path)]);
+                self.push(&base, 0, 0, system, &mut rows);
+            }
+            rows.into()
+        };
+        Rc::clone(self.rows.borrow_mut().get_or_insert_with(build))
+    }
+
+    /// A pasta e, se estiver aberta, o que há dentro dela.
+    fn push(
+        &self,
+        siblings: &Children,
+        at: usize,
+        depth: usize,
+        system: bool,
+        rows: &mut Vec<Node>,
+    ) {
+        let path = &siblings[at].1;
+        let children = self.children.get(path);
+        let expanded = self.expanded.contains(path);
+        rows.push(Node {
+            siblings: Arc::clone(siblings),
+            at,
+            depth,
+            system,
+            open: children.is_none_or(|c| !c.is_empty()).then_some(expanded),
+            loading: expanded && children.is_none(),
+        });
+        if let Some(children) = children.filter(|_| expanded && depth < MAX_DEPTH) {
+            for child in 0..children.len() {
+                self.push(children, child, depth + 1, system, rows);
+            }
+        }
+    }
 }
 
 impl GtApp {
+    pub(super) fn apply_tree_start_state(&mut self, home_closed: bool, system_closed: bool) {
+        self.sidebar.tree.expanded.clear();
+        self.sidebar.tree.changed();
+        if !system_closed {
+            self.expand_folder(&fallback_root());
+        }
+        if !home_closed {
+            // Início aberto: já mostra o caminho até a pasta atual.
+            let home = home_dir();
+            let current = self.ctrl.state.active_tab().current_path.clone();
+            if current.starts_with(&home) {
+                self.reveal_in_tree(&current);
+            } else {
+                self.expand_folder(&home);
+            }
+        }
+    }
+
+    /// Subpastas de um nó da árvore, lidas em segundo plano.
+    pub(in crate::gui) fn on_tree_children(&mut self, id: u64, children: Vec<(String, PathBuf)>) {
+        let tree = &mut self.sidebar.tree;
+        let Some(path) = tree.pending.remove(&id) else {
+            return;
+        };
+        if tree.children.len() > MAX_READ {
+            let expanded = &tree.expanded;
+            tree.children.retain(|path, _| expanded.contains(path));
+        }
+        tree.children.insert(path, Arc::new(children));
+        tree.changed();
+    }
+
+    pub(in crate::gui) fn tree_parents(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let tree = &self.sidebar.tree;
+        if tree.expanded.is_empty() && tree.pending.is_empty() {
+            return Vec::new();
+        }
+        let mut parents = HashSet::new();
+        let mut previous = None;
+        for parent in paths.iter().filter_map(|p| p.parent()) {
+            if previous == Some(parent.as_os_str()) {
+                continue;
+            }
+            previous = Some(parent.as_os_str());
+            if tree.expanded.contains(parent) || tree.children.contains_key(parent) {
+                parents.insert(parent);
+            }
+        }
+        parents.into_iter().map(PathBuf::from).collect()
+    }
+
+    pub(in crate::gui) fn refresh_tree_after(&mut self, id: u64, folders: Vec<PathBuf>) {
+        if !folders.is_empty() {
+            self.sidebar.tree.refresh_after.insert(id, folders);
+        }
+    }
+
+    pub(in crate::gui) fn finish_tree_operation(&mut self, id: u64) {
+        let Some(parents) = self.sidebar.tree.refresh_after.remove(&id) else {
+            return;
+        };
+        for parent in parents {
+            if !self.sidebar.tree.expanded.contains(&parent) {
+                // Um ramo recolhido volta a ser lido só ao abrir.
+                let tree = &mut self.sidebar.tree;
+                tree.pending.retain(|_, path| *path != parent);
+                tree.children.remove(&parent);
+                tree.changed();
+                continue;
+            }
+            let st = &self.ctrl.state;
+            if parent != st.active_tab().current_path
+                || st.is_searching
+                || st.active_tab().active_search_request.is_some()
+            {
+                self.tree_refresh(&parent);
+            }
+        }
+    }
+
+    /// A pasta atual foi relida: a árvore reflete as pastas novas e removidas dela.
+    pub(in crate::gui) fn refresh_tree_node(&mut self) {
+        let current = self.ctrl.state.active_tab().current_path.clone();
+        if self.sidebar.tree.children.contains_key(&current) {
+            self.tree_refresh(&current);
+        }
+    }
+
     /// Ocultos valem também para a árvore: as pastas já lidas nela são relidas com o filtro novo.
-    pub fn set_show_hidden(&mut self, show: bool) {
+    pub(in crate::gui) fn set_show_hidden(&mut self, show: bool) {
         if self.ctrl.state.show_hidden == show {
             return;
         }
         self.ctrl.set_show_hidden(show);
         // Os nós abertos mantêm a lista até a nova chegar; pedidos com o filtro antigo são descartados.
         // shortcut: nós fechados perdem a lista e mostram a seta até serem abertos, reler também esses se incomodar.
-        self.tree_pending.clear();
-        self.tree_children
-            .retain(|k, _| self.tree_expanded.contains(k));
-        for path in self.tree_expanded.clone() {
+        let tree = &mut self.sidebar.tree;
+        tree.pending.clear();
+        let expanded = &tree.expanded;
+        tree.children.retain(|path, _| expanded.contains(path));
+        tree.changed();
+        for path in self.sidebar.tree.expanded.clone() {
             self.tree_refresh(&path);
         }
     }
 
-    /// Pede (em segundo plano) as subpastas de `path` para a árvore.
-    pub fn tree_request(&mut self, path: &Path) {
-        if !self.tree_children.contains_key(path) && !self.tree_pending.values().any(|p| p == path)
-        {
+    /// Pede (em segundo plano) as subpastas de `path`, se ainda não foram lidas.
+    pub(super) fn tree_request(&mut self, path: &Path) {
+        let tree = &self.sidebar.tree;
+        if !tree.children.contains_key(path) && !tree.pending.values().any(|p| p == path) {
             self.tree_refresh(path);
         }
     }
 
     /// Relê as subpastas de `path` sem apagar as atuais, que ficam na tela até a resposta (sem piscar).
     /// Um pedido anterior ainda em andamento é descartado: pode ter lido a pasta antes da mudança.
-    pub fn tree_refresh(&mut self, path: &Path) {
-        self.tree_pending.retain(|_, p| p.as_path() != path);
+    pub(super) fn tree_refresh(&mut self, path: &Path) {
         let id = self.ctrl.state.alloc_tree_node_id();
-        self.tree_pending.insert(id, path.to_path_buf());
+        let pending = &mut self.sidebar.tree.pending;
+        pending.retain(|_, p| p != path);
+        pending.insert(id, path.to_path_buf());
         self.ctrl.load_tree_children(id, path.to_path_buf());
     }
 
-    /// Expande na árvore todos os ancestrais de `path` (a partir de Início ou da raiz do sistema).
-    pub fn reveal_in_tree(&mut self, path: &Path) {
-        let home = crate::platform::paths::home_dir();
+    fn expand_folder(&mut self, path: &Path) {
+        self.sidebar.tree.expanded.insert(path.to_path_buf());
+        self.sidebar.tree.changed();
+        self.tree_request(path);
+    }
+
+    pub(super) fn toggle_folder(&mut self, path: &Path) {
+        if self.sidebar.tree.expanded.remove(path) {
+            self.sidebar.tree.changed();
+        } else {
+            self.expand_folder(path);
+        }
+    }
+
+    /// Abre na árvore todas as pastas acima de `path` (a partir de Início ou da raiz do sistema).
+    pub(super) fn reveal_in_tree(&mut self, path: &Path) {
+        let home = home_dir();
         let base = if path.starts_with(&home) {
             home
         } else {
-            crate::platform::paths::fallback_root()
+            fallback_root()
         };
-        let mut cur = base.clone();
-        self.tree_expanded.insert(cur.clone());
-        self.tree_request(&cur);
-        if let Ok(rest) = path.strip_prefix(&base) {
-            let comps: Vec<_> = rest.components().collect();
-            for (i, c) in comps.iter().enumerate() {
-                cur = cur.join(c.as_os_str());
-                if i + 1 < comps.len() {
-                    self.tree_expanded.insert(cur.clone());
-                    self.tree_request(&cur);
-                }
+        self.expand_folder(&base);
+        for above in path.ancestors().skip(1) {
+            if above.starts_with(&base) {
+                self.expand_folder(above);
             }
         }
     }
 
-    pub(super) fn tree_group(
-        &mut self,
-        ui: &mut egui::Ui,
-        current: &Path,
-        action: &mut Option<Action>,
-    ) {
-        let open = self.section_header(
-            ui,
-            "arvore",
-            t!("Árvore de pastas", "Folder tree"),
-            |app, ui| {
-                if fluent::icon_button_small(
-                    ui,
-                    I::TREE_STRUCTURE,
-                    t!(
-                        "Mostrar a pasta atual na árvore",
-                        "Show the current folder in the tree"
-                    ),
-                    22.0,
+    pub(super) fn tree_group(&self, k: &Kit, width: f32) -> El {
+        let label = t!("Árvore de pastas", "Folder tree");
+        let reveal = tool(
+            &icons::TREE_STRUCTURE,
+            t!(
+                "Mostrar a pasta atual na árvore",
+                "Show the current folder in the tree"
+            ),
+        )
+        .on_press(|s: &mut GtApp| {
+            let current = s.ctrl.state.active_tab().current_path.clone();
+            s.reveal_in_tree(&current);
+        });
+        self.section(k, "arvore", label, reveal, || {
+            let rows = self.sidebar.tree.rows();
+            let keys = Rc::clone(&rows);
+            // Mesmo com muitos níveis, a seta fica antes do centro da linha.
+            // Assim há espaço para o nome e clicar no meio continua navegando.
+            let max_inset = (width * 0.5 - CARET_W - 8.0).max(6.0);
+            col()
+                .key("tree")
+                .w_full()
+                .role("tree")
+                .label(label)
+                .focus_group()
+                .growth(GrowthSpec::default())
+                .virtual_rows_key_with(
+                    rows.len(),
+                    ROW_H,
+                    move |_: &GtApp, at, emit| emit(&keys[at].key()),
+                    move |s: &GtApp, at| s.tree_row(&rows[at], max_inset),
                 )
-                .clicked()
-                {
-                    let cur = app.ctrl.state.active_tab().current_path.clone();
-                    app.reveal_in_tree(&cur);
-                }
-            },
-        );
-        if !open {
-            return;
-        }
-        let home = crate::platform::paths::home_dir();
-        let root = crate::platform::paths::fallback_root();
-        let system = t!("Sistema de arquivos", "File system");
-        for (path, label, icon) in [
-            (&home, t!("Início", "Home"), I::HOUSE),
-            (&root, system, I::HARD_DRIVES),
-        ] {
-            let depth = 0;
-            let node = Node {
-                path,
-                label,
-                icon,
-                depth,
-            };
-            self.tree_node(ui, node, current, action);
-        }
+                .virtual_rows_version(self.sidebar.tree.revision)
+        })
     }
 
-    fn tree_node(
-        &mut self,
-        ui: &mut egui::Ui,
-        node: Node<'_>,
-        current: &Path,
-        action: &mut Option<Action>,
-    ) {
-        let Node { path, depth, .. } = node;
-        if depth > 40 {
-            return;
+    fn tree_row(&self, node: &Node, max_inset: f32) -> El {
+        let k = self.ui.kit();
+        let path = node.path();
+        let (glyph, color) = match (node.depth, node.system) {
+            (0, false) => (&icon::HOUSE, k.c.text_accent),
+            (0, true) => (&icon::HARD_DRIVES, k.c.text_accent),
+            _ => (&icons::FOLDER_FILL, kind_color(k, IconKind::Folder)),
+        };
+        let active = path == self.ctrl.state.active_tab().current_path;
+        let shown = Line {
+            lead: Some(self.tree_caret(k, node)),
+            glyph,
+            color,
+            name: node.name(),
+            note: None,
+            tip: None,
+            active,
+        };
+        let mut row = line(k, shown)
+            .pl((6.0 + node.depth as f32 * INDENT).min(max_inset))
+            .role("treeitem")
+            .level(node.depth as u32 + 1)
+            .a11y_selected(active);
+        if let Some(label) = node.accessible_label() {
+            row = row.label(label);
         }
-        let expanded = self.tree_expanded.contains(path);
-        let w = ui.available_width();
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
-        let indent = 6.0 + depth as f32 * 14.0;
-        let active = path == current;
-        if ui.is_rect_visible(rect) {
-            paint_row_background(ui, rect, active, resp.hovered(), 16.0);
-            let has_kids = self.tree_children.get(path).is_none_or(|c| !c.is_empty());
-            paint_node(ui, rect, indent, &node, has_kids.then_some(expanded));
-        }
-        // Clique na seta expande/recolhe; no nome, abre a pasta.
-        let caret = Rect::from_min_size(
-            Pos2::new(rect.left() + indent - 2.0, rect.top()),
-            Vec2::new(18.0, rect.height()),
-        );
-        let on_caret = resp
-            .interact_pointer_pos()
-            .is_some_and(|pos| caret.contains(pos));
-        if resp.clicked() && !on_caret {
-            *action = Some(Action::Open(path.to_path_buf()));
-        }
-        if resp.double_clicked() || (resp.clicked() && on_caret) {
-            if expanded {
-                self.tree_expanded.remove(path);
-            } else {
-                self.tree_expanded.insert(path.to_path_buf());
-                self.tree_request(path);
-            }
-        }
-        self.path_context_menu(&resp, path);
-        Self::drop_target(&mut self.drag, ui, rect, path);
-        if expanded {
-            match self.tree_children.get(path).cloned() {
-                Some(children) => {
-                    for (name, child) in children.iter() {
-                        let node = Node {
-                            path: child,
-                            label: name,
-                            icon: I::FOLDER,
-                            depth: depth + 1,
-                        };
-                        self.tree_node(ui, node, current, action);
+        let folder: Arc<Path> = path.into();
+        if let Some(open) = node.open {
+            let (by_key, by_reader) = (Arc::clone(&folder), Arc::clone(&folder));
+            row = row
+                .expanded(open)
+                .on_key(move |s: &mut GtApp, ev: &KeyEvent, _: &mut Tx| {
+                    let wanted = if open { Key::Left } else { Key::Right };
+                    let hit = ev.key == wanted && ev.mods == Mods::NONE;
+                    if hit {
+                        s.toggle_folder(&by_key);
                     }
-                }
-                None => {
-                    self.tree_request(path);
-                    ui.horizontal(|ui| {
-                        ui.add_space(indent + 30.0);
-                        ui.add(egui::Spinner::new().size(12.0));
-                    });
-                }
-            }
+                    hit
+                })
+                .a11y_action(
+                    "toggle",
+                    toggle_label(open),
+                    move |s: &mut GtApp, _: &mut Tx| s.toggle_folder(&by_reader),
+                );
         }
-    }
-
-    fn path_context_menu(&mut self, r: &egui::Response, path: &Path) {
-        fluent::context_menu(r, |ui| {
-            if menu_choice(ui, Some(I::SCISSORS), shortcut!("Recortar", "Cut", "X"), "") {
-                self.put_paths_on_clipboard(vec![path.to_path_buf()], true);
-            }
-            if menu_choice(ui, Some(I::COPY), shortcut!("Copiar", "Copy", "C"), "") {
-                self.put_paths_on_clipboard(vec![path.to_path_buf()], false);
-            }
-            if menu_choice(
-                ui,
-                Some(I::CLIPBOARD),
-                shortcut!("Colar dentro", "Paste inside", "V"),
-                "",
-            ) {
-                self.paste_into(ui.ctx(), Some(path.to_path_buf()), false);
-            }
-            fluent::divider(ui);
-            if menu_choice(
-                ui,
-                Some(I::PLUS),
-                t!("Abrir em nova aba", "Open in new tab"),
-                "",
-            ) {
-                self.open_tab(path.to_path_buf());
-            }
-            self.terminal_menu_items(ui, path, "");
-            if menu_choice(ui, Some(I::INFO), t!("Propriedades", "Properties"), "") {
-                self.open_properties(vec![path.to_path_buf()]);
-            }
-            fluent::divider(ui);
-            let is_fav = self.ctrl.state.favorites.iter().any(|f| f.path == path);
-            if menu_choice(
-                ui,
-                Some(I::STAR),
-                if is_fav {
-                    t!("Remover dos favoritos", "Remove from favorites")
-                } else {
-                    t!("Favoritar", "Add to favorites")
-                },
-                "",
-            ) {
-                self.ctrl.toggle_favorite_path(path);
+        let row = row.on_press(move |s: &mut GtApp, tx: &mut Tx| {
+            // O primeiro clique já abriu a pasta; o segundo a abre ou fecha na árvore.
+            if tx.press_clicks() == 2 {
+                s.toggle_folder(&folder);
+            } else {
+                s.open_place(&folder);
             }
         });
+        let row = self.drop_zone(row, k, path);
+        with_menu(row, SidebarTarget::Folder(path.to_path_buf()))
     }
-}
 
-/// Seta (`expanded`: `None` quando não há subpastas), ícone e nome.
-fn paint_node(ui: &egui::Ui, rect: Rect, indent: f32, node: &Node<'_>, expanded: Option<bool>) {
-    let p = fluent::pal();
-    if let Some(expanded) = expanded {
-        ui.painter().text(
-            Pos2::new(rect.left() + indent + 6.0, rect.center().y),
-            Align2::CENTER_CENTER,
-            if expanded {
-                I::CARET_DOWN
+    /// A seta. Sem subpastas fica só o espaço dela, e os nomes do mesmo nível se alinham.
+    fn tree_caret(&self, k: &Kit, node: &Node) -> El {
+        let place = row().size(CARET_W, ROW_H).center();
+        let Some(open) = node.open else {
+            return place;
+        };
+        let folder = node.path().to_path_buf();
+        place
+            .key("caret")
+            .focusable(false)
+            .preserve_focus_on_press(true)
+            .a11y_hidden()
+            .on_press(move |s: &mut GtApp| s.toggle_folder(&folder))
+            .child(if node.loading {
+                Spinner::new().size(12.0).build(k)
             } else {
-                I::CARET_RIGHT
-            },
-            fluent::icon_font(11.0),
-            p.text_tertiary,
-        );
+                caret(k, open)
+            })
     }
-    let folder_color = fluent::kind_color(IconKind::Folder);
-    ui.painter().text(
-        Pos2::new(rect.left() + indent + 22.0, rect.center().y),
-        Align2::CENTER_CENTER,
-        node.icon,
-        fluent::icon_fill_font(15.0),
-        if node.depth == 0 {
-            fluent::accent().fill
-        } else {
-            folder_color
-        },
-    );
-    let clip = Rect::from_min_max(
-        Pos2::new(rect.left() + indent + 34.0, rect.top()),
-        Pos2::new(rect.right() - 4.0, rect.bottom()),
-    );
-    ui.painter().with_clip_rect(clip).text(
-        Pos2::new(clip.left(), rect.center().y),
-        Align2::LEFT_CENTER,
-        node.label,
-        egui::FontId::proportional(13.0),
-        p.text,
-    );
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ocultos_mantem_a_lista_dos_nos_abertos_ate_a_nova_chegar() {
-        let ctx = egui::Context::default();
-        let state = crate::app::state::AppState::with_settings(Default::default());
-        let mut app = GtApp::from_state(&eframe::CreationContext::_new_kittest(ctx), state);
-        let dir = tempfile::tempdir().unwrap();
-        let (open, closed) = (dir.path().join("aberta"), dir.path().join("fechada"));
-        let old = std::sync::Arc::new(vec![("velha".to_string(), open.join("velha"))]);
-        app.tree_expanded.insert(open.clone());
-        app.tree_children.insert(open.clone(), old.clone());
-        app.tree_children.insert(closed.clone(), Default::default());
-        // Já lido: tree_request não pede de novo.
-        app.tree_request(&open);
-        assert!(app.tree_pending.is_empty());
-        let show = !app.ctrl.state.show_hidden;
-        app.set_show_hidden(show);
-        app.tree_refresh(&open);
-        // O nó aberto mostra a lista antiga até a resposta e só o último pedido vale; o fechado é esquecido.
-        assert!(std::sync::Arc::ptr_eq(&app.tree_children[&open], &old));
-        assert!(!app.tree_children.contains_key(&closed));
-        assert_eq!(app.tree_pending.len(), 1);
+fn toggle_label(open: bool) -> &'static str {
+    if open {
+        t!("Recolher pasta", "Collapse folder")
+    } else {
+        t!("Expandir pasta", "Expand folder")
     }
 }

@@ -106,6 +106,21 @@ struct TransferNames {
     originals: HashMap<PathBuf, OsString>,
 }
 
+/// Mover exige a preservação dos metadados antes de autorizar a exclusão da origem.
+enum Operation<'a> {
+    Copy(&'a Path),
+    Duplicate,
+    Move(&'a Path, TransferNames),
+    Delete,
+}
+
+/// Uma busca recursiva pode selecionar itens de pastas diferentes.
+#[derive(Clone, Copy)]
+enum Destination<'a> {
+    Folder(&'a Path),
+    BesideSource,
+}
+
 impl TransferNames {
     fn target(&self, source: &Path, is_dir: bool, dest: &Path) -> io::Result<PathBuf> {
         let mut target = validate::target_path(source, is_dir, dest)?;
@@ -165,11 +180,26 @@ impl FileOperationService {
         let cb = on_progress.map(|f| Arc::new(f) as ProgressCallback);
         self.run(
             paths,
-            Some(destination),
+            Operation::Copy(destination),
             &cancel,
             conflict_mode,
             cb,
-            TransferNames::default(),
+        )
+        .0
+    }
+
+    pub(crate) fn duplicate(
+        &self,
+        paths: &[PathBuf],
+        cancel: CancelToken,
+        callback: ProgressCallback,
+    ) -> OperationResult {
+        self.run(
+            paths,
+            Operation::Duplicate,
+            &cancel,
+            CopyConflictMode::Rename,
+            Some(callback),
         )
         .0
     }
@@ -204,11 +234,10 @@ impl FileOperationService {
         let cb = on_progress.map(|f| Arc::new(f) as ProgressCallback);
         self.run(
             paths,
-            None,
+            Operation::Delete,
             &cancel,
             CopyConflictMode::Rename,
             cb,
-            TransferNames::default(),
         )
         .0
     }
@@ -218,12 +247,18 @@ impl FileOperationService {
     fn run(
         &self,
         paths: &[PathBuf],
-        destination: Option<&Path>,
+        operation: Operation<'_>,
         cancel: &CancelToken,
         conflict_mode: CopyConflictMode,
         callback: Option<ProgressCallback>,
-        names: TransferNames,
     ) -> (OperationResult, Option<OperationPlan>) {
+        let duplicate = matches!(operation, Operation::Duplicate);
+        let keep_source = duplicate || matches!(operation, Operation::Copy(_));
+        let (destination, names) = match operation {
+            Operation::Copy(dest) => (Some(dest), TransferNames::default()),
+            Operation::Move(dest, names) => (Some(dest), names),
+            Operation::Duplicate | Operation::Delete => (None, TransferNames::default()),
+        };
         let job = IoJob::start();
         let profile = self.profile;
         let mut log = OperationLog::start(callback, profile.refresh_interval_seconds);
@@ -231,11 +266,16 @@ impl FileOperationService {
             return (log.reject(error, cancel), None);
         }
         let destination = destination.map(normalize_lexical);
+        let target = if duplicate {
+            Some(Destination::BesideSource)
+        } else {
+            destination.as_deref().map(Destination::Folder)
+        };
         let mut plan = None;
         if !cancel.is_cancelled() {
             plan = OperationPlan::scan(
                 paths,
-                destination.as_deref(),
+                target,
                 job.budget(profile.scanners),
                 conflict_mode,
                 names,
@@ -249,11 +289,12 @@ impl FileOperationService {
             log.phase(OperationPhase::Preparing);
             if !cancel.is_cancelled() {
                 let workers = job.budget(profile.workers);
-                match destination {
+                match target {
                     Some(dest) => {
-                        if let Err(err) = self.execute_copy(plan, &dest, workers, &log, cancel) {
-                            log.record_error(&dest, &err);
+                        {
+                            plan.keep_source = keep_source;
                         }
+                        self.execute_copy(plan, dest, workers, &log, cancel);
                     }
                     None => Self::delete_plan(plan, workers, &log, cancel),
                 }

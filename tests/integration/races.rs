@@ -1,6 +1,5 @@
 //! O que muda no disco, ou é cancelado, no meio de uma operação.
 use std::fs::{self, File};
-#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,7 +62,6 @@ fn destination_changed_during_the_copy_is_kept() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn cancelling_continuous_write_before_publication_preserves_both_paths() {
     let tmp = TempDir::new().unwrap();
@@ -119,7 +117,6 @@ fn copy_new_file_appears_only_complete_and_never_overwrites() {
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("origem.bin");
     fs::write(&src, vec![7u8; 300_000]).unwrap();
-    #[cfg(unix)]
     fs::set_permissions(&src, fs::Permissions::from_mode(0o640)).unwrap();
     let dst = tmp.path().join("destino");
     fs::create_dir_all(&dst).unwrap();
@@ -139,8 +136,7 @@ fn copy_new_file_appears_only_complete_and_never_overwrites() {
         &mut copier,
         &CancelToken::new(),
         &mut |_| {
-            // No Linux o arquivo nasce sem nome. No Windows o nome aparece, mas ninguém abre o arquivo
-            // antes de ele ficar pronto.
+            // Durante a cópia o arquivo ainda não tem nome.
             seen_during_copy = fs::read_dir(&dst)
                 .unwrap()
                 .filter(|e| File::open(e.as_ref().unwrap().path()).is_ok())
@@ -152,24 +148,17 @@ fn copy_new_file_appears_only_complete_and_never_overwrites() {
     assert_eq!(seen_during_copy, 0, "nada visível na pasta durante a cópia");
     assert_eq!(fs::read(&target).unwrap(), fs::read(&src).unwrap());
     let (m_src, m_dst) = (fs::metadata(&src).unwrap(), fs::metadata(&target).unwrap());
-    #[cfg(unix)]
     assert_eq!(m_dst.permissions().mode() & 0o777, 0o640);
     assert_eq!(m_dst.modified().unwrap(), m_src.modified().unwrap());
 
     let late = dst.join("tardio.bin");
-    // Um arquivo que surge no meio da cópia é preservado (Linux). No Windows o nome fica reservado
-    // desde o início, então o intruso nem consegue surgir: ele é que aparece antes, aqui.
-    if cfg!(windows) {
-        fs::write(&late, "intruso").unwrap();
-    }
+    // Um arquivo que surge no meio da cópia deve ser preservado.
     let err = copy_planned_file(
         &plan(late.clone()),
         &mut copier,
         &CancelToken::new(),
         &mut |_| {
-            if cfg!(unix) {
-                fs::write(&late, "intruso").unwrap();
-            }
+            fs::write(&late, "intruso").unwrap();
             Ok(())
         },
     );

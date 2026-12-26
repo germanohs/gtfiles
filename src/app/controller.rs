@@ -21,7 +21,7 @@ use crate::app::state::{AppState, UiEvent};
 
 type Notifier = Arc<dyn Fn() + Send + Sync>;
 
-/// Canal de eventos que também "acorda" a interface (ex.: `egui::Context::request_repaint`)
+/// Canal de eventos que também "acorda" a interface (o `Waker` do Rune)
 /// a cada mensagem — a UI fica 100% ociosa (0% CPU) quando nada acontece.
 #[derive(Clone)]
 pub struct EventSender {
@@ -69,7 +69,6 @@ pub struct ExplorerController {
     tx: EventSender,
     rx: mpsc::Receiver<UiEvent>,
     cache: super::directory::Cache,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     watch: Option<super::directory::Watch>,
     pending_nav: Option<PendingNavigation>,
     sidebar_refreshing: bool,
@@ -101,7 +100,6 @@ impl ExplorerController {
             sidebar_refreshing: false,
             sidebar_pending: false,
             cache: Default::default(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
             watch: None,
         };
         ctrl.reload();
@@ -125,7 +123,6 @@ impl ExplorerController {
         .ok();
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn directory_changed(&mut self) -> bool {
         !self.state.is_loading
             && !self.state.has_running_operations()

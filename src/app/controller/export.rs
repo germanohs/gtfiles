@@ -1,19 +1,24 @@
 //! Exportação de resultados de pesquisa e de listas de pastas.
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::ExplorerController;
 use crate::app::export::{export_directory_tree, export_search_results};
 use crate::app::state::UiEvent;
-use crate::core::models::format_integer;
+use crate::core::models::{ExplorerItem, format_integer};
 
 impl ExplorerController {
-    pub fn export_search_results_async(&mut self, output_file: PathBuf, include_lines: bool) {
-        // A navegação pode continuar durante a exportação sem copiar nomes e prévias.
-        let items = self.state.all_items.clone();
-        let visible = self.state.visible.clone();
+    /// Exporta os arquivos `files` de `items`, nessa ordem.
+    pub fn export_search_results_async(
+        &mut self,
+        output_file: PathBuf,
+        items: Arc<Vec<ExplorerItem>>,
+        files: Vec<usize>,
+        include_lines: bool,
+    ) {
         self.state.status = t!("Exportando resultados…", "Exporting results…").to_string();
         self.background("gt-export-results", move |_| {
-            let rows = visible.iter().filter_map(|&i| items.get(i));
+            let rows = files.iter().filter_map(|&i| items.get(i));
             match export_search_results(&output_file, rows, include_lines) {
                 Ok(()) => UiEvent::SearchResultsExported {
                     status: tf!(

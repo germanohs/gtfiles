@@ -159,6 +159,13 @@ impl ExplorerItem {
             .unwrap_or_default()
     }
 
+    /// O local a partir do nome da pasta pesquisada `root`. Fora dela, o caminho inteiro.
+    pub fn location_from(&self, root: &Path) -> String {
+        let above = root.parent();
+        let short = above.and_then(|above| self.full_path.parent()?.strip_prefix(above).ok());
+        short.map_or_else(|| self.location(), |path| path.to_string_lossy().into())
+    }
+
     pub fn modified_short(&self) -> String {
         format_datetime_short(self.modified)
     }
@@ -181,16 +188,34 @@ pub enum SortColumn {
     Location,
 }
 
-pub fn sort_items(items: &mut [ExplorerItem], column: SortColumn, ascending: bool) {
-    items.sort_by(|a, b| compare_items(a, b, column, ascending));
+impl SortColumn {
+    /// O sentido do primeiro clique na coluna: textos de A a Z, os maiores e os mais recentes
+    /// primeiro.
+    pub fn starts_ascending(self) -> bool {
+        !matches!(self, Self::Size | Self::Modified)
+    }
+
+    /// Clicar de novo inverte a direção, inclusive durante uma ordenação pendente.
+    pub(crate) fn after(self, (current, ascending): (Self, bool)) -> (Self, bool) {
+        (
+            self,
+            if current == self {
+                !ascending
+            } else {
+                self.starts_ascending()
+            },
+        )
+    }
 }
 
-/// Comparador canônico do explorador: pastas sempre no topo, coluna escolhida, desempate por nome.
-pub fn compare_items(
+/// Comparador canônico do explorador: pastas sempre no topo e a coluna escolhida. Os empates saem
+/// pelo nome e pelo local, para a ordem não depender de qual arquivo foi achado primeiro.
+fn compare_items(
     a: &ExplorerItem,
     b: &ExplorerItem,
     column: SortColumn,
     ascending: bool,
+    location: impl FnOnce() -> Ordering,
 ) -> Ordering {
     match b.is_directory.cmp(&a.is_directory) {
         Ordering::Equal => {}
@@ -201,39 +226,110 @@ pub fn compare_items(
         SortColumn::Modified => a.modified.cmp(&b.modified),
         SortColumn::Extension => compare_ci(&a.extension, &b.extension),
         SortColumn::Size => a.size.cmp(&b.size),
-        SortColumn::Location => {
-            let left = a.full_path.parent().unwrap_or(Path::new(""));
-            let right = b.full_path.parent().unwrap_or(Path::new(""));
-            if left.as_os_str() == right.as_os_str() {
-                Ordering::Equal
-            } else {
-                compare_ci(&left.to_string_lossy(), &right.to_string_lossy())
-            }
-        }
+        SortColumn::Location => location(),
     };
-    let ordered = if ascending {
-        primary
+    let mut order = directed(primary, ascending);
+    if column != SortColumn::Name {
+        order = order.then_with(|| compare_ci(&a.name, &b.name));
+    }
+    if column == SortColumn::Location {
+        order.then_with(|| a.full_path.as_os_str().cmp(b.full_path.as_os_str()))
     } else {
-        primary.reverse()
-    };
-    if column == SortColumn::Name {
-        ordered
-    } else {
-        ordered.then_with(|| compare_ci(&a.name, &b.name))
+        order.then_with(|| compare_paths(a, b))
     }
 }
 
-/// Ordena um vetor de índices sobre `items` (sem mover/clonar os itens).
-/// Acima de 20 mil itens usa ordenação paralela (rayon, todos os núcleos).
+fn directed(order: Ordering, ascending: bool) -> Ordering {
+    if ascending { order } else { order.reverse() }
+}
+
+fn parent(item: &ExplorerItem) -> &Path {
+    item.full_path.parent().unwrap_or(Path::new(""))
+}
+
+fn compare_locations(a: &ExplorerItem, b: &ExplorerItem) -> Ordering {
+    let (left, right) = (parent(a), parent(b));
+    if left.as_os_str() == right.as_os_str() {
+        Ordering::Equal
+    } else {
+        compare_ci(&left.to_string_lossy(), &right.to_string_lossy())
+    }
+}
+
+fn compare_paths(a: &ExplorerItem, b: &ExplorerItem) -> Ordering {
+    compare_locations(a, b).then_with(|| a.full_path.as_os_str().cmp(b.full_path.as_os_str()))
+}
+
+fn sort_large_names(items: &[ExplorerItem], indices: &mut [usize], ascending: bool) {
+    use rayon::prelude::*;
+    // Alguns sistemas já entregam os nomes em ordem. Se a ordem for
+    // estritamente inversa, podemos virá-la sem trocar itens empatados.
+    let inverted = |x: usize, y: usize| {
+        let (a, b) = (&items[x], &items[y]);
+        compare_items(a, b, SortColumn::Name, ascending, || {
+            compare_locations(a, b)
+        })
+        .is_gt()
+    };
+    let reverse = inverted(indices[0], indices[1]);
+    if indices
+        .par_windows(2)
+        .all(|p| inverted(p[0], p[1]) == reverse)
+    {
+        if reverse {
+            indices.reverse();
+        }
+        return;
+    }
+    // Concentre os dados mais consultados em um vetor pequeno. Só os empates
+    // por nome precisam voltar aos itens completos para comparar os caminhos.
+    let names: Vec<_> = items
+        .par_iter()
+        .map(|item| (item.is_directory, item.name.as_str()))
+        .collect();
+    indices.par_sort_by(|&x, &y| {
+        let ((dir_a, a), (dir_b, b)) = (names[x], names[y]);
+        dir_b
+            .cmp(&dir_a)
+            .then_with(|| directed(compare_ci(a, b), ascending))
+            .then_with(|| compare_paths(&items[x], &items[y]))
+    });
+}
+
+/// Acima deste número de itens, a interface libera o clique e o motor usa o Rayon.
+pub(crate) const PARALLEL_SORT_THRESHOLD: usize = 20_000;
+
+/// Ordena índices sobre `items`, sem mover os itens.
 pub fn sort_indices(
     items: &[ExplorerItem],
     indices: &mut [usize],
     column: SortColumn,
     ascending: bool,
 ) {
-    let cmp = |x: &usize, y: &usize| compare_items(&items[*x], &items[*y], column, ascending);
-    if indices.len() > 20_000 {
-        use rayon::slice::ParallelSliceMut;
+    use rayon::prelude::*;
+    // Um filtro estreito não deve percorrer a lista toda para preparar as chaves.
+    let dense = indices.len() > PARALLEL_SORT_THRESHOLD && indices.len() >= items.len().div_ceil(2);
+    if dense && column == SortColumn::Name {
+        sort_large_names(items, indices, ascending);
+        return;
+    }
+    // Em resultados grandes, achar a pasta e validar o UTF-8 a cada comparação
+    // custa mais que ordenar. As referências duram apenas enquanto ordenamos.
+    let locations = (dense && column == SortColumn::Location).then(|| {
+        items
+            .par_iter()
+            .map(|item| parent(item).to_string_lossy())
+            .collect::<Vec<_>>()
+    });
+    let cmp = |&x: &usize, &y: &usize| {
+        let (a, b) = (&items[x], &items[y]);
+        compare_items(a, b, column, ascending, || match &locations {
+            Some(paths) if paths[x] == paths[y] => Ordering::Equal,
+            Some(paths) => compare_ci(&paths[x], &paths[y]),
+            None => compare_locations(a, b),
+        })
+    };
+    if indices.len() > PARALLEL_SORT_THRESHOLD {
         indices.par_sort_by(cmp);
     } else {
         indices.sort_by(cmp);

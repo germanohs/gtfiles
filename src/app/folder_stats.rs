@@ -81,8 +81,7 @@ impl Counters {
             self.bytes.fetch_add(meta.len(), Ordering::Relaxed);
             return None;
         }
-        // Montagens têm caminho real; no Windows não há tabela e canonicalize daria \\?\.
-        #[cfg(unix)]
+        // Use o caminho real para consultar a tabela de montagens.
         let path = path.canonicalize().unwrap_or(path);
         Some(path)
     }
@@ -124,7 +123,7 @@ impl LocalCounts {
         stats: &Counters,
     ) -> WalkDecision {
         let mut decision = WalkDecision::Skip;
-        // Montagens contam como links, como já acontece no Windows.
+        // Montagens contam como links.
         if entry.file_type.is_symlink()
             || (entry.file_type.is_dir() && mounts.contains(&entry.path()))
         {
@@ -316,7 +315,7 @@ mod tests {
     #[test]
     fn mounts_inside_the_selection_are_not_counted() {
         let temp = tempfile::tempdir().unwrap();
-        // A varredura usa o caminho real (no macOS, /private/var).
+        // A varredura usa o caminho real.
         let root = temp.path().canonicalize().unwrap();
         let mount = root.join("montagem");
         fs::create_dir(&mount).unwrap();

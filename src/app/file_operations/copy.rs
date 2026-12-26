@@ -6,7 +6,9 @@ use uuid::Uuid;
 
 use super::copy_schedule::CopySchedule;
 use super::validate::{probe_destination_path, validate_destination_path};
-use super::{CopyConflictMode, FileOperationService, OperationLog, OperationPlan, PlannedFile};
+use super::{
+    CopyConflictMode, Destination, FileOperationService, OperationLog, OperationPlan, PlannedFile,
+};
 use crate::core::operation_progress::{CancelToken, OperationPhase};
 use crate::core::parallel::for_each_batched;
 use crate::core::paths::normalize_lexical;
@@ -22,15 +24,21 @@ impl FileOperationService {
     pub(super) fn execute_copy(
         &self,
         plan: &OperationPlan,
-        dest: &Path,
+        dest: Destination<'_>,
         workers: usize,
         log: &OperationLog,
         cancel: &CancelToken,
-    ) -> io::Result<()> {
+    ) {
         if plan.files.is_empty() && plan.directories.is_empty() {
-            return Ok(());
+            return;
         }
-        ensure_destination_dir(dest)?;
+        // Uma duplicação nunca recria um pai que sumiu depois da varredura.
+        if let Destination::Folder(path) = dest
+            && let Err(err) = ensure_destination_dir(path)
+        {
+            log.record_error(path, &err);
+            return;
+        }
         // Os pais são criados antes dos filhos, em paralelo dentro do mesmo nível.
         for level in plan.directory_levels(|d| d.target.as_deref()).into_values() {
             if cancel.is_cancelled() {
@@ -65,15 +73,18 @@ impl FileOperationService {
             );
         }
         if !cancel.is_cancelled() {
-            self.copy_plan(plan, dest, workers, log, cancel);
+            let folder = match dest {
+                Destination::Folder(path) => Some(path),
+                Destination::BesideSource => None,
+            };
+            self.copy_plan(plan, folder, workers, log, cancel);
         }
-        Ok(())
     }
 
     fn copy_plan(
         &self,
         plan: &OperationPlan,
-        dest: &Path,
+        dest: Option<&Path>,
         budget: usize,
         log: &OperationLog,
         cancel: &CancelToken,
@@ -82,7 +93,9 @@ impl FileOperationService {
             log.phase(OperationPhase::Copying);
             return;
         }
-        let btrfs_dev = if is_btrfs(dest) {
+        let btrfs_dev = if let Some(dest) = dest
+            && is_btrfs(dest)
+        {
             fs::metadata(dest).ok().and_then(|m| volume_id(dest, &m))
         } else {
             None
@@ -97,7 +110,6 @@ impl FileOperationService {
         if cancel.is_cancelled() {
             return;
         }
-        #[cfg(target_os = "linux")]
         let preferred = (queue.prefer_performance && workers > 1)
             .then(crate::platform::linux::copy_affinity::performance_cpus)
             .flatten();
@@ -111,26 +123,21 @@ impl FileOperationService {
             cancel,
             "gt-copy",
             || {
-                #[cfg(target_os = "linux")]
-                {
-                    let affinity = preferred.as_deref().and_then(|cpus| {
-                        crate::platform::linux::copy_affinity::prefer(cpus, workers)
-                    });
-                    let mut copier = NativeCopier::new();
-                    copier.continuous_write = self.continuous_write;
-                    // A fila já traz os maiores arquivos a transferir primeiro.
-                    copier.configure_parallelism(
-                        queue.files.iter().map(|file| file.snapshot.len),
-                        workers,
-                        budget,
-                    );
-                    (copier, affinity)
-                }
-                #[cfg(not(target_os = "linux"))]
-                (NativeCopier::new(), ())
+                let affinity = preferred
+                    .as_deref()
+                    .and_then(|cpus| crate::platform::linux::copy_affinity::prefer(cpus, workers));
+                let mut copier = NativeCopier::new();
+                copier.keep_source = plan.keep_source;
+                copier.continuous_write = self.continuous_write;
+                // A fila já traz os maiores arquivos a transferir primeiro.
+                copier.configure_parallelism(
+                    queue.files.iter().map(|file| file.snapshot.len),
+                    workers,
+                    budget,
+                );
+                (copier, affinity)
             },
             |(copier, _affinity), file| {
-                #[cfg(target_os = "linux")]
                 queue.prefetch();
                 let selected = selected.as_ptr_range().contains(&std::ptr::from_ref(*file));
                 copy_and_count(file, selected, copier, log, cancel);
@@ -243,7 +250,6 @@ fn ensure_destination_dir(target: &Path) -> io::Result<()> {
 
 /// A pasta nova nasce com o padrão do sistema (0777 menos a umask); uma origem fechada (0700) não
 /// pode virar 0755 na cópia. Só restringe: nunca alarga e mantém o dono com acesso para preenchê-la.
-#[cfg(unix)]
 fn restrict_dir_mode(target: &Path, source_mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(meta) = fs::symlink_metadata(target)
@@ -257,9 +263,6 @@ fn restrict_dir_mode(target: &Path, source_mode: u32) {
         }
     }
 }
-
-#[cfg(not(unix))]
-fn restrict_dir_mode(_target: &Path, _source_mode: u32) {}
 
 /// Cria uma pasta de destino cuja mãe já existe (a criação vai nível por nível). A mãe é aberta
 /// com recusa de link em qualquer componente e a pasta nasce dentro dela: um link trocado no
@@ -325,7 +328,7 @@ where
     };
     // Sem `lstat` antes: abrir sem seguir link e conferir o descritor (tipo, tamanho, data) cobre o mesmo.
     let mut src_file = file.open_source()?;
-    // O nome já em uso aparece ao criar (Windows) ou ao publicar (Linux), sempre sem tocar em nada.
+    // O nome já em uso é detectado na publicação, sem sobrescrever nada.
     let name_taken = |err: io::Error| {
         if err.kind() != io::ErrorKind::AlreadyExists {
             return err;

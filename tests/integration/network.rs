@@ -8,7 +8,6 @@ use gt_files::core::network_models::{
     validate_credential_value,
 };
 use gt_files::core::settings::ExplorerSettings;
-#[cfg(target_os = "linux")]
 use gt_files::platform::linux::network_parsers::{parse_avahi_output, parse_smbclient_shares};
 use gt_files::platform::network::disconnect_network_share;
 
@@ -63,7 +62,7 @@ fn port_survives_the_round_trip() {
 }
 
 #[test]
-fn windows_share_paths_are_accepted() {
+fn smb_unc_paths_are_accepted() {
     let unc = parse_network_uri(r"\\192.168.1.10\Documentos\2026").unwrap();
     assert_eq!(unc.protocol, NetworkProtocol::Smb);
     assert_eq!(unc.host, "192.168.1.10");
@@ -217,7 +216,6 @@ fn bookmark_without_port_from_an_old_version_loads() {
     assert_eq!(legacy.network_bookmarks[0].host, "192.168.1.92");
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn discovered_servers_are_merged_by_host() {
     // Avahi mDNS parser: merges protocols per host, prefers IPv4 over IPv6, skips loopback & fe80
@@ -240,7 +238,6 @@ fn discovered_servers_are_merged_by_host() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn hidden_shares_are_left_out() {
     // smbclient -g -L parser: filters IPC$/ADMIN$/hidden $ shares

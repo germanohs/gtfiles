@@ -1,4 +1,4 @@
-//! Operações de sistema de arquivos comuns ao Linux e ao macOS.
+//! Operações de sistema de arquivos no Linux.
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};

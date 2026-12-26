@@ -7,7 +7,7 @@ use tempfile::TempDir;
 use crate::common::symlink;
 use gt_files::app::export::export_directory_tree;
 use gt_files::app::folder_stats::{FolderScanState, FolderStatisticsService};
-use gt_files::core::models::{ExplorerItem, Place, SortColumn, sort_items, sort_places_ci};
+use gt_files::core::models::{ExplorerItem, Place, SortColumn, sort_indices, sort_places_ci};
 use gt_files::core::operation_progress::CancelToken;
 use gt_files::core::paths::{
     detect_paste_conflicts, expand_user_path_with_home, parse_uri_list, paths_to_uri_list,
@@ -120,7 +120,6 @@ fn export_directory_tree_recursive_sorted_and_symlink_safe() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn watch_detects_external_create() {
     let temp = TempDir::new().unwrap();
@@ -133,7 +132,7 @@ fn watch_detects_external_create() {
 
 #[test]
 fn folders_come_before_files_in_any_order() {
-    let mut items = vec![
+    let items = vec![
         ExplorerItem {
             full_path: PathBuf::from("/z.txt"),
             name: "z.txt".into(),
@@ -159,9 +158,9 @@ fn folders_come_before_files_in_any_order() {
             content_matches: None,
         },
     ];
-    sort_items(&mut items, SortColumn::Size, false);
-    assert!(items[0].is_directory);
-    assert!(!items[1].is_directory);
+    let mut order = [0, 1];
+    sort_indices(&items, &mut order, SortColumn::Size, false);
+    assert_eq!(order, [1, 0], "a pasta vem antes do arquivo maior");
 }
 
 #[test]

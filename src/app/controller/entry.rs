@@ -168,7 +168,6 @@ mod tests {
         assert!(!folder.target().exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn undo_rejects_a_symlink_to_an_empty_file() {
         let dir = tempfile::tempdir().unwrap();

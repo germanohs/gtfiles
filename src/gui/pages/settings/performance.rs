@@ -1,12 +1,14 @@
 //! Grupo Desempenho: threads de cópia e exclusão, modo de gravação e medição.
-use eframe::egui;
+use kit_rune::prelude::*;
+use kit_rune::rune::Icon;
+use kit_rune::rune_kit::ControlSize;
 
-use super::Changes;
+use super::controls::{Pref, segments};
 use crate::core::settings::{ExplorerSettings, PARALLEL_OPTIONS};
-use crate::fluent::{icon as I, *};
-use crate::gui::controls::choice;
+use crate::gui::app::GtApp;
+use crate::gui::icons;
 
-const THREADS_W: f32 = 96.0;
+const THREADS_W: f32 = 80.0;
 
 fn nearest_option(v: usize) -> usize {
     *PARALLEL_OPTIONS
@@ -15,158 +17,231 @@ fn nearest_option(v: usize) -> usize {
         .unwrap_or(&8)
 }
 
-/// Cópia e exclusão, cada uma com (scanners, workers).
-fn set_threads(s: &mut ExplorerSettings, copy: (usize, usize), delete: (usize, usize)) {
-    (s.copy_scanners, s.copy_workers) = copy;
-    (s.delete_scanners, s.delete_workers) = delete;
+/// Limites de inventário e execução para cada operação.
+struct Preset {
+    key: &'static str,
+    label: &'static str,
+    glyph: Option<&'static Icon>,
+    copy: (usize, usize),
+    delete: (usize, usize),
 }
 
-pub(super) fn group(
-    ui: &mut egui::Ui,
-    s: &mut ExplorerSettings,
-    threads: usize,
-    changes: &mut Changes,
-) {
-    let title = t!("Desempenho (threads de E/S)", "Performance (I/O threads)");
-    settings_group(ui, title, |ui| {
-        thread_limits(ui, s, changes);
-        presets(ui, s, threads, changes);
-        #[cfg(target_os = "linux")]
-        write_mode(ui, s, changes);
-        settings_card(
-            ui,
-            Some(icon::CLOCK),
-            t!("Atualização do progresso", "Progress update"),
-            t!(
-                "Intervalo entre medições de velocidade.",
-                "Interval between speed measurements."
-            ),
-            |ui| {
-                changes.save |= choice(
-                    ui,
-                    "refresh",
-                    &mut s.refresh_interval_seconds,
-                    &[(1, "1 s"), (2, "2 s")],
-                    THREADS_W,
-                );
-            },
-        );
-    });
-}
+impl Preset {
+    fn matches(&self, p: &ExplorerSettings) -> bool {
+        self.copy == (p.copy_scanners, p.copy_workers)
+            && self.delete == (p.delete_scanners, p.delete_workers)
+    }
 
-fn thread_limits(ui: &mut egui::Ui, s: &mut ExplorerSettings, changes: &mut Changes) {
-    let options: Vec<_> = PARALLEL_OPTIONS
-        .iter()
-        .map(|&n| (n, n.to_string()))
-        .collect();
-    for (id, title, description, value) in [
-        (
-            "cs",
-            t!("Cópia: scanners", "Copy: scanners"),
-            t!(
-                "Inventário em paralelo (fila profunda no NVMe).",
-                "Parallel inventory (deep queue on NVMe)."
-            ),
-            &mut s.copy_scanners,
-        ),
-        (
-            "cw",
-            t!("Cópia: workers", "Copy: workers"),
-            t!(
-                "Limite de cópias em paralelo. A fila considera a quantidade e o tamanho dos arquivos.",
-                "Maximum parallel copies. The queue adjusts to the number and size of files."
-            ),
-            &mut s.copy_workers,
-        ),
-        (
-            "ds",
-            t!("Exclusão: scanners", "Delete: scanners"),
-            t!("Inventário em paralelo.", "Parallel inventory."),
-            &mut s.delete_scanners,
-        ),
-        (
-            "dw",
-            t!("Exclusão: workers", "Delete: workers"),
-            t!(
-                "Arquivos excluídos ao mesmo tempo.",
-                "Files deleted at the same time."
-            ),
-            &mut s.delete_workers,
-        ),
-    ] {
-        settings_card(ui, Some(icon::CPU), title, description, |ui| {
-            changes.save |= choice(ui, id, value, &options, THREADS_W);
-        });
+    fn apply(&self, p: &mut ExplorerSettings) {
+        (p.copy_scanners, p.copy_workers) = self.copy;
+        (p.delete_scanners, p.delete_workers) = self.delete;
     }
 }
 
-fn presets(ui: &mut egui::Ui, s: &mut ExplorerSettings, threads: usize, changes: &mut Changes) {
-    settings_card(
-        ui,
-        Some(I::ROCKET_LAUNCH),
-        t!("Perfis prontos", "Presets"),
-        &tf!(
-            "{threads} threads lógicas detectadas. Em btrfs o motor limita sozinho os workers.",
-            "{threads} logical threads detected. On btrfs the engine limits the workers by itself."
-        ),
-        |ui| {
-            let max = (
-                nearest_option((threads * 2).min(64)),
-                nearest_option(threads.min(64)),
-            );
-            let presets = [
-                (None, t!("Padrão", "Default"), (32, 8), (32, 8)),
-                (Some(icon::HARD_DRIVES), "HD/USB", (4, 2), (4, 4)),
-                (
-                    Some(I::ROCKET_LAUNCH),
-                    t!("NVMe máximo", "NVMe max"),
-                    max,
-                    max,
-                ),
-            ];
-            for (icon, label, copy, delete) in presets {
-                if button(ui, BtnKind::Standard, icon, label).clicked() {
-                    set_threads(s, copy, delete);
-                    changes.save = true;
-                }
-            }
-        },
-    );
+/// Projetos com muitos arquivos pequenos dividem a máquina com a IDE e o compilador.
+fn dev_limits(threads: usize) -> (usize, usize) {
+    (
+        nearest_option((threads / 2).clamp(1, 8)),
+        nearest_option((threads / 4).clamp(1, 4)),
+    )
 }
 
-#[cfg(target_os = "linux")]
-fn write_mode(ui: &mut egui::Ui, s: &mut ExplorerSettings, changes: &mut Changes) {
-    let modes = [
-        (
-            false,
-            t!("Padrão (cache do sistema)", "Default (system cache)"),
-        ),
-        (true, t!("Gravação contínua", "Continuous writing")),
-    ];
-    let description = if s.continuous_write {
-        t!(
-            "Em discos locais, grava durante a leitura e aguarda a sincronização dos dados de arquivos a partir de 32 MiB.",
-            "On local drives, write while reading and wait for data to sync for files of 32 MiB or more."
-        )
-    } else {
-        t!(
-            "Usa o cache do Linux. A cópia pode terminar enquanto o sistema ainda grava os dados no disco.",
-            "Uses the Linux cache. Copying can finish while the system is still writing data to the drive."
-        )
-    };
-    settings_card(
-        ui,
-        Some(icon::HARD_DRIVES),
-        t!("Modo de gravação", "Write mode"),
-        description,
-        |ui| {
-            changes.save |= choice(
-                ui,
-                "write_mode",
-                &mut s.continuous_write,
-                &modes,
-                super::CHOICE_W,
-            );
-        },
+fn profiles(threads: usize) -> [Preset; 4] {
+    let dev = dev_limits(threads);
+    let max = (
+        nearest_option((threads * 2).min(64)),
+        nearest_option(threads.min(64)),
     );
+    [
+        Preset {
+            key: "preset-default",
+            label: t!("Padrão", "Default"),
+            glyph: None,
+            copy: (32, 8),
+            delete: (32, 8),
+        },
+        Preset {
+            key: "preset-slow",
+            label: "HD/USB",
+            glyph: Some(&icon::HARD_DRIVES),
+            copy: (4, 2),
+            delete: (4, 4),
+        },
+        Preset {
+            key: "preset-dev",
+            label: "Maquina DEV",
+            glyph: None,
+            copy: dev,
+            delete: dev,
+        },
+        Preset {
+            key: "preset-max",
+            label: t!("NVMe máximo", "NVMe max"),
+            glyph: Some(&icons::ROCKET_LAUNCH),
+            copy: max,
+            delete: max,
+        },
+    ]
+}
+
+impl GtApp {
+    /// Depois de editar os limites ou reabrir o programa, o nome reflete os quatro valores reais.
+    pub(in crate::gui) fn active_preset(&self) -> Option<&'static str> {
+        profiles(self.threads)
+            .into_iter()
+            .find(|profile| profile.matches(&self.ctrl.state.settings))
+            .map(|profile| profile.label)
+    }
+
+    pub(super) fn performance(&self, k: &Kit, layer: &mut Vec<El>) -> El {
+        let group = card(
+            k,
+            t!("Desempenho (threads de E/S)", "Performance (I/O threads)"),
+            "",
+        )
+        .gap(16.0)
+        .children(self.thread_limits(k, layer))
+        .child(self.presets(k))
+        .child(self.write_mode(k, layer));
+        let name = t!("Atualização do progresso", "Progress update");
+        let refresh = segments(
+            k,
+            "refresh",
+            name,
+            &[(1, "1 s"), (2, "2 s")],
+            self.ctrl.state.settings.refresh_interval_seconds,
+            |p| &mut p.refresh_interval_seconds,
+        );
+        let hint = t!(
+            "Intervalo entre medições de velocidade.",
+            "Interval between speed measurements."
+        );
+        group.child(setting(k, name, hint, refresh))
+    }
+
+    fn thread_limits(&self, k: &Kit, layer: &mut Vec<El>) -> [El; 4] {
+        let p = &self.ctrl.state.settings;
+        let options: Vec<_> = PARALLEL_OPTIONS
+            .iter()
+            .map(|&n| (n, n.to_string()))
+            .collect();
+        let limits: [(_, _, _, _, Pref<usize>); 4] = [
+            (
+                "copy-scanners",
+                t!("Cópia: scanners", "Copy: scanners"),
+                t!(
+                    "Inventário em paralelo (fila profunda no NVMe).",
+                    "Parallel inventory (deep queue on NVMe)."
+                ),
+                p.copy_scanners,
+                |p| &mut p.copy_scanners,
+            ),
+            (
+                "copy-workers",
+                t!("Cópia: workers", "Copy: workers"),
+                t!(
+                    "Limite de cópias em paralelo. A fila considera a quantidade e o tamanho dos arquivos.",
+                    "Maximum parallel copies. The queue adjusts to the number and size of files."
+                ),
+                p.copy_workers,
+                |p| &mut p.copy_workers,
+            ),
+            (
+                "delete-scanners",
+                t!("Exclusão: scanners", "Delete: scanners"),
+                t!("Inventário em paralelo.", "Parallel inventory."),
+                p.delete_scanners,
+                |p| &mut p.delete_scanners,
+            ),
+            (
+                "delete-workers",
+                t!("Exclusão: workers", "Delete: workers"),
+                t!(
+                    "Arquivos excluídos ao mesmo tempo.",
+                    "Files deleted at the same time."
+                ),
+                p.delete_workers,
+                |p| &mut p.delete_workers,
+            ),
+        ];
+        limits.map(|(key, title, hint, current, pref)| {
+            let list = self.choice(k, layer, key, title, THREADS_W, &options, current, pref);
+            setting(k, title, hint, list)
+        })
+    }
+
+    fn presets(&self, k: &Kit) -> El {
+        let threads = self.threads;
+        let preset = |profile: Preset| {
+            let active = profile.matches(&self.ctrl.state.settings);
+            let key = profile.key;
+            let button = if active {
+                primary(k, profile.label)
+            } else {
+                Button::new(profile.label)
+            };
+            match profile.glyph {
+                Some(glyph) => button.icon(glyph),
+                None => button,
+            }
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut GtApp| s.set_pref(|p| profile.apply(p)))
+            .build(k)
+            .a11y_selected(active)
+            .key(key)
+        };
+        let buttons = row()
+            .w_full()
+            .min_w(0.0)
+            .gaps(8.0, 8.0)
+            .flex_wrap()
+            .children(profiles(threads).map(preset));
+        let (scanners, workers) = dev_limits(threads);
+        let thread_unit = if threads == 1 {
+            t!("thread lógica", "logical thread")
+        } else {
+            t!("threads lógicas", "logical threads")
+        };
+        let scan_unit = if scanners == 1 { "scanner" } else { "scanners" };
+        let worker_unit = if workers == 1 { "worker" } else { "workers" };
+        let hint = tf!(
+            "Maquina DEV limita o paralelismo para dar espaço à compilação. Com {threads} {thread_unit}, usa até {scanners} {scan_unit} e {workers} {worker_unit}.",
+            "Maquina DEV limits concurrency to leave room for builds. With {threads} {thread_unit}, it uses up to {scanners} {scan_unit} and {workers} {worker_unit}."
+        );
+        let hint = tf!(
+            "{hint} No Btrfs, o limite pode ser menor.",
+            "{hint} Btrfs limits may be lower."
+        );
+        setting(k, t!("Perfis prontos", "Presets"), &hint, buttons)
+    }
+
+    fn write_mode(&self, k: &Kit, layer: &mut Vec<El>) -> El {
+        let on = self.ctrl.state.settings.continuous_write;
+        let name = t!("Modo de gravação", "Write mode");
+        let hint = if on {
+            t!(
+                "Em discos locais, grava durante a leitura e aguarda a sincronização dos dados de arquivos a partir de 32 MiB.",
+                "On local drives, write while reading and wait for data to sync for files of 32 MiB or more."
+            )
+        } else {
+            t!(
+                "Usa o cache do Linux. A cópia pode terminar enquanto o sistema ainda grava os dados no disco.",
+                "Uses the Linux cache. Copying can finish while the system is still writing data to the drive."
+            )
+        };
+        let modes = [
+            (
+                false,
+                t!("Padrão (cache do sistema)", "Default (system cache)").to_string(),
+            ),
+            (
+                true,
+                t!("Gravação contínua", "Continuous writing").to_string(),
+            ),
+        ];
+        let list = self.choice(k, layer, "write-mode", name, 232.0, &modes, on, |p| {
+            &mut p.continuous_write
+        });
+        setting(k, name, hint, list)
+    }
 }

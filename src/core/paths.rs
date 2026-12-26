@@ -8,10 +8,7 @@ pub use crate::platform::paths::fallback_root;
 use crate::platform::paths::{name_key, path_from_uri, path_within, uri_path};
 
 pub(crate) fn is_valid_entry_name(name: &str) -> bool {
-    !name.is_empty()
-        && !matches!(name, "." | "..")
-        && !name.contains(['/', '\\', '\0'])
-        && (!cfg!(windows) || !name.contains(':'))
+    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', '\0'])
 }
 
 const URI_ENCODE_SET: &AsciiSet = &CONTROLS
@@ -28,26 +25,9 @@ const URI_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'[')
     .add(b']');
 
-/// Returns true if `path` represents a filesystem root (`/` on Unix, `C:\` or `\\srv\share` on Windows).
+/// Resolve os componentes antes de verificar se o caminho aponta para a raiz.
 pub fn is_filesystem_root(path: &Path) -> bool {
-    let norm = normalize_lexical(path);
-    if norm == Path::new("/") {
-        return true;
-    }
-    #[cfg(target_os = "macos")]
-    if crate::platform::paths::is_volume_root(&norm) {
-        return true;
-    }
-    is_root_components(&norm)
-}
-
-/// Um pacote de aplicativo costuma ter links internos essenciais à sua execução.
-pub(crate) fn is_application_bundle(path: &Path) -> bool {
-    cfg!(target_os = "macos")
-        && path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-        && path.join("Contents/Info.plist").is_file()
+    normalize_lexical(path) == Path::new("/")
 }
 
 pub(crate) fn absolute_path(path: &Path) -> PathBuf {
@@ -73,35 +53,21 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::with_capacity(abs.as_os_str().len());
     for comp in abs.components() {
         match comp {
-            Component::Prefix(p) => out.push(p.as_os_str()),
-            Component::RootDir => out.push(comp.as_os_str()),
+            Component::RootDir | Component::Normal(_) | Component::Prefix(_) => {
+                out.push(comp.as_os_str())
+            }
             Component::CurDir => {}
             Component::ParentDir => {
-                // Never pop past the root directory or drive prefix.
-                if !is_root_components(&out) {
-                    out.pop();
-                }
+                // PathBuf::pop mantém a raiz em "/".
+                out.pop();
             }
-            Component::Normal(part) => out.push(part),
         }
     }
-    #[cfg(target_os = "macos")]
-    let out = crate::platform::paths::normalize_system_aliases(out);
     if out.as_os_str().is_empty() {
         fallback_root()
     } else {
         out
     }
-}
-
-fn is_root_components(path: &Path) -> bool {
-    let mut comps = path.components();
-    matches!(
-        (comps.next(), comps.next(), comps.next()),
-        (Some(Component::RootDir), None, None)
-            | (Some(Component::Prefix(_)), Some(Component::RootDir), None)
-            | (Some(Component::Prefix(_)), None, None)
-    )
 }
 
 pub fn is_same_or_child(path: &Path, parent: &Path) -> bool {
@@ -136,32 +102,17 @@ pub(crate) struct RootSet(HashSet<PathBuf>);
 
 impl RootSet {
     pub(crate) fn insert(&mut self, path: &Path) {
-        #[cfg(windows)]
-        let key = PathBuf::from(path.to_string_lossy().to_ascii_lowercase());
-        #[cfg(not(windows))]
-        let key = path.to_owned();
-        self.0.insert(key);
+        self.0.insert(path.to_owned());
     }
 
     pub(crate) fn covers(&self, path: &Path) -> bool {
         if self.0.is_empty() {
             return false;
         }
-        #[cfg(target_os = "linux")]
         if self.0.len() == 1 {
             return path.starts_with(self.0.iter().next().unwrap());
         }
-        // No macOS a equivalência de nomes depende do volume e da composição Unicode.
-        #[cfg(target_os = "macos")]
-        {
-            self.0.iter().any(|root| path_within(path, root))
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            #[cfg(windows)]
-            let path = PathBuf::from(path.to_string_lossy().to_ascii_lowercase());
-            path.ancestors().any(|ancestor| self.0.contains(ancestor))
-        }
+        path.ancestors().any(|ancestor| self.0.contains(ancestor))
     }
 }
 
@@ -203,30 +154,26 @@ pub fn unique_path(path: &Path, is_directory: bool, reserved: &mut HashSet<PathB
             fallback.as_path()
         }
     };
-    let (stem, ext) = if is_directory {
-        (
-            path.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            String::new(),
-        )
+    // O sistema pode aceitar nomes que não são UTF-8. Acrescente o
+    // contador ao nome nativo e preserve a última extensão dos arquivos.
+    let extension = path
+        .extension()
+        .filter(|ext| !is_directory && !ext.is_empty());
+    let stem = if extension.is_some() {
+        path.file_stem()
     } else {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match path.extension().and_then(|e| e.to_str()) {
-            Some(e) if !e.is_empty() && name.len() > e.len() + 1 => {
-                let s = &name[..name.len() - e.len() - 1];
-                (s.to_string(), format!(".{e}"))
-            }
-            _ => (name, String::new()),
-        }
-    };
-
+        path.file_name()
+    }
+    .unwrap_or_default();
     let mut index = 2u32;
     loop {
-        let candidate = parent.join(format!("{stem} ({index}){ext}"));
+        let mut name = stem.to_os_string();
+        name.push(format!(" ({index})"));
+        if let Some(ext) = extension {
+            name.push(".");
+            name.push(ext);
+        }
+        let candidate = parent.join(name);
         if fs::symlink_metadata(&candidate).is_err() && reserved.insert(name_key(&candidate)) {
             return candidate;
         }
@@ -288,7 +235,7 @@ pub fn parse_uri_list(raw: &str) -> Vec<PathBuf> {
     paths
 }
 
-/// Expands `~`, `$VAR` (Unix), and `%VAR%` (Windows) environment variables in an address bar path.
+/// Expande `~` e variáveis `$NOME` na barra de endereços.
 pub fn expand_user_path_with_home(raw: &str, home: &Path) -> PathBuf {
     expand_address(raw, home, Path::new(""))
 }
@@ -298,10 +245,7 @@ pub fn expand_address(raw: &str, home: &Path, base: &Path) -> PathBuf {
     if trimmed == "~" {
         return home.to_path_buf();
     }
-    if let Some(rest) = trimmed
-        .strip_prefix("~/")
-        .or_else(|| trimmed.strip_prefix("~\\"))
-    {
+    if let Some(rest) = trimmed.strip_prefix("~/") {
         return home.join(rest);
     }
 
@@ -328,34 +272,6 @@ pub fn expand_address(raw: &str, home: &Path, base: &Path) -> PathBuf {
             } else {
                 expanded.push('$');
             }
-        } else if c == '%' {
-            let mut var_name = String::new();
-            let mut closed = false;
-            while let Some(&next) = chars.peek() {
-                if next == '%' {
-                    chars.next();
-                    closed = true;
-                    break;
-                }
-                if next.is_ascii_alphanumeric() || next == '_' || next == '(' || next == ')' {
-                    var_name.push(next);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            if closed && !var_name.is_empty() {
-                if let Ok(val) = std::env::var(&var_name) {
-                    expanded.push_str(&val);
-                } else {
-                    expanded.push('%');
-                    expanded.push_str(&var_name);
-                    expanded.push('%');
-                }
-            } else {
-                expanded.push('%');
-                expanded.push_str(&var_name);
-            }
         } else {
             expanded.push(c);
         }
@@ -373,7 +289,53 @@ mod tests {
             assert!(!is_valid_entry_name(invalid));
         }
         assert!(is_valid_entry_name(".configuração"));
-        assert_eq!(is_valid_entry_name("C:relative"), !cfg!(windows));
+        assert!(is_valid_entry_name("relatório:2026"));
+    }
+
+    #[test]
+    fn endereco_linux_preserva_percentuais_e_respeita_a_raiz() {
+        let home = Path::new("/home/teste");
+        assert_eq!(
+            expand_address("~/projetos", home, home),
+            home.join("projetos")
+        );
+        assert_eq!(
+            expand_address("%HOME%/docs", home, home),
+            home.join("%HOME%/docs")
+        );
+        assert_eq!(
+            normalize_lexical(Path::new("/a/../../../b")),
+            Path::new("/b")
+        );
+        assert!(is_filesystem_root(Path::new("/a/../..")));
+        assert!(!is_filesystem_root(home));
+    }
+
+    #[test]
+    fn duplicar_escolhe_nomes_livres_sem_perder_a_extensao_ou_os_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, folder, expected) in [
+            (".env", false, ".env (2)"),
+            ("código.tar.gz", false, "código.tar (2).gz"),
+            ("versão.1", true, "versão.1 (2)"),
+            ("LEIAME", false, "LEIAME (2)"),
+        ] {
+            let path = dir.path().join(name);
+            let mut reserved = HashSet::from([name_key(&path)]);
+            assert_eq!(
+                unique_path(&path, folder, &mut reserved),
+                dir.path().join(expected)
+            );
+        }
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let path = dir
+                .path()
+                .join(std::ffi::OsStr::from_bytes(b"foto-\xff.p\xfe"));
+            fs::write(&path, b"").unwrap();
+            let next = unique_path(&path, false, &mut HashSet::new());
+            assert_eq!(next.file_name().unwrap().as_bytes(), b"foto-\xff (2).p\xfe");
+        }
     }
 
     #[test]
@@ -394,7 +356,6 @@ mod tests {
         .into_iter()
         .map(Into::into)
         .collect();
-        #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
             for b in [0xfe, 0xff] {

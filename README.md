@@ -2,39 +2,40 @@
 
 <h1 align="center">GT Files</h1>
 
-<p align="center"><strong>A Rust file manager for Windows, Linux and macOS</strong></p>
+<p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
-GT Files runs on **Windows, Linux (Wayland and X11) and macOS**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
+GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 0.0.20** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
+**Download GT Files 2.0.0 (pre-release)** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz)
 
-**New in 0.0.20** · Fixes for 7-Zip, dragging on X11 and keyboard selection. [See changes](#what-changed-in-0020)
+**New in 2.0.0** · A new interface with columns you can move and resize. [See changes](#what-changed-in-200)
 
-![GT Files 0.0.15 with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
+![GT Files 2.0.0 with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-0020) · [What changed](#what-changed-in-0020) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Platform support](#platform-support) · [Build](#build-from-source)
+**On this page** · [Download](#download-200) · [What changed](#what-changed-in-200) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 0.0.20
+## Download 2.0.0
+
+Version 2.0.0 is a pre-release. The latest stable version is [0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20).
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) | Run `GTFiles.exe` |
-| Linux x64 · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) | Run `./GTFiles` |
-| macOS 12+ · Universal (0.0.17) | [GT Files.app · Universal ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip) | Extract and see the [macOS guide](docs/macOS.md#english) |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Source for all platforms · ZIP](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-source.zip)
 
-The Windows and Linux archives include English and Portuguese manuals. The Windows executable was cross-compiled on Linux with MinGW-w64. The macOS app has an ad hoc signature and lacks Apple notarization.
+The Linux package includes English and Portuguese manuals.
 
-## What changed in 0.0.20
+## What changed in 2.0.0
 
-- **7-Zip.** Cancelling a 7-Zip operation no longer reports it as completed.
-- **Dragging on X11.** Files dropped onto another GT Files window are now copied there. Before, nothing happened.
-- **Keyboard selection.** `Shift` with the arrow keys keeps the whole selection when the computer is busy.
-- **Interface.** Text in the address and search boxes is vertically centered. In Portuguese, the status bar time uses a decimal comma.
-- **Search.** The message about old `.doc`, `.xls` and `.ppt` files no longer mentions Linux on other systems.
+- **New interface.** The windows, menus and dialogs were rebuilt with [Rune](https://github.com/anomalyco/rune). Settings still has the light and dark themes, the accent color and the language, and your preferences file keeps working.
+- **Columns.** Drag a heading to move its column and a divider to change its width, in the file list and in the search results. From the keyboard, press `Tab` to reach the headings, use the arrows to choose one, `Enter` to sort and `Shift+F10` for the other options.
+- **Sorting.** The first click puts the largest files, the most recent dates or the names from A to Z first.
+- **Search results.** The location starts at the searched folder, and files with the same name keep the same order.
+- **Platform.** This revision runs exclusively on Linux with Wayland. For X11, see the [earlier version](#x11).
+- **CPU and memory.** When opening a folder with 100,000 files on Linux, GT Files used 600 ms of CPU time in the first three seconds, up from 350 ms in 0.0.20. Resident memory rose from 185 to 253 MiB. [Test details](docs/benchmark/README.md#startup-on-wayland)
 
 ## Performance
 
@@ -49,36 +50,7 @@ The Windows and Linux archives include English and Portuguese manuals. The Windo
 
 Medians of five runs on synthetic data on Linux, without the GUI and with optimizations for the local CPU. The comparison covers commit `c23c9a3` and the changes included in 0.0.15. Listing, copying and deleting files took about the same time as before. [Method and limits in Portuguese](docs/benchmark/estudos/revisao-2026-12-18.md) · [Raw measurements](docs/benchmark/estudos/revisao-2026-12-18.csv)
 
-The next three sections compare **0.0.14** with other file managers.
-
-### macOS · GT Files and Finder
-
-GT Files took **75.8% less time** than Finder to copy **10,000 files of 4 KiB each** within one APFS volume. Across volumes, the medians were **2,415 ms** for GT Files and **3,023 ms** for Finder.
-
-![Small-file copies in GT Files and Finder](docs/benchmark/v0.0.14/macos-small-en.svg)
-
-Medians of six alternating rounds on an Intel VM running Sonoma 14.8.9. APFS can clone blocks within a volume. The second volume was a disk image on the same virtual drive. [Method and results](docs/benchmark/README.md#macos--0014)
-
-**One 1 GiB file across volumes.** Finder took 818.5 ms and GT Files took 824.5 ms. [View chart](docs/benchmark/v0.0.14/macos-large-en.svg)
-
-**Content search.** Both commands returned the same 100 paths from 10,000 text files. GT Files scanned the contents in **33.92 ms** and Spotlight queried its existing index in **120.34 ms**. [Search chart](docs/benchmark/v0.0.14/macos-search-en.svg)
-
-### Windows: against File Explorer, robocopy and RustyFiles
-
-![Copy and delete times on Windows: GT Files 0.0.14 and 0.0.13, RustyFiles, File Explorer and robocopy](docs/benchmark/v0.0.14/windows.svg)
-
-| Copy on Windows | GT Files 0.0.14 | GT Files 0.0.13 | [RustyFiles](https://github.com/gelenmedya/rustyfiles) | File Explorer | `robocopy /MT:128` |
-|---|---:|---:|---:|---:|---:|
-| 10,000 small files (40 MB) | **1.16 s** | 1.22 s | 1.72 s | 9.15 s | 1.55 s |
-| 150 media files (3.3 GB) | 0.32 s | 0.33 s | 0.46 s | 0.83 s | **0.31 s** |
-| One 1.5 GB file | **0.33 s** | 0.47 s | **0.33 s** | 0.35 s | **0.33 s** |
-| One 4.3 GB file | **0.93 s** | 1.77 s | 1.35 s | 1.38 s | 1.39 s |
-
-- **Small files:** 7.9 times faster than File Explorer and 1.3 times faster than `robocopy` with 128 threads.
-- **4.3 GB file:** about 1.5 times faster than File Explorer, `robocopy` and RustyFiles. Deleting that copy right afterwards takes about 1 ms, against 0.27 s to 0.30 s for the others.
-- **Where it ties:** on the media files and the 1.5 GB file, GT Files, RustyFiles and `robocopy` are within 0.02 s of each other.
-
-Windows Server 2025 virtual machine, copying within the same virtual disk and then deleting the copy for good. Each program ran without a window, in alternating order. File Explorer ran through its own copy engine (`IFileOperation`, which Copy and Paste call), with no prompts. Median of 5 runs, 9 for the two large files. RustyFiles was built from its source at commit c1114dd with the same MinGW-w64 target. Real disks, hard drives and USB sticks were not tested. [Delete times and raw data](docs/benchmark/README.md#windows--0014)
+The next section compares **0.0.14** with other file managers.
 
 ### Linux: against cp, rsync, Nautilus and Dolphin
 
@@ -106,7 +78,7 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 - **Tabs.** Each tab is a folder. Open tabs are remembered when you close the app.
 - **Address bar** with the path in clickable parts. `Ctrl+L` edits the full path. The field also accepts `smb://`, `\\server\folder`, `sftp://`, `nfs://`, `ftp://` and `dav://`.
 - **Left pane** with the folder tree, favorites, the computer's drives and the network.
-- **File list** with the columns Name, Date modified, Type and Size. Click a heading to sort. Folders come before files.
+- **File list** with the columns Name, Date modified, Type and Size. Click a heading to sort, drag it to move the column, and drag the dividers to resize. Folders come before files.
 - **Details pane** on the right, with information about the selected item and a preview of text files.
 - **Status bar** with the item count, total size, the selection and the time taken to read the folder.
 - **History:** back, forward and up, also with the mouse side buttons.
@@ -116,23 +88,23 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 
 ### Copy, move and paste
 
-- **System clipboard.** What you copy in Finder, Windows File Explorer, Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way round.
+- **System clipboard.** What you copy in Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way round.
 - **Copy to… and Move to…** open a folder picker. **Paste into this folder** pastes into a folder without opening it.
 - **Drag inside the window** onto a folder in the list, the left pane or the address bar. On the same drive a drag moves; between drives it copies. `Ctrl` forces a copy and `Shift` forces a move.
-- **Drag to another app.** Drag a file out of the window and drop it on an editor, a browser or another folder. It works on Windows, Wayland and X11, including from the search results.
+- **Drag to another app.** Drag a file out of the window and drop it on an editor, a browser or another folder. This also works from search results.
 - **Receive files** dragged from another program.
 - **Name conflicts.** Before starting, the app asks: replace, keep both or cancel.
 - **Parallel copy.** First a full inventory of the source, then the copy with several files at once. A file only appears at the destination when it is complete.
-- **What is preserved:** dates, permissions, extended attributes and sparse files on Linux; dates, attributes and alternate data streams on Windows.
-- **Block cloning** can speed up copies on the same APFS volume on macOS and on supported Btrfs, XFS and bcachefs volumes on Linux.
-- **Continuous writing on Linux** is optional in 0.0.17. In [Settings → Performance](docs/MANUAL.md#9-operations-and-performance), you can start disk writes early and wait for data to sync for local files of 32 MiB or more.
-- **Large files on Windows:** from 1 GiB up, the copy skips the system cache.
+- **Metadata.** The app preserves timestamps, permissions, user extended attributes and sparse files on supported file systems.
+- **Block cloning** can speed up copies on supported Btrfs, XFS and bcachefs volumes on Linux.
+- **Continuous writing on Linux** is optional. In [Settings → Performance](docs/MANUAL.md#9-operations-and-performance), you can start disk writes early and wait for data to sync for local files of 32 MiB or more.
 - **Move between drives:** the source is only deleted after everything was copied without error.
-- **Administrator access.** On Windows and Linux you can request permission to copy or delete in protected folders. Linux also supports moving files as administrator.
+- **Administrator access.** Polkit can request permission to copy, move and delete files in protected folders.
 
 ### Create, rename, delete and undo
 
 - **New folder** (`Ctrl+Shift+N`) and **new empty file**.
+- **Duplicate** in the right-click menu copies each file or folder next to the original. GT Files picks an unused name and leaves the clipboard intact. Available in the development build.
 - **Rename** with `F2`.
 - **Delete** with `Delete`. Deleting is permanent, with no recycle bin, and always asks for confirmation.
 - **Undo** with `Ctrl+Z`: rename, create, move and copy. Deletions cannot be undone.
@@ -158,27 +130,20 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 - **Operations page** with every copy, move, delete and compression: percentage, files and bytes processed, speed, files per second and time remaining.
 - **Several operations at once**, each with its own cancel button.
 - **Issue list** with the files that could not be copied or deleted.
-- **Adjustable threads** from 1 to 64 for the inventory and for the work, with three ready-made profiles: Default, HDD/USB and NVMe maximum.
+- **Adjustable threads** from 1 to 64 for scanning and processing. Choose Default, HD/USB, [Maquina DEV](docs/MANUAL.md#maquina-dev) or NVMe max.
+
+The **Maquina DEV** preset is available in the development source tree. The published 2.0.0 package still contains the three earlier presets.
 
 ![Performance settings with the thread profiles](docs/images/08_desempenho_threads.png)
-
-### [Google Drive backup](docs/MANUAL.md#18-google-drive-backup)
-
-Open **Google Drive** in the sidebar and choose how to save your files.
-
-- **Upload on the website** opens Drive in your browser. Click **New → Folder upload** to upload without setting up rclone.
-- **Automatic backup** supports scheduling, verification and recovery with rclone. Click **Set up your own connection** and follow the guide to download and import the Google JSON file. This option is independent of rclone’s shared sign-in quota.
-
-Integrated backups require a separate installation of rclone.
 
 ### Drives, network and sharing
 
 - **This computer:** disks, partitions and USB drives, with used and free space.
-- **Safely eject** a removable drive. On macOS, use Finder.
-- **Mount and unmount** (Linux), including LUKS encrypted volumes. The password is never written to disk. On Windows the system mounts drives itself.
+- **Safely eject** a removable drive.
+- **Mount and unmount**, including LUKS encrypted volumes. The password is never written to disk.
 - **Network:** computers found on the local network and saved shortcuts.
-- **Connect to a server** over SMB on all three platforms and, on Linux, also SFTP, NFS, FTP and WebDAV. Passwords are not saved.
-- **Share a folder** on the local network through Samba (Linux), with guest access and per-user permission.
+- **Connect to a server** over SMB, SFTP, NFS, FTP or WebDAV. The app does not store passwords.
+- **Share a folder** on the local network through Samba, with guest access and per-user permission.
 
 ### Compress and extract
 
@@ -198,11 +163,11 @@ Integrated backups require a separate installation of rclone.
 
 ### Appearance and settings
 
-- **Theme:** light, dark or the system's.
+- **Theme:** light, dark or the system's, with the accent color of your choice.
 - **Language:** English, Portuguese or the system's.
 - **Adaptive window:** the navigation collapses in medium and narrow windows.
 - **Columns, row height and details pane** are configurable.
-- **Window position and size** are remembered.
+- **Window size.** The app restores the size on startup. On KDE Plasma, a KWin rule can remember the position.
 - **No Save button:** every option applies immediately.
 
 | Light theme | Narrow window |
@@ -210,8 +175,6 @@ Integrated backups require a separate installation of rclone.
 | ![File browser in the light theme](docs/images/02_explorador_claro.png) | ![Narrow window with the navigation collapsed](docs/images/05_janela_estreita_claro.png) |
 
 ## Keyboard shortcuts
-
-On Mac, use `⌘L` for the address bar, `⌘T` for a new tab, `⌘⇧F` for advanced search and `⌘⇧.` for hidden files. The table below lists Windows and Linux shortcuts.
 
 | Shortcut | Action |
 |---|---|
@@ -234,49 +197,34 @@ On Mac, use `⌘L` for the address bar, `⌘T` for a new tab, `⌘⇧F` for adva
 
 The [manual](docs/MANUAL.md) explains each feature in detail, the optional tools and the known limits.
 
-## Platform support
+## Requirements
 
-| Feature | Windows | Linux | macOS |
-|---|---|---|---|
-| Browse, copy, move, delete, search | yes | yes | yes |
-| Compress and extract | 7-Zip | 7-Zip | 7-Zip (`7zz`) |
-| Drag to another app | yes | yes (Wayland and X11) | use copy and paste |
-| Large-file copy without the system cache | 1 GiB and up | — | 1 GiB and up across volumes when supported |
-| Block cloning | no | Btrfs, XFS, bcachefs | APFS |
-| Mount drives | automatic | yes, including LUKS | Finder |
-| Connect to a server | SMB | SMB, SFTP, NFS, FTP and WebDAV | SMB via macOS |
-| Share a folder through Samba | no | yes | no |
-| Local search index | no | yes | no |
+The Linux x86-64 package requires Wayland and glibc 2.35 or newer.
 
 On Linux, some features use optional tools: `udisks2` to mount drives, `avahi` and `smbclient` for the network, `samba` to share, `7zip` to compress and `poppler` to search in PDF files. The [full list](docs/MANUAL.md#1-install-and-run) is in the manual.
 
-### GT Files on macOS
+### X11
 
-![GT Files 0.0.15 on macOS with the icons folder selected and the details pane open](docs/images/09_macos.png)
-
-Version 0.0.15 passed [105 tests on each architecture](https://github.com/germanohs/gtfiles/actions/runs/50372661207) on macOS 15. The window above opened on Apple Silicon after the workflow verified the extracted app’s signature. **File deletion is permanent.** [Installation guide](docs/macOS.md#english)
+On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20).
 
 ## Build from source
 
-For macOS, check out `v0.0.17` and follow the [universal build instructions](docs/macOS.md#english).
+On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-On Linux, install stable Rust, Clang, LLD and OpenGL development libraries. The following commands preserve the release number.
+To build this revision, open a terminal in the extracted source directory. The `v2.0.0` tag linked above refers to the original distribution.
 
 ```bash
-git clone --branch v0.0.20 https://github.com/germanohs/gtfiles.git
-cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-The published Linux package targets generic x86-64. Local builds target the host CPU. On Linux, [`scripts/release/build.sh`](scripts/release/build.sh) builds the published Linux and Windows executables. For Windows x64 from Linux, install MinGW-w64 and run the following commands.
+Local builds use the host CPU instruction set. To build the distribution binary for generic x86-64 Linux, run the [build script](scripts/release/build.sh).
 
 ```bash
-rustup target add x86_64-pc-windows-gnu
-GT_NO_BUMP=1 cargo build --release --locked --target x86_64-pc-windows-gnu
+bash scripts/release/build.sh
 ```
 
 ## License
 
-[MIT](LICENSE) · [Phosphor Icons · MIT](assets/fonts/LICENSE-MIT) · [Apache 2.0](assets/fonts/LICENSE-APACHE)
+[MIT](LICENSE) · [Rune · MIT](https://github.com/anomalyco/rune/blob/592a9dfbd56a684ea8912e29e75b09eeeff8ecc9/LICENSE) · [IBM Plex Sans · OFL 1.1](vendor/kit-rune/assets/fonts/IBMPlexSans-LICENSE.txt) · [Inter · OFL 1.1](https://github.com/anomalyco/rune/blob/592a9dfbd56a684ea8912e29e75b09eeeff8ecc9/crates/rune-text-fonts/assets/Inter-LICENSE.txt) · [Phosphor Icons · MIT](vendor/kit-rune/assets/Phosphor-LICENSE.txt)

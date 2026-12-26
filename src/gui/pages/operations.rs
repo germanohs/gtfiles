@@ -1,272 +1,329 @@
-//! Página Operações e a lista mostrada também no painel do Explorador.
-use eframe::egui::{self, RichText};
+//! Página e painel das operações de arquivo.
+use kit_rune::prelude::*;
+use kit_rune::rune::ScrollSpec;
+use kit_rune::rune_kit::{ButtonVariant, ControlSize, Progress, ScrollBar, StateColors};
+use kit_rune::shell::Page;
 
 use crate::app::state::{OperationKind, OperationTask};
 use crate::core::models::{
     fmt_eta, fmt_rate, format_decimal, format_elapsed_precise, format_integer, format_size,
 };
 use crate::core::operation_progress::{OperationPhase, OperationProgress};
-use crate::fluent::{icon as I, *};
 use crate::gui::app::GtApp;
+use crate::gui::controls::tool;
+use crate::gui::icons;
 use crate::gui::modals::Modal;
 
-/// O que os botões da lista pediram, aplicado depois de desenhá-la.
-enum Action {
-    Clear,
-    Cancel(u64),
-    Dismiss(u64),
-    ShowErrors { title: String, body: String },
-}
-
 impl GtApp {
-    pub fn operations_page(&mut self, ui: &mut egui::Ui) {
-        page(ui, t!("Operações", "Operations"), |ui| {
-            self.operations_list(ui)
+    pub(in crate::gui) fn operations_page(&self, k: &Kit) -> Page {
+        Page::new(t!("Operações", "Operations"))
+            .fixed()
+            .child(self.operations_list(k))
+    }
+
+    /// A lista de operações, que também aparece no painel embaixo do explorador. Ocupa a altura
+    /// que recebe e rola por dentro.
+    pub(in crate::gui) fn operations_list(&self, k: &Kit) -> El {
+        let ops = &self.ctrl.state.operations;
+        // A rolagem corta o que passa da borda: a folga é para as sombras e o anel do foco.
+        let list = col().key("operations").px(16.0).pt(4.0).pb(16.0).gap(8.0);
+        let list = if ops.is_empty() {
+            list.child(
+                empty(
+                    k,
+                    &icons::STACK,
+                    t!("Nenhuma operação ainda", "No operations yet"),
+                    t!(
+                        "Cópias, movimentações, exclusões e 7-Zip aparecem aqui com velocidade, ETA e threads.",
+                        "Copies, moves, deletions and 7-Zip show up here with speed, ETA and threads."
+                    ),
+                )
+                .w_full()
+                .padding(8.0),
+            )
+        } else {
+            let clear = ops.iter().any(|task| !task.is_running).then(|| {
+                row().child(
+                    Button::new(t!("Limpar concluídas", "Clear completed"))
+                        .icon(&icons::BROOM)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut GtApp| s.ctrl.state.clear_finished_operations())
+                        .build(k)
+                        .key("clear-operations")
+                        .keyboard_focus_only(),
+                )
+            });
+            list.children(clear)
+                .children(ops.iter().rev().map(|task| operation_card(k, task)))
+        };
+        list.scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_bar_styled(kit_rune::theme::scroll_bar(k))
+        .mx(-16.0)
+        .mt(-4.0)
+        .grow(1.0)
+        .min_h(0.0)
+    }
+
+    /// As primeiras mensagens de erro da operação, em um diálogo.
+    fn show_operation_errors(&mut self, id: u64) {
+        let Some(task) = self.ctrl.state.operations.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let mut body = task.error_samples.join("\n");
+        if task.error_count > task.error_samples.len() {
+            body.push_str(&tf!(
+                "\n… e mais {}",
+                "\n… and {} more",
+                task.error_count - task.error_samples.len()
+            ));
+        }
+        self.modal = Some(Modal::Message {
+            title: tf!("Ocorrências — {}", "Issues — {}", task.summary),
+            body,
+            error: true,
         });
     }
+}
 
-    /// Lista de operações (página Operações e painel inferior do Explorador).
-    pub fn operations_list(&mut self, ui: &mut egui::Ui) {
-        let ops = &self.ctrl.state.operations;
-        if ops.is_empty() {
-            ui.label(body(t!("Nenhuma operação ainda. Cópias, movimentações, exclusões e 7-Zip aparecem aqui com velocidade, ETA e threads.", "No operations yet. Copies, moves, deletions and 7-Zip show up here with speed, ETA and threads.")));
-            return;
-        }
-        let mut action = None;
-        if ops.iter().any(|t| !t.is_running) {
-            ui.horizontal(|ui| {
-                if button(
-                    ui,
-                    BtnKind::Standard,
-                    Some(I::BROOM),
-                    t!("Limpar concluídas", "Clear completed"),
-                )
-                .clicked()
-                {
-                    action = Some(Action::Clear);
-                }
-            });
-            ui.add_space(SP_S);
-        }
-        ui.spacing_mut().item_spacing.y = SP_XS;
-        for task in ops.iter().rev() {
-            card(ui, |ui| {
-                operation_header(ui, task, &mut action);
-                ui.add_space(SP_S);
-                progress_bar(ui, progress_fraction(task), ui.available_width());
-                if let Some(progress) = &task.progress {
-                    progress_details(ui, task, progress);
-                }
-                if task.error_count > 0 {
-                    error_row(ui, task, &mut action);
-                }
-            });
-        }
-        match action {
-            Some(Action::Clear) => self.ctrl.state.clear_finished_operations(),
-            Some(Action::Cancel(id)) => self.ctrl.cancel_operation(id),
-            Some(Action::Dismiss(id)) => {
-                self.ctrl.state.remove_operation(id);
-            }
-            Some(Action::ShowErrors { title, body }) => {
-                self.modal = Some(Modal::Message {
-                    title,
-                    body,
-                    error: true,
-                });
-            }
-            None => {}
-        }
-    }
+fn operation_card(k: &Kit, task: &OperationTask) -> El {
+    let progress = Progress::new(progress_fraction(task))
+        .color(k.c.text_accent)
+        .build(k)
+        .label(task.summary.as_str());
+    panel(k)
+        .key(format!("op-{}", task.id))
+        .role("group")
+        .label(task.summary.as_str())
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .child(operation_header(k, task))
+        .child(progress)
+        .children(
+            task.progress
+                .as_ref()
+                .map(|progress| progress_details(k, task, progress)),
+        )
+        .children(current_file(k, task))
+        .children((task.error_count > 0).then(|| error_row(k, task)))
 }
 
 /// Ícone, resumo e fase à esquerda; cancelar ou resultado à direita.
-fn operation_header(ui: &mut egui::Ui, t: &OperationTask, action: &mut Option<Action>) {
-    let p = pal();
-    let (op_icon, color) = match t.kind {
-        OperationKind::Copy | OperationKind::RootCopy => (icon::COPY, accent().text),
-        OperationKind::Move | OperationKind::RootMove => (I::ARROW_SQUARE_OUT, accent().text),
-        OperationKind::Delete | OperationKind::RootDelete => (icon::TRASH, p.critical),
-        OperationKind::ArchiveCompress => (I::ARCHIVE, p.caution),
-        OperationKind::ArchiveExtract => (I::PACKAGE, p.caution),
+fn operation_header(k: &Kit, task: &OperationTask) -> El {
+    let id = task.id;
+    let (glyph, color) = match task.kind {
+        OperationKind::Copy | OperationKind::RootCopy => (&icon::COPY, k.c.text_accent),
+        OperationKind::Move | OperationKind::RootMove => {
+            (&icons::ARROW_SQUARE_OUT, k.c.text_accent)
+        }
+        OperationKind::Delete | OperationKind::RootDelete => (&icon::TRASH, k.c.danger.icon),
+        OperationKind::ArchiveCompress => (&icons::ARCHIVE, k.c.warning.icon),
+        OperationKind::ArchiveExtract => (&icons::PACKAGE, k.c.warning.icon),
     };
-    egui::Sides::new().shrink_left().show(
-        ui,
-        |ui| {
-            ui.label(icon_text(op_icon, 20.0).color(color));
-            ui.vertical(|ui| {
-                ui.add(egui::Label::new(body_strong(&t.summary)).truncate());
-                ui.label(caption(phase_text(t)));
-            });
-        },
-        |ui| {
-            if t.is_running {
-                if t.cancel.is_some()
-                    && icon_button(ui, icon::STOP, t!("Cancelar", "Cancel")).clicked()
-                {
-                    *action = Some(Action::Cancel(t.id));
-                }
-            } else {
-                let (txt, c) = if t.error_count > 0 {
-                    (t!("Com ocorrências", "With issues"), p.caution)
-                } else if t.cancelled {
-                    (t!("Cancelada", "Canceled"), p.text_secondary)
-                } else {
-                    (t!("Concluída", "Completed"), p.success)
-                };
-                if icon_button(ui, icon::X, t!("Remover da lista", "Remove from list")).clicked() {
-                    *action = Some(Action::Dismiss(t.id));
-                }
-                tag(ui, txt, c);
-            }
-        },
-    );
+    let phase = phase_text(task);
+    let names = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(
+            text(task.summary.as_str())
+                .font(k.ty.ui_medium)
+                .truncate()
+                .w_full(),
+        )
+        .children(
+            (!phase.is_empty()).then(|| text(phase).font(k.ty.small).color(k.c.text_muted).wrap()),
+        );
+    let head = row()
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .child(icon(glyph, 20.0).color(color).shrink())
+        .child(names);
+    if task.is_running {
+        return head.children(task.cancel.is_some().then(|| {
+            tool(&icon::STOP, t!("Cancelar", "Cancel"))
+                .on_press(move |s: &mut GtApp| s.ctrl.cancel_operation(id))
+                .build(k)
+                .key(format!("cancel-{id}"))
+                .keyboard_focus_only()
+        }));
+    }
+    let (state, label) = if task.error_count > 0 {
+        (k.c.warning, t!("Com ocorrências", "With issues"))
+    } else if task.cancelled {
+        let neutral = StateColors {
+            bg: k.c.layer_02,
+            fg: k.c.text_muted,
+            ..k.c.info
+        };
+        (neutral, t!("Cancelada", "Canceled"))
+    } else {
+        (k.c.success, t!("Concluída", "Completed"))
+    };
+    head.child(status(k, state, label).shrink()).child(
+        tool(&icon::X, t!("Remover da lista", "Remove from list"))
+            .on_press(move |s: &mut GtApp| {
+                s.ctrl.state.remove_operation(id);
+            })
+            .build(k)
+            .key(format!("dismiss-{id}"))
+            .keyboard_focus_only(),
+    )
 }
 
-fn phase_text(t: &OperationTask) -> String {
-    match (&t.progress, t.is_running) {
-        (_, false) => t.status_text.clone(),
-        (Some(pr), true) => match pr.phase {
-            OperationPhase::Scanning => tf!(
-                "Inventariando… {} arquivos · {}",
-                "Taking inventory… {} files · {}",
-                format_integer(pr.total_files),
-                format_size(pr.total_bytes)
-            ),
-            OperationPhase::Preparing => {
-                t!("Preparando destino…", "Preparing destination…").to_string()
-            }
-            OperationPhase::Copying if pr.is_finishing_write() => {
-                t!("Finalizando a gravação…", "Finishing writes…").to_string()
-            }
-            OperationPhase::Copying if t.kind == OperationKind::Move => t!(
-                "Movendo entre discos: copiando com segurança",
-                "Moving across disks: copying safely"
-            )
-            .to_string(),
-            OperationPhase::Deleting if t.kind == OperationKind::Move => t!(
-                "Movendo: removendo as origens já copiadas",
-                "Moving: removing the sources already copied"
-            )
-            .to_string(),
-            OperationPhase::Copying => t!("Copiando", "Copying").to_string(),
-            OperationPhase::Deleting => t!("Excluindo", "Deleting").to_string(),
-            _ => t.status_text.clone(),
-        },
-        (None, true) => {
-            if t.status_text.is_empty() {
-                t!("Iniciando…", "Starting…").to_string()
-            } else {
-                t.status_text.clone()
-            }
+fn phase_text(task: &OperationTask) -> String {
+    let progress = match &task.progress {
+        Some(progress) if task.is_running => progress,
+        None if task.is_running && task.status_text.is_empty() => {
+            return t!("Iniciando…", "Starting…").into();
         }
+        _ => return task.status_text.clone(),
+    };
+    match progress.phase {
+        OperationPhase::Scanning => tf!(
+            "Inventariando… {} arquivos · {}",
+            "Taking inventory… {} files · {}",
+            format_integer(progress.total_files),
+            format_size(progress.total_bytes)
+        ),
+        OperationPhase::Preparing => t!("Preparando destino…", "Preparing destination…").into(),
+        OperationPhase::Copying if progress.is_finishing_write() => {
+            t!("Finalizando a gravação…", "Finishing writes…").into()
+        }
+        OperationPhase::Copying if task.kind == OperationKind::Move => t!(
+            "Movendo entre discos: copiando com segurança",
+            "Moving across disks: copying safely"
+        )
+        .into(),
+        OperationPhase::Deleting if task.kind == OperationKind::Move => t!(
+            "Movendo: removendo as origens já copiadas",
+            "Moving: removing the sources already copied"
+        )
+        .into(),
+        OperationPhase::Copying => t!("Copiando", "Copying").into(),
+        OperationPhase::Deleting => t!("Excluindo", "Deleting").into(),
+        _ => task.status_text.clone(),
     }
 }
 
-fn progress_fraction(t: &OperationTask) -> Option<f32> {
-    if !t.is_running {
+fn progress_fraction(task: &OperationTask) -> Option<f32> {
+    if !task.is_running {
         return Some(1.0);
     }
-    match &t.progress {
-        Some(progress) => (!t.is_indeterminate()).then(|| (progress.percent() / 100.0) as f32),
-        None => t
+    match &task.progress {
+        Some(progress) => (!task.is_indeterminate()).then(|| (progress.percent() / 100.0) as f32),
+        None => task
             .simple_percent
-            .filter(|v| *v > 0)
-            .map(|v| v as f32 / 100.0),
+            .filter(|percent| *percent > 0)
+            .map(|percent| f32::from(percent) / 100.0),
     }
 }
 
 /// Volume, velocidade, tempo restante e threads.
-fn progress_details(ui: &mut egui::Ui, t: &OperationTask, pr: &OperationProgress) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = SP_M;
-        ui.label(caption(format!("{}%", format_decimal(pr.percent(), 1))));
-        ui.label(caption(tf!(
+fn progress_details(k: &Kit, task: &OperationTask, progress: &OperationProgress) -> El {
+    let detail = |label: String| text(label).font(k.ty.small).color(k.c.text_muted);
+    let mut details = row()
+        .w_full()
+        .gaps(4.0, 12.0)
+        .flex_wrap()
+        .child(detail(format!(
+            "{}%",
+            format_decimal(progress.percent(), 1)
+        )))
+        .child(detail(tf!(
             "{} / {} arquivos",
             "{} / {} files",
-            format_integer(pr.completed_files),
-            format_integer(pr.total_files)
+            format_integer(progress.completed_files),
+            format_integer(progress.total_files)
         )));
-        if pr.total_bytes > 0 {
-            ui.label(caption(format!(
-                "{} / {}",
-                format_size(pr.progress_bytes()),
-                format_size(pr.total_bytes)
-            )));
-        }
-        if t.is_running && !pr.is_finishing_write() {
-            ui.label(caption(fmt_rate(pr.bytes_per_second)));
-            ui.label(caption(tf!(
+    if progress.total_bytes > 0 {
+        details = details.child(detail(format!(
+            "{} / {}",
+            format_size(progress.progress_bytes()),
+            format_size(progress.total_bytes)
+        )));
+    }
+    if task.is_running && !progress.is_finishing_write() {
+        let left = progress
+            .total_bytes
+            .saturating_sub(progress.progress_bytes());
+        details = details
+            .child(detail(fmt_rate(progress.bytes_per_second)))
+            .child(detail(tf!(
                 "{} arq/s",
                 "{} files/s",
-                format_integer(pr.files_per_second as u64)
-            )));
-            ui.label(caption(format!(
-                "ETA {}",
-                fmt_eta(
-                    pr.total_bytes.saturating_sub(pr.progress_bytes()),
-                    pr.bytes_per_second
-                )
-            )));
-        }
-        ui.label(caption(format_elapsed_precise(pr.elapsed)));
-        if let Some(workers) = pr.copy_workers {
-            ui.label(caption(tf!(
-                "Cópia · {} de {} workers",
-                "Copy · {} of {} workers",
-                workers,
-                t.profile.workers
+                format_integer(progress.files_per_second as u64)
             )))
-            .on_hover_text(tf!(
-                "Cada worker copia um arquivo por vez. A varredura usa até {} threads.",
-                "Each worker copies one file at a time. Scanning uses up to {} threads.",
-                t.profile.scanners
-            ));
-        } else {
-            ui.label(caption(tf!(
-                "Até {}/{} threads",
-                "Up to {}/{} threads",
-                t.profile.scanners,
-                t.profile.workers
+            .child(detail(format!(
+                "ETA {}",
+                fmt_eta(left, progress.bytes_per_second)
             )));
-        }
-    });
-    if t.is_running && !pr.current_file.is_empty() {
-        ui.add(egui::Label::new(caption(&pr.current_file)).truncate());
     }
+    let profile = &task.profile;
+    let threads = match progress.copy_workers {
+        Some(workers) => detail(tf!(
+            "Cópia · {} de {} workers",
+            "Copy · {} of {} workers",
+            workers,
+            profile.workers
+        ))
+        .help(tf!(
+            "Cada worker copia um arquivo por vez. A varredura usa até {} threads.",
+            "Each worker copies one file at a time. Scanning uses up to {} threads.",
+            profile.scanners
+        )),
+        None => detail(tf!(
+            "Até {}/{} threads",
+            "Up to {}/{} threads",
+            profile.scanners,
+            profile.workers
+        )),
+    };
+    details
+        .child(detail(format_elapsed_precise(progress.elapsed)))
+        .child(threads)
 }
 
-fn error_row(ui: &mut egui::Ui, t: &OperationTask, action: &mut Option<Action>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(tf!(
+fn current_file(k: &Kit, task: &OperationTask) -> Option<El> {
+    let file = &task.progress.as_ref()?.current_file;
+    (task.is_running && !file.is_empty()).then(|| {
+        text(file.as_str())
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .truncate()
+            .w_full()
+    })
+}
+
+fn error_row(k: &Kit, task: &OperationTask) -> El {
+    let id = task.id;
+    let details = (!task.error_samples.is_empty()).then(|| {
+        Button::new(t!("Ver detalhes…", "View details…"))
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut GtApp| s.show_operation_errors(id))
+            .build(k)
+            .key(format!("errors-{id}"))
+            .keyboard_focus_only()
+    });
+    row()
+        .w_full()
+        .gaps(4.0, 8.0)
+        .flex_wrap()
+        .items_center()
+        .child(
+            text(tf!(
                 "{} ocorrência(s)",
                 "{} issue(s)",
-                format_integer(t.error_count as u64)
+                format_integer(task.error_count as u64)
             ))
-            .color(pal().caution),
-        );
-        if !t.error_samples.is_empty()
-            && button(
-                ui,
-                BtnKind::Subtle,
-                None,
-                t!("Ver detalhes…", "View details…"),
-            )
-            .clicked()
-        {
-            let mut body = t.error_samples.join("\n");
-            if t.error_count > t.error_samples.len() {
-                body.push_str(&tf!(
-                    "\n… e mais {}",
-                    "\n… and {} more",
-                    t.error_count - t.error_samples.len()
-                ));
-            }
-            *action = Some(Action::ShowErrors {
-                title: tf!("Ocorrências — {}", "Issues — {}", t.summary),
-                body,
-            });
-        }
-    });
+            .color(k.c.warning.fg),
+        )
+        .children(details)
 }
+
+#[cfg(test)]
+mod tests;

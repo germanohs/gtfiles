@@ -80,10 +80,6 @@ fn collect_directory_tree_entries(
         if !include_hidden && name.starts_with('.') {
             continue;
         }
-        #[cfg(any(target_os = "macos", windows))]
-        if !include_hidden && crate::platform::fs_ops::is_hidden_dir_entry(&entry) {
-            continue;
-        }
         let path = entry.path();
         if ft.is_symlink() {
             non_dirs.push((name, TreeEntryKind::Symlink, path));

@@ -1,5 +1,4 @@
 //! Resultados das threads de trabalho aplicados à interface.
-use eframe::egui;
 use std::path::PathBuf;
 
 use super::{GtApp, ToastKind};
@@ -42,20 +41,18 @@ impl GtApp {
     }
 
     /// Aplica o que chegou das threads de trabalho desde o quadro anterior.
-    pub(super) fn pump_events(&mut self, ctx: &egui::Context) {
-        if self.modal.is_none() {
-            self.poll_paste();
-        }
-        let (_, out) = self.ctrl.poll_events();
+    pub(super) fn pump_events(&mut self) -> bool {
+        let pasted = self.modal.is_none() && self.poll_paste();
+        let (count, out) = self.ctrl.poll_events();
         self.auto_close_ops_panel();
+        for (id, children) in out.tree_children_loaded {
+            self.on_tree_children(id, children);
+        }
         if out.directory_loaded {
             self.on_directory_loaded();
         }
         if out.search_finished {
             self.on_search_finished();
-        }
-        for (id, children) in out.tree_children_loaded {
-            self.on_tree_children(id, children);
         }
         let submitted = if out.directory_loaded {
             self.submitted_address
@@ -90,6 +87,7 @@ impl GtApp {
             self.undo.record_transfer(change);
         }
         for id in out.operations_finished {
+            self.finish_tree_operation(id);
             self.announce_finished(id);
         }
         if out.reload_directory
@@ -101,7 +99,7 @@ impl GtApp {
         if let Some(path) = out.navigate_to {
             self.navigate(path);
         }
-        self.poll_edit();
+        let edited = self.poll_edit();
         self.conflicts.extend(out.conflicts);
         if self.ctrl.state.close_after_cancel || self.close_after_edit {
             self.conflicts.clear();
@@ -110,43 +108,33 @@ impl GtApp {
         {
             self.modal = Some(Modal::CopyConflict(request));
         }
-        self.close_when_idle(ctx, out.should_close_window);
-    }
-
-    /// Fecha a janela quando termina a última tarefa que segurava o fechamento.
-    fn close_when_idle(&mut self, ctx: &egui::Context, requested: bool) {
-        if self.close_after_edit && !self.undo.busy() {
-            self.close_after_edit = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        if (requested || self.ctrl.state.close_after_cancel)
-            && !self.ctrl.state.has_running_operations()
-            && !self.drive.busy()
-            && !self.undo.busy()
-        {
-            self.quit_confirmed = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        count > 0 || edited || pasted
     }
 
     fn on_directory_loaded(&mut self) {
         self.clear_selection_cache();
-        self.cargo_dir_cache = None;
-        // A árvore reflete pastas novas/removidas da pasta recarregada; a lista antiga fica até a nova chegar.
-        let cur = self.ctrl.state.active_tab().current_path.clone();
-        if self.tree_children.contains_key(&cur) {
-            self.tree_refresh(&cur);
-        }
+        self.refresh_tree_node();
         // A lista mudou: índices antigos deixam de valer. Re-seleciona por caminho quando pedido.
         self.selected.clear();
         self.rename = None;
-        if !self.reselect.is_empty() {
-            let wanted: std::collections::HashSet<PathBuf> =
-                std::mem::take(&mut self.reselect).into_iter().collect();
-            for (i, it) in self.ctrl.state.all_items.iter().enumerate() {
-                if wanted.contains(&it.full_path) {
+        let paths = std::mem::take(&mut self.reselect);
+        if !paths.is_empty() {
+            let items = &self.ctrl.state.all_items;
+            if let [only] = paths.as_slice() {
+                // Voltar à pasta anterior, mostrar na pasta ou renomear um arquivo.
+                if let Some(i) = items.iter().position(|it| it.full_path == *only) {
                     self.selected.insert(i);
                 }
+            } else {
+                // Na recarga da mesma pasta os caminhos vêm da própria listagem.
+                // Compare os bytes originais sem decompor cada caminho em componentes.
+                let wanted: std::collections::HashSet<_> =
+                    paths.into_iter().map(PathBuf::into_os_string).collect();
+                self.selected = items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, it)| wanted.contains(it.full_path.as_os_str()).then_some(i))
+                    .collect();
             }
             if let Some(&first) = self.selected.iter().next()
                 && let Some(row) = self.ctrl.state.visible.iter().position(|&v| v == first)
@@ -164,32 +152,22 @@ impl GtApp {
     }
 
     fn on_search_finished(&mut self) {
-        self.page = Page::Search;
+        let on_results = self.page == Page::Search;
+        // F5 e a troca de aba também repetem a pesquisa. Mantém a página escolhida.
         if let Some(res) = &self.ctrl.state.last_search_result {
-            let found = self.ctrl.state.all_items.len();
-            let msg = tf!(
-                "Pesquisa concluída: {} resultado(s) em {}",
-                "Search completed: {} result(s) in {}",
-                format_integer(found as u64),
-                crate::core::models::format_elapsed_precise(res.elapsed)
-            );
             if res.truncated || res.cancelled || res.errors > 0 {
                 self.toast(self.ctrl.state.status.clone(), ToastKind::Info);
-            } else {
+            } else if !on_results {
+                // Em Resultados o mesmo resumo já está no status acessível. A
+                // notificação animada cobriria as últimas linhas por vários segundos.
+                let msg = tf!(
+                    "Pesquisa concluída: {} resultado(s) em {}",
+                    "Search completed: {} result(s) in {}",
+                    format_integer(self.ctrl.state.all_items.len() as u64),
+                    crate::core::models::format_elapsed_precise(res.elapsed)
+                );
                 self.toast(msg, ToastKind::Success);
             }
-        }
-    }
-
-    fn on_tree_children(&mut self, id: u64, children: Vec<(String, PathBuf)>) {
-        if let Some(path) = self.tree_pending.remove(&id) {
-            // Limite de memória: árvores enormes guardam no máximo 4.000 nós lidos.
-            if self.tree_children.len() > 4_000 {
-                self.tree_children
-                    .retain(|k, _| self.tree_expanded.contains(k));
-            }
-            self.tree_children
-                .insert(path, std::sync::Arc::new(children));
         }
     }
 
@@ -214,8 +192,7 @@ impl GtApp {
             self.toast(msg, ToastKind::Error);
         }
         if let Some(text) = submitted {
-            self.address_edit = Some(text);
-            self.focus_address = true;
+            self.show_address_editor(&text);
         }
     }
 

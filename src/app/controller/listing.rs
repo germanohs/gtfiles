@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::ExplorerController;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::directory::Watch;
 use crate::app::directory::read_directory;
 use crate::app::search_service::FileSearchService;
@@ -34,6 +33,12 @@ impl ExplorerController {
     }
 
     pub fn cancel_search(&mut self) {
+        if self.state.is_searching && self.state.active_tab().active_search_request.is_none() {
+            // A busca rápida não entrega uma lista parcial. Reabre a pasta e
+            // invalida até uma resposta já enfileirada para a busca cancelada.
+            self.clear_search();
+            return;
+        }
         if let Some(c) = self.state.nav_cancel.take() {
             c.cancel();
         }
@@ -51,12 +56,16 @@ impl ExplorerController {
     }
 
     pub fn toggle_sort(&mut self, col: SortColumn) {
-        let asc = if self.state.active_tab().sort_column == col {
-            !self.state.active_tab().sort_ascending
-        } else {
-            true
-        };
-        self.set_sort(col, asc);
+        let (_, ascending) = col.after(self.sort_order());
+        self.set_sort(col, ascending);
+    }
+
+    /// Ordena a lista da pesquisa avançada; a mesma coluna de novo inverte.
+    pub fn sort_results(&mut self, col: SortColumn) {
+        let order = self.sort_order();
+        let st = &mut self.state;
+        st.result_order = col.after(st.result_order);
+        st.result_rows = ResultRows::for_list(&st.all_items, &st.visible, order, st.result_order);
     }
 
     pub fn set_sort(&mut self, col: SortColumn, ascending: bool) {
@@ -100,7 +109,6 @@ impl ExplorerController {
 
     fn invalidate_load(&mut self) {
         self.pending_nav = None;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.watch = None;
         }
@@ -146,6 +154,7 @@ impl ExplorerController {
     ) -> io::Result<()> {
         let version = self.state.load_version;
         let order = self.sort_order();
+        let result_order = self.state.result_order;
         self.state.active_tab_mut().active_search_request = Some(req.clone());
         self.state.status = t!(
             "Pesquisando arquivos com os filtros selecionados…",
@@ -182,7 +191,7 @@ impl ExplorerController {
                 .collect();
             let visible = AppState::prepare_visible(&items, None, order);
             Some(UiEvent::AdvancedSearchFinished {
-                result_rows: ResultRows::build(&items, &visible),
+                result_rows: ResultRows::for_list(&items, &visible, order, result_order),
                 items,
                 visible,
                 order,
@@ -201,6 +210,7 @@ impl ExplorerController {
         let search_text = self.state.active_tab().search_text.clone();
         let filtering = !search_text.trim().is_empty();
         let recursive = self.state.settings.search_subfolders && filtering;
+        self.state.is_searching = recursive;
 
         self.state.status = if recursive {
             t!(
@@ -213,7 +223,6 @@ impl ExplorerController {
         .to_string();
 
         self.tx.spawn("gt-dir-load", move |tx| {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
             let watch = if recursive { None } else { Watch::start(&path) };
             let matcher = FileSearchMatcher::compile(Some(&search_text), false);
             let listing = if recursive {
@@ -231,7 +240,6 @@ impl ExplorerController {
             let visible = AppState::prepare_visible(&items, filter, order);
             Some(UiEvent::DirectoryLoaded {
                 version,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 watch,
                 prepared: (visible, order, search_text),
                 items,
@@ -240,7 +248,7 @@ impl ExplorerController {
         })
     }
 
-    fn sort_order(&self) -> (SortColumn, bool) {
+    pub(crate) fn sort_order(&self) -> (SortColumn, bool) {
         let tab = self.state.active_tab();
         (tab.sort_column, tab.sort_ascending)
     }
