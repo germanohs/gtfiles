@@ -16,7 +16,6 @@ pub enum UiEvent {
         items: Vec<ExplorerItem>,
     },
     DirectoryLoaded {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         watch: Option<crate::app::directory::Watch>,
         prepared: (Vec<usize>, (SortColumn, bool), String),
         version: u64,

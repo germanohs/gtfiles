@@ -1,9 +1,19 @@
 //! Peças pequenas usadas por mais de uma tela.
 use kit_rune::prelude::*;
 use kit_rune::rune::Icon;
-use kit_rune::rune_kit::{ButtonVariant, IconButton, IconButtonVariant};
+use kit_rune::rune_kit::{ButtonVariant, Checkbox, CheckboxMetrics, IconButton, IconButtonVariant};
 
 use super::icons;
+
+/// Passa a altura do tema explicitamente para evitar uma leitura do campo
+/// opcional ausente na versão otimizada do Rune.
+pub(super) fn checkbox(k: &Kit, checked: bool) -> Checkbox {
+    let metrics = k
+        .metrics
+        .checkbox_metrics
+        .unwrap_or_else(|| CheckboxMetrics::kit(k));
+    Checkbox::new(checked).line_height(metrics.label_line_height)
+}
 
 /// Botão só com o ícone; o nome vira a dica e o que o leitor de tela fala.
 pub(super) fn tool(glyph: &'static Icon, name: &str) -> IconButton {

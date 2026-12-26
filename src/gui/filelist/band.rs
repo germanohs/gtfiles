@@ -12,7 +12,7 @@ const DRAG_START: f32 = 4.0;
 /// Faixa junto às bordas da lista em que o retângulo de seleção começa a rolar.
 const BAND_EDGE: f32 = 8.0;
 
-/// Retângulo de seleção (arrastar a partir de área vazia, como no Windows Explorer).
+/// Retângulo de seleção (arrastar a partir de área vazia).
 pub struct Band {
     /// Onde o arrasto começou: `x` na lista, `y` no conteúdo (independe da rolagem).
     origin: [f32; 2],

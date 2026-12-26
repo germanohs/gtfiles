@@ -1,6 +1,7 @@
 //! Testes da janela, sem abri-la: usam o mouse e o teclado como uma pessoa.
 mod acessibilidade;
 mod colunas;
+mod duplicar;
 mod foco;
 mod ponteiro;
 
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use kit_rune::rune::drag_out::DragOutStart;
-use kit_rune::rune::{DragOperations, DragOutcome, Env, Key, KeyEvent, Mods, Runtime};
+use kit_rune::rune::{DragOutcome, Env, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
 use crate::core::settings::ExplorerSettings;
@@ -154,15 +155,15 @@ pub(in crate::gui) fn drag_files(
     to: (f32, f32),
     mods: Mods,
 ) {
-    let both = DragOperations::COPY | DragOperations::MOVE;
     let out = begin_drag(rt, from);
+    let offered = out.item.operations();
     let paths = out.item.paths().to_vec();
     for _ in 0..2 {
-        rt.drag_files_with(paths.clone(), Some(to), mods, both);
+        rt.drag_files_with(paths.clone(), Some(to), mods, offered);
         rt.frame(1.0 / 60.0);
     }
     let chosen = rt.drop_feedback().and_then(|f| f.operation());
-    rt.drop_files_with(paths, Some(to), mods, both, chosen);
+    rt.drop_files_with(paths, Some(to), mods, offered, chosen);
     rt.drag_end_sink()
         .borrow_mut()
         .push((out.path, DragOutcome::Moved));
@@ -324,8 +325,12 @@ fn a_lista_anda_com_um_arrasto_na_borda() {
     let from = handle_of(&rt, "00.txt");
     let out = begin_drag(&mut rt, from);
     let paths = out.item.paths().to_vec();
-    let both = DragOperations::COPY | DragOperations::MOVE;
-    rt.drag_files_with(paths, Some((500.0, 560.0)), Mods::NONE, both);
+    rt.drag_files_with(
+        paths,
+        Some((500.0, 560.0)),
+        Mods::NONE,
+        out.item.operations(),
+    );
     let limit = Instant::now() + Duration::from_secs(5);
     while rt.state.list.offset < 60.0 {
         assert!(Instant::now() < limit, "a lista ficou parada");
@@ -438,6 +443,78 @@ fn endereco_e_abas_pelo_teclado() {
     settle(&mut rt);
     assert_eq!(rt.state.ctrl.state.tabs().len(), 1);
     assert_eq!(here(&rt), dir.0);
+}
+
+/// A primeira montagem não deve criar uma chave por arquivo fora da tela.
+/// A última linha fica em um bloco parcial e ainda precisa aparecer ao pressionar End.
+#[test]
+fn lista_grande_limita_chaves_e_mostra_a_ultima_linha() {
+    use crate::gui::filelist::KEY_COUNT;
+    let dir = Folder::new("janela-longa");
+    let mut rt = open(&dir.0, (1000.0, 600.0), true);
+    let base = crate::core::models::ExplorerItem::from_path(&dir.0).unwrap();
+    const N: usize = 50_003;
+    rt.update(|s, _| {
+        let st = &mut s.ctrl.state;
+        st.all_items = std::sync::Arc::new(
+            (0..N)
+                .map(|n| crate::core::models::ExplorerItem {
+                    name: format!("{n:05}.txt"),
+                    full_path: dir.0.join(format!("{n:05}.txt")),
+                    is_directory: false,
+                    ..base.clone()
+                })
+                .collect(),
+        );
+        st.visible = std::sync::Arc::new((0..N).collect());
+    });
+    KEY_COUNT.with(|n| n.set(0));
+    settle(&mut rt);
+    let count = KEY_COUNT.with(|n| n.get());
+    assert!(count < 2000, "{count} chaves de itens na montagem inicial");
+    let visible = |rt: &Runtime<GtApp>, name: &str| {
+        rt.elements().iter().any(|el| {
+            !el.exiting
+                && el.role == "option"
+                && el.rect[1] >= 0.0
+                && el.rect[1] + el.rect[3] <= 600.0
+                && el
+                    .accessible_name
+                    .as_deref()
+                    .is_some_and(|label| label.starts_with(name))
+        })
+    };
+    assert!(visible(&rt, "00000.txt"));
+    press(&mut rt, Key::End, Mods::NONE);
+    settle(&mut rt);
+    assert!(visible(&rt, "50002.txt"));
+    assert_eq!(rt.state.cursor_row, Some(N - 1));
+    press(&mut rt, Key::Home, Mods::NONE);
+    settle(&mut rt);
+    assert!(visible(&rt, "00000.txt"));
+    assert_eq!(rt.state.cursor_row, Some(0));
+
+    // A quantidade de blocos não muda. O conteúdo e a posição do item mudam.
+    rt.click("header/name");
+    let limit = Instant::now() + Duration::from_secs(10);
+    while rt.state.list.sorting.is_some() {
+        assert!(Instant::now() < limit, "a ordenação não terminou");
+        std::thread::sleep(Duration::from_millis(2));
+        rt.frame(1.0 / 60.0);
+    }
+    rest(&mut rt);
+    assert!(visible(&rt, "50002.txt"));
+    assert!(!visible(&rt, "00000.txt"));
+    assert_eq!(chosen(&rt), ["00000.txt"]);
+    assert_eq!(rt.state.cursor_row, Some(N - 1));
+    press(&mut rt, Key::Function(2), Mods::NONE);
+    settle(&mut rt);
+    assert_eq!(rt.state.rename, Some(0));
+    assert!(rt.find("rename").is_some());
+    press(&mut rt, Key::Escape, Mods::NONE);
+    settle(&mut rt);
+    assert!(rt.state.rename.is_none());
+    assert!(visible(&rt, "00000.txt"));
 }
 
 /// Medição, não teste: `cargo test --release lista_enorme -- --ignored --nocapture`.

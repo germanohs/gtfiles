@@ -1,5 +1,4 @@
-//! Interface gráfica do GT Files em Rune, com o kit de `vendor/kit-rune` (Linux em Wayland e
-//! Windows).
+//! Interface gráfica do GT Files em Rune para Linux com Wayland.
 
 macro_rules! shortcut {
     ($keys:literal) => {
@@ -29,12 +28,13 @@ mod pages;
 mod properties;
 mod share;
 mod sidebar;
+mod sorting;
 mod typeahead;
 mod undo;
 
 pub use self::app::GtApp;
 use kit_rune::prelude::*;
-use kit_rune::rune::{App, WindowPlacement};
+use kit_rune::rune::{App, WheelCurve, WindowPlacement};
 
 use crate::build_info;
 use crate::core::settings::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
@@ -58,12 +58,13 @@ pub(crate) fn window(app: GtApp) -> App<GtApp> {
         ..spec("GT Files")
     };
     let window = app_from(spec, desktop::APP_ID, app)
+        // A roda começa a mover a lista já nos primeiros quadros, sem mudar o alcance do passo.
+        .wheel_curve(WheelCurve::CubicBezier(0.2, 0.3, 0.5, 1.0))
         .on_placement(GtApp::on_placement)
         .on_close_request(GtApp::on_close_request)
         .on_quit(GtApp::on_quit);
     match position {
-        // Vai sem o tamanho, que aqui o Windows leria em pixels: vale o de `spec`, em pontos. No
-        // Wayland quem escolhe a posição é o sistema.
+        // O compositor Wayland decide a posição final. O tamanho em pontos já está em `spec`.
         Some(position) => window.window_placement(WindowPlacement {
             position,
             maximized,
@@ -75,10 +76,11 @@ pub(crate) fn window(app: GtApp) -> App<GtApp> {
 
 /// Ponto de entrada da interface.
 pub fn run() -> Result<(), String> {
-    desktop::install_desktop_integration();
-    // O recurso 1 é o ícone que o `build.rs` põe no executável.
-    #[cfg(windows)]
-    kit_rune::rune::set_app_icon_resource(1);
+    // Uma compilação de teste ao lado da versão instalada pode preservar
+    // o atalho desta no menu do sistema.
+    if option_env!("GT_NO_DESKTOP_INTEGRATION") != Some("1") {
+        desktop::install_desktop_integration();
+    }
     let settings = crate::app::settings_store::load_with_path();
     let state = crate::app::state::AppState::with_settings(settings);
     window(GtApp::from_state(state)).try_run()
@@ -115,7 +117,7 @@ mod tests {
             let place = window.placement.initial_placement.unwrap();
             assert_eq!(place.position, (40, -30));
             assert_eq!(place.maximized, maximized);
-            // Com um tamanho aqui, o Windows o leria em pixels e a janela encolheria.
+            assert!(!window.placement.centered);
             assert_eq!(place.content_size, (0, 0));
             assert_eq!(window.spec.size, (1000.0, 650.0));
         }
@@ -125,5 +127,6 @@ mod tests {
                 .initial_placement
                 .is_none()
         );
+        assert!(!test_window(saved(false, None)).placement.centered);
     }
 }

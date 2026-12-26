@@ -393,8 +393,7 @@ pub(crate) fn validate_literal(text: &str) -> Result<(), SearchQueryError> {
 
 fn compile_regex(pattern: &str, match_case: bool, field: &str) -> Result<Regex, SearchQueryError> {
     // Rust's regex crate guarantees O(n) linear-time matching — immune to ReDoS/catastrophic backtracking.
-    // `^` e `$` valem por linha, como na prévia (linha a linha) e no grep; `crlf` cobre arquivos do
-    // Windows. Nome com quebra de linha é raro; nele `^` e `$` também valem por linha.
+    // `^` e `$` valem por linha, inclusive com a terminação CRLF.
     RegexBuilder::new(pattern)
         .case_insensitive(!match_case)
         .multi_line(true)

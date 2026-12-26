@@ -184,7 +184,7 @@ fn export_brings_the_lines_or_only_the_list() {
 #[test]
 fn same_names_keep_one_order_whatever_was_found_first() {
     let paths = ["/x/a/mod.rs", "/x/a-b/mod.rs", "/x/B/mod.rs"].map(std::path::PathBuf::from);
-    let meta = fs::symlink_metadata(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let meta = fs::symlink_metadata(std::env::current_exe().unwrap()).unwrap();
     let mut items = paths.map(|path| ExplorerItem {
         is_directory: false,
         ..ExplorerItem::from_metadata(path, "mod.rs".into(), &meta)

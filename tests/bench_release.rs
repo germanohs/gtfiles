@@ -78,9 +78,7 @@ fn release_comparison() {
             assert!(!files.is_empty());
             files
         });
-    #[cfg(target_os = "linux")]
     let flush = env::var_os("GT_BENCH_FLUSH");
-    #[cfg(target_os = "linux")]
     if mode == "copy" && flush.as_deref() == Some(std::ffi::OsStr::new("parallel")) {
         println!("COPY_SYNC_WORKERS {}", rayon::current_num_threads());
     }
@@ -119,7 +117,6 @@ fn release_comparison() {
         } else {
             tmp.path().join(root.file_name().unwrap())
         };
-        #[cfg(target_os = "linux")]
         if let Some(flush) = flush {
             let list_start = Instant::now();
             let paths = files_under(&dest);
@@ -185,7 +182,6 @@ fn release_comparison() {
 
 /// GT_BENCH_SRC must contain one dense file of at least 256 MiB on another
 /// local filesystem. GT_BENCH_WORK must be an existing Btrfs directory.
-#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires two local filesystems and a large input"]
 fn large_btrfs_interruption_preserves_both_paths() {
@@ -259,7 +255,6 @@ fn large_btrfs_interruption_preserves_both_paths() {
 }
 
 /// A failed file in a parallel selection must never appear in the undo list.
-#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a flat folder of large files and a separate Btrfs destination"]
 fn large_btrfs_batch_only_commits_completed_files() {

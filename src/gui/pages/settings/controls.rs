@@ -1,6 +1,6 @@
 //! Os controles da página, cada um ligado a uma preferência e gravado na hora.
 use kit_rune::prelude::*;
-use kit_rune::rune_kit::{Checkbox, Select, SelectOption, Switch};
+use kit_rune::rune_kit::{Select, SelectOption, Switch};
 
 use crate::core::settings::ExplorerSettings;
 use crate::gui::app::GtApp;
@@ -119,7 +119,7 @@ pub(super) fn check(
     on: bool,
     flip: impl Fn(&mut GtApp) + 'static,
 ) -> El {
-    Checkbox::new(on)
+    crate::gui::controls::checkbox(k, on)
         .label(label)
         .wrap()
         .on_toggle(flip)

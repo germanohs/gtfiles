@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 2.0.0** on Windows and Linux (Wayland). For Apple Silicon and Intel, see the [macOS guide](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md#english).
+This manual covers **GT Files 2.0.0** on Linux with Wayland.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -28,7 +28,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [2.0.0 package](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0). On Windows, open `GTFiles.exe`. On Linux, run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [2.0.0 package](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 To build from source on Linux, install stable Rust, Clang and LLD. Run these commands in the source directory.
 
@@ -36,6 +36,8 @@ To build from source on Linux, install stable Rust, Clang and LLD. Run these com
 GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
+
+To try a local build and keep your existing application shortcut, use `GT_NO_BUMP=1 GT_NO_DESKTOP_INTEGRATION=1 cargo build --release --locked` in the development source tree.
 
 On Linux, the first run registers its own icon and a shortcut in the application menu. To install every icon size by hand:
 
@@ -111,9 +113,11 @@ If a folder no longer exists (it was deleted or the drive was removed), the prog
 
 The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way around.
 
+**Duplicate in place.** Right-click a file, folder or selection and choose **Duplicate**. A copy of `report.txt` is named `report (2).txt`. If that name is taken, GT Files tries `(3)` and so on. The command leaves the clipboard unchanged and includes empty subfolders. In the folder tree and search results, each copy stays beside its original. In Explorer, press `Ctrl+Z` and confirm to remove the copies created by the batch.
+
 **Choosing the destination.** In the context menu, **Copy to…** and **Move to…** open a folder picker.
 
-**Send to another application.** Drag selected files by their names or icons across the window edge. In search results, drag the file's row. On Linux, the destination receives the selection as a copy through Wayland. On Windows, the destination negotiates the action with the system. Use `Ctrl+Shift+C` to copy paths as text.
+**Send to another application.** Drag selected files by their names or icons across the window edge. In search results, drag the file's row. The destination receives the selection as a copy through Wayland. Use `Ctrl+Shift+C` to copy paths as text.
 
 **Dragging.** Drag the selected items to a folder in the list, in the left pane or in the address bar. Within the same disk the drag moves; between different disks it copies. `Ctrl` forces a copy, `Shift` forces a move and `Esc` cancels. In Explorer, files dropped from another program are copied to the current folder.
 
@@ -127,7 +131,7 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 
 **When moving between disks**, the source is only deleted after everything has been copied without errors.
 
-**As administrator.** On Linux, Polkit asks for permission to copy, move, paste or delete items in protected folders. On Windows, User Account Control (UAC) can authorize copies and deletions.
+**As administrator.** Polkit asks for permission to copy, move, paste or delete items in protected folders.
 
 ## 6. Create, rename and delete
 
@@ -151,7 +155,7 @@ Undo acts only on the items of that operation. Deletions cannot be undone.
 
 ## 8. Quick search and advanced search
 
-**Quick search.** `Ctrl+F` goes to the search box. It filters the current folder by name as you type. With **Also search in subfolders** turned on, the search walks the subfolders in parallel. `Esc` cancels a search in progress.
+**Quick search.** `Ctrl+F` goes to the search box. It filters the current folder by name as you type. With **Also search in subfolders** turned on, the search walks the subfolders in parallel. The **Location** column identifies the folder for each match, even in narrow windows. `Esc` cancels a search in progress.
 
 **Advanced search.** `Ctrl+Shift+F` or the Search page. Press `Enter` in any criteria field to search.
 
@@ -170,6 +174,8 @@ In the results, the context menu of each row opens the file, opens its folder wi
 **Saving the listing of a folder.** In the context menu, **Save list of folders and files…** writes to a text file everything that exists in the folder and its subfolders.
 
 ### Optional local index on Linux
+
+By default, search reads files directly. When you enable indexing, GT Files stores the index in its own binary files.
 
 In **Advanced search**, enable **Local index (literal text)** for repeated searches in source trees. Building the index can slow down the first search. Each subsequent search checks file metadata and reads candidate files to verify matches. Keep the UTF-8 option with Windows-1252 fallback for legacy ABL sources.
 
@@ -190,11 +196,22 @@ The **Operations** page shows progress, file and byte counts, speed, files per s
 | Delete: scanners | threads that take the inventory | 32 |
 | Delete: workers | files deleted at the same time | 8 |
 
-There are three presets:
+Under **Presets**, the highlighted button matches the four current limits. If you change a value manually and no preset matches, none of the buttons is highlighted.
 
-- **Default**: 32 scanners and 8 workers.
-- **HD/USB**: few threads, for mechanical disks and USB sticks, where too much concurrency gets in the way.
-- **NVMe max**: scanners and workers at the limit of the processor.
+- **Default** uses 32 scanners and 8 workers for copying and deleting.
+- **HD/USB** uses 4 scanners, 2 copy workers and 4 delete workers for mechanical drives and USB sticks.
+- **Maquina DEV** reduces concurrency when you run a build while copying or deleting files.
+- **NVMe max** sets the limits according to the processor's logical thread count.
+
+### Maquina DEV
+
+This preset is available in development builds after the 2.0.0 package. In wide windows, the status bar shows the preset matching all four limits or **Custom**.
+
+Open **Settings → Performance → Presets** and click **Maquina DEV**. GT Files calculates the limits when you click the button. For both copying and deleting, it uses half the logical threads for scanning and a quarter for processing, up to 8 scanners and 4 workers. It rounds to an available value with a minimum of 1. A machine with 8 threads gets 4 scanners and 2 workers. With 16 or more logical threads, as on a Core i9-14900HX, the limits are 8 and 4.
+
+GT Files saves all four values for future operations. The search settings, write mode and progress interval stay the same. The preset may save CPU time while taking longer to finish a copy. Click **Default** to restore the original limits.
+
+### Write mode
 
 On Linux, **Write mode** applies to new copies and to the copy stage of moves between drives.
 
@@ -222,6 +239,8 @@ The file [benchmark/README.md](benchmark/README.md) has measured copy and delete
 **This computer.** The group lists the disks, the partitions and the USB drives, mounted or not. Click an unmounted drive to mount it. The context menu offers **Open**, **Open in new tab**, **Unmount**, **Safely eject** and **Properties**. Encrypted volumes (LUKS) ask for the password, which goes straight to `udisks` and is never written to disk. The button of the group refreshes the list.
 
 **Network.** The group shows the computers found on the local network and the saved shortcuts. **Connect to server…** opens the connection form for SMB, SFTP, NFS, FTP and WebDAV, with server, folder, user, domain and port. Network shortcuts are remembered, but passwords are not stored.
+
+**SMB, WebDAV and FTP copies on KDE.** Some servers do not support Linux timestamps or permissions. With KIO-FUSE, a copy may use the server's timestamp and allow access only to its owner. GT Files checks the size and permissions reported by the mount before publishing the file. If a cross-volume move cannot preserve the metadata, the original stays in place.
 
 **Sharing a folder.** In the **Properties** of a folder, the **Share** tab publishes the folder on the local network through Samba: share name, guest access and per-user permission. **Show Samba status** checks whether the service is installed and running, and **View addresses** shows the addresses by which other computers reach the folder.
 
@@ -251,7 +270,7 @@ Every option takes effect immediately, with no Save button.
 |---|---|
 | Appearance | light, dark or system theme; accent color; language (Portuguese, English or the system's); row height of the list |
 | Details pane | show or hide the pane on the right |
-| Updates (Windows and Linux) | check GitHub for a newer version on startup; when one exists, the status bar links to its download page |
+| Updates (Linux x86-64) | check GitHub for a newer version on startup; when one exists, the status bar links to its download page |
 | File list columns | show or hide Date modified, Type and Size; order and width change in the list itself |
 | Window | remember size and position |
 | Performance (I/O threads) | copy and delete scanners and workers, presets, write mode on Linux and progress update interval |
@@ -260,7 +279,7 @@ Every option takes effect immediately, with no Save button.
 | Folder menu: terminal | which commands appear in the context menu |
 | Configuration file | where the preferences are stored |
 
-About the window position: on Windows the program stores the size and the position. On Linux it stores only the size, because on Wayland applications cannot choose their own position. On KDE Plasma, the **Create rule** button creates a KWin window rule that remembers the position.
+GT Files remembers the window size. On Wayland, the compositor determines window placement. On KDE Plasma, **Create rule** lets KWin restore the position.
 
 ## 15. Keyboard shortcuts
 
@@ -305,4 +324,3 @@ Warning: `cargo clean` deletes the `target/` folder and, with it, any `GTFiles.c
 - In Explorer, files dragged from another program land in the current folder, even when dropped on a subfolder.
 - On Linux, the program needs a Wayland session; it does not open on X11.
 - On Wayland, remembering the window position depends on a KDE rule.
-- On Windows there is no Share tab (Samba sharing), and the optional programs that exist only on Linux are not used.

@@ -1,7 +1,6 @@
 //! Resultado das cópias: conteúdo, conflitos de nome, permissões e destinos recusados.
 use sha2::{Digest, Sha256};
 use std::fs;
-#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -176,7 +175,6 @@ fn link_in_the_destination_path_is_refused() {
 }
 
 /// Pasta só do dono (0700) continua só do dono na cópia.
-#[cfg(unix)]
 #[test]
 fn copied_private_folder_keeps_owner_only_mode() {
     let tmp = TempDir::new().unwrap();
@@ -187,7 +185,7 @@ fn copied_private_folder_keeps_owner_only_mode() {
     let dst = tmp.path().join("destino");
     fs::create_dir(&dst).unwrap();
     // No Linux a pasta nova herda o setgid da mãe (pasta de grupo), e ele fica.
-    let setgid = if cfg!(target_os = "linux") { 0o2000 } else { 0 };
+    let setgid = 0o2000;
     fs::set_permissions(&dst, fs::Permissions::from_mode(0o755 | setgid)).unwrap();
     let res = copy(std::slice::from_ref(&src), &dst, CopyConflictMode::Rename);
     assert!(res.errors.is_empty(), "{:?}", res.errors);
@@ -260,35 +258,6 @@ fn empty_paths_never_select_the_working_directory() {
     }
     assert!(SevenZipIntegration::suggest_archive_path(&paths, CompressionFormat::Zip).is_err());
     assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_preserves_application_bundles_and_volume_roots() {
-    use gt_files::core::paths::is_filesystem_root;
-    for path in ["/", "/Volumes", "/Volumes/Backup", "/volumes/Externo/./"] {
-        assert!(is_filesystem_root(Path::new(path)));
-    }
-    let tmp = TempDir::new().unwrap();
-    let src = tmp.path().join("testes");
-    let dst = tmp.path().join("saida");
-    let app = src.join("Editor.app");
-    let contents = app.join("Contents");
-    fs::create_dir_all(&contents).unwrap();
-    fs::create_dir_all(&dst).unwrap();
-    fs::write(contents.join("Info.plist"), "aplicativo").unwrap();
-    fs::write(contents.join("dados"), "preservar").unwrap();
-    symlink("dados", contents.join("atalho")).unwrap();
-    let copy = copy(std::slice::from_ref(&src), &dst, CopyConflictMode::Rename);
-    assert!(!copy.errors.is_empty());
-    assert!(!dst.join("testes/Editor.app").exists());
-    let delete = delete(std::slice::from_ref(&app));
-    assert!(!delete.errors.is_empty());
-    assert_eq!(
-        fs::read_to_string(contents.join("atalho")).unwrap(),
-        "preservar"
-    );
-    assert!(contents.join("Info.plist").is_file());
 }
 
 #[test]

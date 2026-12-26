@@ -2,7 +2,6 @@
 use std::path::PathBuf;
 
 use kit_rune::prelude::*;
-use kit_rune::rune_kit::Checkbox;
 
 use super::{Modal, dismiss, footer};
 use crate::app::archive::{ArchiveAction, CompressionFormat, CompressionOptions};
@@ -204,7 +203,7 @@ fn password_fields(k: &Kit, form: &Compress) -> El {
         .build(k)
         .key("compress-password");
     let encrypt = (form.format == CompressionFormat::SevenZ).then(|| {
-        Checkbox::new(form.encrypt_headers)
+        crate::gui::controls::checkbox(k, form.encrypt_headers)
             .label(t!("Criptografar nomes dos arquivos", "Encrypt file names"))
             .disabled(form.password.text.is_empty())
             .on_toggle(|s: &mut GtApp| {

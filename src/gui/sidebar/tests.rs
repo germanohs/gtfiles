@@ -50,6 +50,9 @@ fn panel(name: &str) -> (Folder, Runtime<GtApp>) {
     std::fs::create_dir_all(dir.0.join("sub/neta")).unwrap();
     std::fs::create_dir(dir.0.join("vazia")).unwrap();
     let mut rt = open(&dir.0, (1000.0, 700.0), true);
+    // A pasta temporária pode estar em um diretório oculto.
+    rt.update(|s, _| s.set_show_hidden(true));
+    settle_panel(&mut rt);
     rt.click("arvore-action");
     settle_panel(&mut rt);
     let row = node(&dir.0);
@@ -254,14 +257,52 @@ fn fill(app: &mut GtApp, dir: &Path) {
     st.settings.network_bookmarks = vec![server("NAS", "nas"), server("Trabalho", "srv")];
 }
 
-/// Os itens do menu que o botão direito abre na linha `key`.
-fn menu_of(rt: &mut Runtime<GtApp>, key: &str) -> Vec<String> {
+fn open_menu(rt: &mut Runtime<GtApp>, key: &str) {
     let (x, y) = show(rt, key);
     rt.pointer_move(x, y);
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     rt.settle_all();
     rt.frame(FRAME);
+}
+
+#[test]
+fn duplicar_pasta_na_arvore_atualiza_o_pai_sem_navegar() {
+    let (dir, mut rt) = panel("arvore-duplicar");
+    let parent = dir.0.join("sub");
+    let source = parent.join("neta");
+    std::fs::write(source.join("main.rs"), b"arquivo").unwrap();
+    rt.click(&format!("{}/caret", node(&parent)));
+    settle_panel(&mut rt);
+    open_menu(&mut rt, &node(&source));
+    rt.click_by_role("menuitem", t!("Duplicar", "Duplicate"));
+    settle(&mut rt);
+    settle_panel(&mut rt);
+    let created = parent.join("neta (2)");
+    assert_eq!(here(&rt), dir.0);
+    assert_eq!(std::fs::read(created.join("main.rs")).unwrap(), b"arquivo");
+    assert!(
+        rt.state.sidebar.tree.children[&parent]
+            .iter()
+            .any(|(_, p)| *p == created)
+    );
+    rt.update(|s, _| s.undo_last());
+    rt.settle_all();
+    rt.frame(FRAME);
+    rt.click("confirm");
+    settle(&mut rt);
+    settle_panel(&mut rt);
+    assert!(source.join("main.rs").exists() && !created.exists());
+    assert!(
+        rt.state.sidebar.tree.children[&parent]
+            .iter()
+            .all(|(_, p)| *p != created)
+    );
+}
+
+/// Os itens do menu que o botão direito abre na linha `key`.
+fn menu_of(rt: &mut Runtime<GtApp>, key: &str) -> Vec<String> {
+    open_menu(rt, key);
     let items = rt.elements().into_iter();
     let labels = items
         .filter(|e| e.role == "menuitem")
@@ -285,6 +326,7 @@ fn cada_tipo_de_linha_tem_o_seu_menu() {
         [
             t!("Recortar", "Cut"),
             t!("Copiar", "Copy"),
+            t!("Duplicar", "Duplicate"),
             t!("Colar dentro", "Paste inside"),
             t!("Abrir em nova aba", "Open in new tab"),
             t!("Abrir no terminal", "Open in terminal"),
@@ -399,6 +441,39 @@ fn o_leitor_de_tela_distingue_o_atalho_de_uma_pasta_com_o_mesmo_nome() {
 }
 
 #[test]
+fn pastas_profundas_mantem_o_nome_e_a_seta_em_areas_distintas() {
+    let dir = Folder::new("lateral-profunda");
+    let mut rt = open(&dir.0, (1000.0, 1100.0), true);
+    settle_panel(&mut rt);
+    let mut parent = home_dir();
+    rt.update(|s, _| {
+        s.sidebar.tree.expanded.clear();
+        s.sidebar.tree.children.clear();
+        // Projetos aninhados com nomes repetidos em níveis diferentes.
+        for depth in 1..=14 {
+            let child = parent.join("src");
+            s.sidebar.tree.expanded.insert(parent.clone());
+            s.sidebar.tree.pending.insert(depth, parent.clone());
+            s.on_tree_children(depth, vec![("src".to_owned(), child.clone())]);
+            parent = child;
+        }
+    });
+    rt.frame(FRAME);
+    let row = node(&parent);
+    let (center, _) = show(&mut rt, &row);
+    let (caret, _) = rt.find(&format!("{row}/caret")).unwrap();
+    assert!(caret + 10.0 < center, "seta {caret}, centro {center}");
+    let names: std::collections::HashSet<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("/tree/") && !e.exiting)
+        .filter_map(|e| e.accessible_name)
+        .filter(|name| name.starts_with("src"))
+        .collect();
+    assert_eq!(names.len(), 14);
+}
+
+#[test]
 fn o_painel_passa_na_auditoria_de_acessibilidade() {
     let mut problems = Vec::new();
     for dark in [true, false] {
@@ -482,4 +557,86 @@ fn clique_duplo_na_unidade_criptografada_pede_a_senha() {
         rt.frame(FRAME);
     }
     assert!(matches!(rt.state.modal, Some(Modal::LuksPassword { .. })));
+}
+
+#[test]
+fn o_leitor_de_tela_distingue_pastas_iguais_em_projetos_diferentes() {
+    let dir = Folder::new("lateral-dois-projetos");
+    let mut rt = open(&dir.0, (1100.0, 900.0), true);
+    let home = home_dir();
+    let projects = [home.join("editor"), home.join("terminal")];
+    rt.update(|s, _| {
+        let tree = &mut s.sidebar.tree;
+        tree.pending.clear();
+        tree.expanded.clear();
+        tree.expanded.insert(home.clone());
+        tree.expanded.extend(projects.iter().cloned());
+        let files = projects
+            .iter()
+            .map(|p| {
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    p.clone(),
+                )
+            })
+            .collect();
+        tree.pending.insert(0, home.clone());
+        s.on_tree_children(0, files);
+        for p in &projects {
+            s.sidebar.tree.pending.insert(0, p.clone());
+            s.on_tree_children(0, vec![("src".into(), p.join("src"))]);
+        }
+    });
+    rt.frame(FRAME);
+    let label = |path: &Path| {
+        let key = folder_key(false, path);
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(&key))
+            .and_then(|e| e.accessible_name)
+            .unwrap()
+    };
+    assert_eq!(label(&projects[0]), "editor");
+    for p in projects {
+        let src = p.join("src");
+        let name = label(&src);
+        assert!(
+            name.starts_with("src") && name.contains(p.file_name().unwrap().to_str().unwrap()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_seta_nao_ocupa_o_centro_da_linha_em_pastas_profundas() {
+    let dir = Folder::new("lateral-24-niveis");
+    let mut rt = open(&dir.0, (1100.0, 850.0), true);
+    let mut last = home_dir();
+    rt.update(|s, _| {
+        s.sidebar.tree.pending.clear();
+        s.sidebar.tree.expanded.clear();
+        for depth in 1..=24 {
+            let name = format!("nivel-{depth:02}");
+            let child = last.join(&name);
+            s.sidebar.tree.expanded.insert(last.clone());
+            s.sidebar.tree.pending.insert(0, last.clone());
+            s.on_tree_children(0, vec![(name, child.clone())]);
+            last = child;
+        }
+    });
+    rt.frame(FRAME);
+    for path in last.ancestors().take(24) {
+        let key = node(path);
+        let (x, _) = show(&mut rt, &key);
+        let (caret, _) = rt.find(&format!("{key}/caret")).unwrap();
+        assert!(caret + 10.0 < x, "seta em {caret}, centro em {x}, {path:?}");
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting && e.text.as_deref() == path.file_name().and_then(|name| name.to_str())
+            })
+            .unwrap();
+        assert!(label.rect[2] > 36.0, "nome sem espaço em {path:?}");
+    }
 }

@@ -210,13 +210,19 @@ impl GtApp {
         let st = &self.ctrl.state;
         let mut shown = Vec::new();
         if st.is_loading || st.is_searching {
-            shown.push(Spinner::new().size(16.0).color(k.c.text_accent).build(k));
+            shown.push(
+                Spinner::new()
+                    .size(16.0)
+                    .color(k.c.text_accent)
+                    .build(k)
+                    .key("search-spinner"),
+            );
         }
         if st.is_searching {
             shown.push(
                 Button::new(t!("Parar", "Stop"))
                     .icon(&icon::STOP)
-                    .on_press(|s: &mut GtApp| s.ctrl.cancel_search())
+                    .on_press(|s: &mut GtApp| s.cancel_search_input())
                     .build(k)
                     .key("stop-search"),
             );

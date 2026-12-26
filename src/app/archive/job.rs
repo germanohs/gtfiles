@@ -28,7 +28,6 @@ impl SevenZipJob {
         F: FnMut(u8),
     {
         let mut cmd = Command::new(&self.executable);
-        crate::platform::tools::configure_background_command(&mut cmd);
         cmd.current_dir(&self.working_directory)
             .args(&self.args)
             .stdin(Stdio::null())

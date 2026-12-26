@@ -1,6 +1,7 @@
 //! Grupo Desempenho: threads de cópia e exclusão, modo de gravação e medição.
 use kit_rune::prelude::*;
 use kit_rune::rune::Icon;
+use kit_rune::rune_kit::ControlSize;
 
 use super::controls::{Pref, segments};
 use crate::core::settings::{ExplorerSettings, PARALLEL_OPTIONS};
@@ -16,25 +17,92 @@ fn nearest_option(v: usize) -> usize {
         .unwrap_or(&8)
 }
 
-/// Cópia e exclusão, cada uma com (scanners, workers).
-fn set_threads(p: &mut ExplorerSettings, copy: (usize, usize), delete: (usize, usize)) {
-    (p.copy_scanners, p.copy_workers) = copy;
-    (p.delete_scanners, p.delete_workers) = delete;
+/// Limites de inventário e execução para cada operação.
+struct Preset {
+    key: &'static str,
+    label: &'static str,
+    glyph: Option<&'static Icon>,
+    copy: (usize, usize),
+    delete: (usize, usize),
+}
+
+impl Preset {
+    fn matches(&self, p: &ExplorerSettings) -> bool {
+        self.copy == (p.copy_scanners, p.copy_workers)
+            && self.delete == (p.delete_scanners, p.delete_workers)
+    }
+
+    fn apply(&self, p: &mut ExplorerSettings) {
+        (p.copy_scanners, p.copy_workers) = self.copy;
+        (p.delete_scanners, p.delete_workers) = self.delete;
+    }
+}
+
+/// Projetos com muitos arquivos pequenos dividem a máquina com a IDE e o compilador.
+fn dev_limits(threads: usize) -> (usize, usize) {
+    (
+        nearest_option((threads / 2).clamp(1, 8)),
+        nearest_option((threads / 4).clamp(1, 4)),
+    )
+}
+
+fn profiles(threads: usize) -> [Preset; 4] {
+    let dev = dev_limits(threads);
+    let max = (
+        nearest_option((threads * 2).min(64)),
+        nearest_option(threads.min(64)),
+    );
+    [
+        Preset {
+            key: "preset-default",
+            label: t!("Padrão", "Default"),
+            glyph: None,
+            copy: (32, 8),
+            delete: (32, 8),
+        },
+        Preset {
+            key: "preset-slow",
+            label: "HD/USB",
+            glyph: Some(&icon::HARD_DRIVES),
+            copy: (4, 2),
+            delete: (4, 4),
+        },
+        Preset {
+            key: "preset-dev",
+            label: "Maquina DEV",
+            glyph: None,
+            copy: dev,
+            delete: dev,
+        },
+        Preset {
+            key: "preset-max",
+            label: t!("NVMe máximo", "NVMe max"),
+            glyph: Some(&icons::ROCKET_LAUNCH),
+            copy: max,
+            delete: max,
+        },
+    ]
 }
 
 impl GtApp {
+    /// Depois de editar os limites ou reabrir o programa, o nome reflete os quatro valores reais.
+    pub(in crate::gui) fn active_preset(&self) -> Option<&'static str> {
+        profiles(self.threads)
+            .into_iter()
+            .find(|profile| profile.matches(&self.ctrl.state.settings))
+            .map(|profile| profile.label)
+    }
+
     pub(super) fn performance(&self, k: &Kit, layer: &mut Vec<El>) -> El {
-        let mut group = card(
+        let group = card(
             k,
             t!("Desempenho (threads de E/S)", "Performance (I/O threads)"),
             "",
         )
         .gap(16.0)
         .children(self.thread_limits(k, layer))
-        .child(self.presets(k));
-        if cfg!(target_os = "linux") {
-            group = group.child(self.write_mode(k, layer));
-        }
+        .child(self.presets(k))
+        .child(self.write_mode(k, layer));
         let name = t!("Atualização do progresso", "Progress update");
         let refresh = segments(
             k,
@@ -104,48 +172,45 @@ impl GtApp {
 
     fn presets(&self, k: &Kit) -> El {
         let threads = self.threads;
-        let max = (
-            nearest_option((threads * 2).min(64)),
-            nearest_option(threads.min(64)),
-        );
-        let preset =
-            |key: &'static str, glyph: Option<&'static Icon>, label: &str, copy, delete| {
-                let button = Button::new(label);
-                match glyph {
-                    Some(glyph) => button.icon(glyph),
-                    None => button,
-                }
-                .on_press(move |s: &mut GtApp| s.set_pref(|p| set_threads(p, copy, delete)))
-                .build(k)
-                .key(key)
+        let preset = |profile: Preset| {
+            let active = profile.matches(&self.ctrl.state.settings);
+            let key = profile.key;
+            let button = if active {
+                primary(k, profile.label)
+            } else {
+                Button::new(profile.label)
             };
+            match profile.glyph {
+                Some(glyph) => button.icon(glyph),
+                None => button,
+            }
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut GtApp| s.set_pref(|p| profile.apply(p)))
+            .build(k)
+            .a11y_selected(active)
+            .key(key)
+        };
         let buttons = row()
+            .w_full()
+            .min_w(0.0)
             .gaps(8.0, 8.0)
             .flex_wrap()
-            .child(preset(
-                "preset-default",
-                None,
-                t!("Padrão", "Default"),
-                (32, 8),
-                (32, 8),
-            ))
-            .child(preset(
-                "preset-slow",
-                Some(&icon::HARD_DRIVES),
-                "HD/USB",
-                (4, 2),
-                (4, 4),
-            ))
-            .child(preset(
-                "preset-max",
-                Some(&icons::ROCKET_LAUNCH),
-                t!("NVMe máximo", "NVMe max"),
-                max,
-                max,
-            ));
+            .children(profiles(threads).map(preset));
+        let (scanners, workers) = dev_limits(threads);
+        let thread_unit = if threads == 1 {
+            t!("thread lógica", "logical thread")
+        } else {
+            t!("threads lógicas", "logical threads")
+        };
+        let scan_unit = if scanners == 1 { "scanner" } else { "scanners" };
+        let worker_unit = if workers == 1 { "worker" } else { "workers" };
         let hint = tf!(
-            "{threads} threads lógicas detectadas. Em btrfs o motor limita sozinho os workers.",
-            "{threads} logical threads detected. On btrfs the engine limits the workers by itself."
+            "Maquina DEV limita o paralelismo para dar espaço à compilação. Com {threads} {thread_unit}, usa até {scanners} {scan_unit} e {workers} {worker_unit}.",
+            "Maquina DEV limits concurrency to leave room for builds. With {threads} {thread_unit}, it uses up to {scanners} {scan_unit} and {workers} {worker_unit}."
+        );
+        let hint = tf!(
+            "{hint} No Btrfs, o limite pode ser menor.",
+            "{hint} Btrfs limits may be lower."
         );
         setting(k, t!("Perfis prontos", "Presets"), &hint, buttons)
     }

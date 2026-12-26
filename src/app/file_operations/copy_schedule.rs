@@ -2,27 +2,21 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::PlannedFile;
 
 // Trabalho aproximado para abrir, criar e finalizar um arquivo, inclusive se vazio.
 const PER_FILE: u64 = 32 << 10;
-#[cfg(target_os = "linux")]
 const SMALL_BATCH: usize = 16;
 
 pub(super) struct CopySchedule<'a> {
     pub files: Vec<&'a PlannedFile>,
     pub workers: usize,
     pub batch: usize,
-    #[cfg(target_os = "linux")]
     pub prefer_performance: bool,
-    #[cfg(target_os = "linux")]
     prefetch_distance: usize,
-    #[cfg(target_os = "linux")]
     read_ahead: AtomicBool,
-    #[cfg(target_os = "linux")]
     next_hint: AtomicUsize,
 }
 
@@ -39,13 +33,9 @@ impl<'a> CopySchedule<'a> {
             files: files.iter().collect(),
             workers: workers.max(1).min(files.len()),
             batch: 1,
-            #[cfg(target_os = "linux")]
             prefer_performance: local_btrfs && files.len() >= 4096,
-            #[cfg(target_os = "linux")]
             prefetch_distance: 0,
-            #[cfg(target_os = "linux")]
             read_ahead: AtomicBool::new(false),
-            #[cfg(target_os = "linux")]
             next_hint: AtomicUsize::new(0),
         };
         if queue.workers <= 1 {
@@ -72,7 +62,6 @@ impl<'a> CopySchedule<'a> {
             .fold((0u128, 0), |(total, max), len| {
                 (total + u128::from(len), max.max(len))
             });
-        #[cfg(target_os = "linux")]
         if !local_btrfs
             && queue.tune_for_local_disk(files, btrfs_dev.is_some(), one_folder, bytes, largest)
         {
@@ -94,7 +83,6 @@ impl<'a> CopySchedule<'a> {
 
     /// Em discos locais, limita os executores e agrupa os arquivos pequenos.
     /// `true` quando a fila já está pronta e não deve ser reordenada.
-    #[cfg(target_os = "linux")]
     fn tune_for_local_disk(
         &mut self,
         files: &[PlannedFile],
@@ -133,7 +121,6 @@ impl<'a> CopySchedule<'a> {
         group
     }
 
-    #[cfg(target_os = "linux")]
     fn schedule_small_files(&mut self, btrfs: bool) {
         if btrfs {
             // Menos criações concorrentes reduzem a disputa por metadados no
@@ -150,7 +137,6 @@ impl<'a> CopySchedule<'a> {
 
     /// Cada arquivo processado permite adiantar uma leitura. A dica não
     /// reserva o item nem altera o progresso.
-    #[cfg(target_os = "linux")]
     pub fn prefetch(&self) {
         if self.prefetch_distance == 0 {
             return;
@@ -168,7 +154,6 @@ impl<'a> CopySchedule<'a> {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn many_small_files(count: usize, largest: u64, workers: usize, btrfs: bool) -> bool {
     let max_size = if btrfs { 128 << 10 } else { 64 << 10 };
     workers > 1 && count >= 4 * SMALL_BATCH * workers && (1..=max_size).contains(&largest)
@@ -176,7 +161,6 @@ fn many_small_files(count: usize, largest: u64, workers: usize, btrfs: bool) -> 
 
 /// Uma pasta concentra as criações sob a mesma trava. Em várias pastas, outra
 /// thread pode aproveitar o tempo de espera pela E/S de cada CPU.
-#[cfg(target_os = "linux")]
 fn local_workers(files: &[PlannedFile], budget: usize, one_folder: bool, cpus: usize) -> usize {
     let limit = budget.min(if one_folder { cpus.min(8) } else { cpus * 2 });
     // Uma transferência grande ocupa um só executor. Agrupar o peso das
@@ -194,7 +178,6 @@ fn local_workers(files: &[PlannedFile], budget: usize, one_folder: bool, cpus: u
 
 /// Em rede, a latência pode dominar mesmo em arquivos vazios. Só reduzimos
 /// a fila para sistemas locais conhecidos e origens em um único volume.
-#[cfg(target_os = "linux")]
 fn local_destination(files: &[PlannedFile]) -> Option<&Path> {
     use crate::platform::fs_ops::is_local_fs;
     let first = &files[0];
@@ -271,7 +254,6 @@ mod tests {
         assert_eq!(priority_cutoff(2 * u64::MAX as u128, 2, 2), 16 << 20);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn prefetch_releases_the_lock_and_does_not_hide_a_later_change() {
         let dir = tempfile::tempdir().unwrap();
@@ -292,7 +274,6 @@ mod tests {
         assert!(entry.open_source().is_err());
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn many_small_files_on_the_same_volume_keep_the_normal_queue() {
         let dir = tempfile::tempdir().unwrap();
@@ -308,7 +289,6 @@ mod tests {
         assert_eq!(queue.next_hint.load(Ordering::Relaxed), 0);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn small_file_limits_depend_on_the_largest_file_and_destination() {
         assert!(many_small_files(512, 64 << 10, 8, false));
@@ -320,7 +300,6 @@ mod tests {
         assert!(!many_small_files(4096, 4096, 1, true));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn small_files_to_btrfs_bound_concurrency_and_read_ahead() {
         let files = vec![file("in", 1, 128 << 10); 512];
@@ -334,7 +313,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn other_local_destinations_keep_contiguous_batches() {
         let files = vec![file("in", 1, 4096); 512];
@@ -346,7 +324,6 @@ mod tests {
         assert!(!queue.prefer_performance);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn affinity_depends_on_locality_and_total_bytes() {
         let dir = tempfile::tempdir().unwrap();
@@ -368,7 +345,6 @@ mod tests {
         assert!(!CopySchedule::new(&files, 2, None).prefer_performance);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn short_copy_sizes_the_pool_without_counting_a_huge_file_twice() {
         let mut files = vec![file("a", 1, 4096); 8];
@@ -382,7 +358,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn local_pool_respects_cpu_and_folder_contention() {
         let files = vec![file("e", 1, 0); 2048];

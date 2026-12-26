@@ -1,7 +1,6 @@
 //! O menor app com o kit: menu lateral que recolhe, uma página, um aviso e a escolha de tema, cor
 //! de destaque e idioma. Tudo volta como estava na próxima vez.
 //! Copie este arquivo para começar. Rode com `cargo run --example esqueleto`.
-#![windows_subsystem = "windows"]
 
 use kit_rune::prelude::*;
 

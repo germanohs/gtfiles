@@ -233,6 +233,31 @@ impl ExplorerController {
         }
     }
 
+    /// Um inventário e um registro de desfazer, inclusive em uma busca com várias pastas.
+    pub fn start_duplicate(&mut self, paths: Vec<PathBuf>) -> Option<u64> {
+        let first = paths.first()?;
+        let count = format_integer(paths.len() as u64);
+        let summary = if paths.len() == 1 {
+            tf!("Duplicar {}", "Duplicate {}", folder_display_name(first))
+        } else {
+            tf!("Duplicar {count} itens", "Duplicate {count} items")
+        };
+        self.run_local(
+            OperationKind::Copy,
+            summary,
+            count,
+            move |id, service, cancel, progress| {
+                let mut result = service.duplicate(&paths, cancel, progress.into());
+                let change = TransferChange::from_result(OperationKind::Copy, &mut result);
+                UiEvent::OperationFinished {
+                    version: id,
+                    result,
+                    change,
+                }
+            },
+        )
+    }
+
     pub fn start_delete(&mut self, paths: Vec<PathBuf>) -> Option<u64> {
         self.start_operation(paths, FileAction::Delete)
     }

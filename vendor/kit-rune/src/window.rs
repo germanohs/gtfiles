@@ -9,7 +9,6 @@ type Place = ((i32, i32), (u32, u32), f64);
 
 /// Abre a janela em `saved` e grava o lugar dela ao sair.
 ///
-/// No Windows voltam a posição e o tamanho; se o monitor foi desligado, o sistema escolhe o lugar.
 /// No Linux volta só o tamanho, porque no Wayland o app não escolhe nem conhece a posição.
 pub(crate) fn remember<S: View>(app: App<S>, saved: Option<Place>) -> App<S> {
     let app = app

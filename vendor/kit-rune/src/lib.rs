@@ -1,4 +1,4 @@
-//! Kit com visual web para apps Linux (Wayland) e Windows em Rune.
+//! Kit com visual web para apps Linux (Wayland) em Rune.
 //!
 //! # App novo
 //!
@@ -59,8 +59,7 @@
 //!   [`date_field`](portuguese::date_field) é `estado.value()`.
 //! - A mensagem de erro de um `Field` cabe em uma linha: em duas, o Rune encavala o texto.
 //! - Aviso na área de trabalho, fora da janela, vem da crate `rune-notify`: ponha-a no `Cargo.toml`
-//!   do app com a mesma `rev` do kit. Chame `rune_notify::register(..)` antes de abrir a janela: sem
-//!   isso o Windows não mostra nada. `rune_notify::post(..)` devolve `false` e descarta o aviso
+//!   do app com a mesma `rev` do kit. `rune_notify::post(..)` devolve `false` e descarta o aviso
 //!   enquanto a área de trabalho não responde, como logo ao abrir: guarde-o e tente de novo no
 //!   [`View::poll`], com `tx.wake_after(..)`.
 //!
@@ -315,9 +314,9 @@ pub trait View: Sized + 'static {
 
 /// O app pronto para `.run()`. `id` é o nome do arquivo `.desktop`, como `br.ghs.MeuApp`.
 ///
-/// Se o estado veio de [`Ui::restore`], a janela volta na posição e no tamanho no Windows, e só no
-/// tamanho no Linux. Ela não volta maximizada. O kit usa `on_placement` e `on_quit` para isso; o app tem `on_close` para
-/// gravar o que é dele.
+/// Se o estado veio de [`Ui::restore`], a janela recupera o tamanho sem maximizar.
+/// No Wayland o compositor escolhe o lugar. O kit usa `on_placement` e `on_quit`,
+/// deixando `on_close` para o aplicativo.
 pub fn app<S: View>(title: &'static str, id: &str, state: S) -> App<S> {
     app_from(spec(title), id, state)
 }
@@ -358,11 +357,15 @@ fn root<S: View>(s: &S, cx: &mut Cx<S>) -> El {
     let k = ui.kit();
     cx.foreground(k.c.text_base);
     cx.help_look(theme::tooltip(k));
-    // Enter aciona o botão em foco, como na web e no Windows. O padrão do Rune é só Espaço.
+    // Enter aciona o botão em foco, como na web. O padrão do Rune é só Espaço.
     cx.press_on_return();
     let mut layer = Vec::new();
     let view = s.view(k, cx, &mut layer);
-    layer.extend(ui.toasts.build::<S>(k));
+    // A região de avisos pode interceptar o clique do diálogo no Wayland.
+    // Enquanto houver um menu ou diálogo, preserve a pilha fora dessa camada.
+    if layer.is_empty() {
+        layer.extend(ui.toasts.build::<S>(k));
+    }
     let page = row()
         .key("app")
         .w_full()

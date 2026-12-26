@@ -12,12 +12,12 @@ use crate::gui::network_dialog::NetworkForm;
 
 /// Largura da linha a partir da qual o botão do terminal mostra o rótulo.
 const TERMINAL_LABEL_MIN_W: f32 = 860.0;
-/// Abaixo desta largura a busca some e o endereço ocupa a linha toda.
+/// Abaixo desta largura a busca fica embaixo do endereço.
 const SEARCH_MIN_W: f32 = 640.0;
 
 impl GtApp {
     pub(in crate::gui::app) fn address_row(&self, k: &Kit, width: f32) -> El {
-        let mut line = row()
+        let line = row()
             .key("address-row")
             .w_full()
             .h(48.0)
@@ -29,9 +29,13 @@ impl GtApp {
             .child(self.address_bar(k, width).ml(8.0));
         if width >= SEARCH_MIN_W {
             let w = (width * 0.24).clamp(180.0, 320.0);
-            line = line.child(self.search_box(k).w(w).ml(8.0));
+            line.child(self.search_box(k).w(w).ml(8.0))
+        } else {
+            col()
+                .w_full()
+                .child(line)
+                .child(self.search_box(k).w_full().px(8.0).pb(6.0))
         }
-        line
     }
 
     fn navigation_buttons(&self, k: &Kit) -> [El; 4] {
@@ -241,6 +245,10 @@ impl GtApp {
             })
             .build(k)
             .key("search")
+            .on_escape(|s: &mut GtApp, _| {
+                s.cancel_search_input();
+                s.focus = Some("list");
+            })
             .grow(1.0)
             .min_w(0.0);
         let clear = (!self.search.text.is_empty()).then(|| {

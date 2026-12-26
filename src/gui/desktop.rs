@@ -1,9 +1,5 @@
-//! Integração com o desktop: área de transferência de arquivos, diálogos nativos, ícone e
-//! atalho do aplicativo. Cada sistema tem seu próprio módulo, escolhido na compilação.
-#[cfg(target_os = "linux")]
+//! Área de transferência, diálogos nativos e atalhos no Linux.
 mod linux;
-#[cfg(windows)]
-mod windows;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -12,32 +8,10 @@ use kit_rune::rune::Waker;
 
 use crate::core::models::ExplorerItem;
 
-#[cfg(target_os = "linux")]
-use self::linux as os;
-pub use self::os::{clipboard_copy_paths, clipboard_read_files, install_desktop_integration};
-#[cfg(target_os = "linux")]
-pub use self::os::{create_kwin_rule, is_kde, kwin_rule_state};
-#[cfg(windows)]
-use self::windows as os;
-
-#[cfg(not(target_os = "linux"))]
-pub fn kwin_rule_state() -> KwinRule {
-    KwinRule::Missing
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn is_kde() -> bool {
-    false
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn create_kwin_rule(_title_prefix: &str, _x: i32, _y: i32) -> Result<bool, String> {
-    Err(t!(
-        "Esta opção usa as regras de janela do KDE Plasma.",
-        "This option uses KDE Plasma window rules."
-    )
-    .into())
-}
+pub use self::linux::{
+    clipboard_copy_paths, clipboard_read_files, create_kwin_rule, install_desktop_integration,
+    is_kde, kwin_rule_state,
+};
 
 pub const APP_ID: &str = "br.gt.Files";
 
@@ -108,7 +82,7 @@ impl NativeDialogs {
         purpose: DialogPurpose,
         kind: DialogKind,
     ) {
-        os::run_dialog(
+        linux::run_dialog(
             self.tx.clone(),
             waker.clone(),
             title.to_string(),
@@ -125,22 +99,16 @@ impl NativeDialogs {
 
 /// Só com endereços fixos ou montados e validados pelo próprio app (página da versão).
 pub(super) fn open_in_browser(url: &str) {
-    #[cfg(windows)]
-    let _ = crate::platform::desktop::open_with_default_app(Path::new(url));
-    #[cfg(unix)]
-    {
-        let url = url.to_owned();
-        std::thread::spawn(move || {
-            let _ = std::process::Command::new("xdg-open").arg(url).status();
-        });
-    }
+    let url = url.to_owned();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("xdg-open").arg(url).status();
+    });
 }
 
 pub const ICON_128: &[u8] = include_bytes!("../../assets/icons/br.gt.Files-128.png");
 
 /// Situação da regra de janela do KWin que lembra a posição do GT Files.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum KwinRule {
     /// Não há regra para o app.
     Missing,

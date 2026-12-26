@@ -83,6 +83,7 @@ impl GtApp {
     pub(in crate::gui) fn list_table(&self, width: f32) -> Table<GtApp> {
         let p = &self.ctrl.state.settings;
         let searching = self.page == Page::Search;
+        let show_location = searching || self.listing_results();
         let mut wanted = [
             ("size", 96.0, p.show_column_size),
             ("modified", 150.0, p.show_column_modified && width > 420.0),
@@ -92,13 +93,13 @@ impl GtApp {
                 if searching {
                     (width * 0.32).clamp(120.0, 420.0)
                 } else {
-                    (width * 0.30).clamp(200.0, 420.0)
+                    (width * 0.30).clamp(120.0, 420.0)
                 },
-                searching || (self.listing_results() && width > 900.0),
+                show_location,
             ),
         ];
-        if searching {
-            // Ali é o local que distingue os arquivos: ele é o último a sair.
+        if show_location {
+            // Também na busca rápida, a pasta distingue arquivos de mesmo nome.
             wanted.rotate_right(1);
         }
         // Meio ponto de folga para as contas com frações.
@@ -114,8 +115,11 @@ impl GtApp {
                 shown.push((id, wished, least));
             }
         }
+        // Atende as menores larguras primeiro. Uma coluna larga encolhida pela
+        // janela não deve absorver a folga de outra nem fazê-la saltar quando
+        // passa a caber. A ordem visual continua a de TableState.
+        shown.sort_by(|a, b| a.1.total_cmp(&b.1));
         for (_, wished, taken) in &mut shown {
-            // Uma largura escolhida com mais espaço encolhe, em vez de tirar outra coluna da tela.
             let more = (*wished - *taken).min(room);
             *taken += more;
             room -= more;
@@ -179,7 +183,7 @@ impl GtApp {
             rule: k.c.border_base,
             ..kit_rune::theme::table_style(k)
         };
-        let [moved, resized, menu, reached] = [(); 4].map(|()| shown.clone());
+        let [moved, menu] = [(); 2].map(|()| shown.clone());
         let header = table
             .style(look)
             .header_cell(move |s, id, k| Some(s.column_title(k, column_of(id), look)))
@@ -191,8 +195,8 @@ impl GtApp {
                 s.move_column(&moved, from, to);
                 s.focus_list(tx);
             })
-            .on_column_resize_end(move |s, _, tx| {
-                s.keep_widths(&resized);
+            .on_column_resize_end(|s, changed, tx| {
+                s.keep_widths(changed);
                 s.focus_list(tx);
             })
             .on_column_fit(|s, _, _| {
@@ -217,7 +221,7 @@ impl GtApp {
             .keyboard_focus_only()
             .no_focus_ring()
             .active_descendant(id_of(self.list.heading))
-            .on_key(move |s: &mut GtApp, ev, _| s.heading_key(ev, &reached, sort))
+            .on_key(move |s: &mut GtApp, ev, _| s.heading_key(ev, &shown, sort))
             .child(header)
     }
 
@@ -283,12 +287,11 @@ impl GtApp {
             })
         };
         let resize = |label, by: f32| {
-            let shown = shown.to_vec();
-            let width = self.stepped_width(&shown[place], by);
+            let id = shown[place].clone();
+            let width = self.stepped_width(&id, by);
             entry(None, label, "", width.is_some(), move |s, _| {
                 if let Some(width) = width {
-                    s.list.table.set_column_width(&shown[place], width);
-                    s.keep_widths(&shown);
+                    s.keep_widths(&[(&id, width)]);
                 }
             })
         };
@@ -333,17 +336,14 @@ impl GtApp {
         self.ctrl.state.save_settings();
     }
 
-    /// Guarda as larguras que estão na tela: a das colunas que mudaram e a das já escolhidas, que
-    /// podem estar encolhidas por falta de espaço. A do nome não, que é a que sobra.
-    fn keep_widths(&mut self, shown: &[String]) {
+    /// Salva só as colunas editadas. As outras podem estar temporariamente
+    /// encolhidas pela janela. O nome continua a ocupar a largura que sobra.
+    fn keep_widths(&mut self, changed: &[(&str, f32)]) {
         let table = &mut self.list.table;
         let kept = &mut self.ctrl.state.settings.column_widths;
-        for id in shown.iter().filter(|id| *id != "name") {
-            let chosen = kept.contains_key(id);
-            let laid_out = table.laid_out_width(id).filter(|_| chosen);
-            if let Some(width) = table.column_width(id).or(laid_out) {
-                // Para baixo, para a soma continuar cabendo na lista.
-                kept.insert(id.clone(), (width + 0.01) as u32);
+        for &(id, width) in changed {
+            if id != "name" {
+                kept.insert(id.to_owned(), (width + 0.01) as u32);
             }
         }
         for (id, _) in COLUMNS {

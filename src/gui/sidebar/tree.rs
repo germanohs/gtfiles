@@ -22,7 +22,7 @@ use crate::platform::paths::{fallback_root, home_dir};
 const INDENT: f32 = 14.0;
 /// Largura da seta, que é também a área de clique dela.
 const CARET_W: f32 = 20.0;
-/// Níveis mostrados; mais fundo que isso o recuo não caberia no painel.
+/// Limite da recursão ao montar a árvore.
 const MAX_DEPTH: usize = 40;
 /// Pastas lidas guardadas na memória; passando disso, só as abertas ficam.
 const MAX_READ: usize = 4_000;
@@ -37,6 +37,8 @@ pub(super) struct Tree {
     pub(super) expanded: HashSet<PathBuf>,
     /// Leituras em andamento, pelo número do pedido.
     pub(super) pending: HashMap<u64, PathBuf>,
+    /// Ramos a reler ao concluir uma duplicação ou seu desfazer, pelo id da operação.
+    refresh_after: HashMap<u64, Vec<PathBuf>>,
     /// Linhas à mostra, refeitas quando a tela é desenhada depois de uma mudança.
     rows: RefCell<Option<Rc<[Node]>>>,
     revision: u64,
@@ -71,6 +73,27 @@ impl Node {
 
     fn key(&self) -> String {
         folder_key(self.system, self.path())
+    }
+
+    /// O Rune expõe os níveis da árvore em uma lista plana. Distingue pastas
+    /// homônimas pela pasta pai, só nas linhas montadas, sem varrer a árvore.
+    fn accessible_label(&self) -> Option<String> {
+        let path = self.path();
+        let name = self.name();
+        if self.depth == 0 {
+            return Some(format!("{name} ({})", path.display()));
+        }
+        let parent = path.parent()?;
+        if self.system {
+            return Some(format!("{name} ({})", parent.display()));
+        }
+        // No ramo Início, o mesmo caminho pode aparecer também sob a raiz do sistema.
+        if self.depth == 1 {
+            return None;
+        }
+        let home = path.ancestors().nth(self.depth)?;
+        let relative = Path::new("~").join(parent.strip_prefix(home).ok()?);
+        Some(format!("{name} ({})", relative.display()))
     }
 }
 
@@ -160,6 +183,54 @@ impl GtApp {
         tree.changed();
     }
 
+    pub(in crate::gui) fn tree_parents(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let tree = &self.sidebar.tree;
+        if tree.expanded.is_empty() && tree.pending.is_empty() {
+            return Vec::new();
+        }
+        let mut parents = HashSet::new();
+        let mut previous = None;
+        for parent in paths.iter().filter_map(|p| p.parent()) {
+            if previous == Some(parent.as_os_str()) {
+                continue;
+            }
+            previous = Some(parent.as_os_str());
+            if tree.expanded.contains(parent) || tree.children.contains_key(parent) {
+                parents.insert(parent);
+            }
+        }
+        parents.into_iter().map(PathBuf::from).collect()
+    }
+
+    pub(in crate::gui) fn refresh_tree_after(&mut self, id: u64, folders: Vec<PathBuf>) {
+        if !folders.is_empty() {
+            self.sidebar.tree.refresh_after.insert(id, folders);
+        }
+    }
+
+    pub(in crate::gui) fn finish_tree_operation(&mut self, id: u64) {
+        let Some(parents) = self.sidebar.tree.refresh_after.remove(&id) else {
+            return;
+        };
+        for parent in parents {
+            if !self.sidebar.tree.expanded.contains(&parent) {
+                // Um ramo recolhido volta a ser lido só ao abrir.
+                let tree = &mut self.sidebar.tree;
+                tree.pending.retain(|_, path| *path != parent);
+                tree.children.remove(&parent);
+                tree.changed();
+                continue;
+            }
+            let st = &self.ctrl.state;
+            if parent != st.active_tab().current_path
+                || st.is_searching
+                || st.active_tab().active_search_request.is_some()
+            {
+                self.tree_refresh(&parent);
+            }
+        }
+    }
+
     /// A pasta atual foi relida: a árvore reflete as pastas novas e removidas dela.
     pub(in crate::gui) fn refresh_tree_node(&mut self) {
         let current = self.ctrl.state.active_tab().current_path.clone();
@@ -234,7 +305,7 @@ impl GtApp {
         }
     }
 
-    pub(super) fn tree_group(&self, k: &Kit) -> El {
+    pub(super) fn tree_group(&self, k: &Kit, width: f32) -> El {
         let label = t!("Árvore de pastas", "Folder tree");
         let reveal = tool(
             &icons::TREE_STRUCTURE,
@@ -250,6 +321,9 @@ impl GtApp {
         self.section(k, "arvore", label, reveal, || {
             let rows = self.sidebar.tree.rows();
             let keys = Rc::clone(&rows);
+            // Mesmo com muitos níveis, a seta fica antes do centro da linha.
+            // Assim há espaço para o nome e clicar no meio continua navegando.
+            let max_inset = (width * 0.5 - CARET_W - 8.0).max(6.0);
             col()
                 .key("tree")
                 .w_full()
@@ -261,13 +335,13 @@ impl GtApp {
                     rows.len(),
                     ROW_H,
                     move |_: &GtApp, at, emit| emit(&keys[at].key()),
-                    move |s: &GtApp, at| s.tree_row(&rows[at]),
+                    move |s: &GtApp, at| s.tree_row(&rows[at], max_inset),
                 )
                 .virtual_rows_version(self.sidebar.tree.revision)
         })
     }
 
-    fn tree_row(&self, node: &Node) -> El {
+    fn tree_row(&self, node: &Node, max_inset: f32) -> El {
         let k = self.ui.kit();
         let path = node.path();
         let (glyph, color) = match (node.depth, node.system) {
@@ -286,13 +360,12 @@ impl GtApp {
             active,
         };
         let mut row = line(k, shown)
-            .pl(6.0 + node.depth as f32 * INDENT)
+            .pl((6.0 + node.depth as f32 * INDENT).min(max_inset))
             .role("treeitem")
             .level(node.depth as u32 + 1)
             .a11y_selected(active);
-        // O leitor de tela precisa distinguir os atalhos de pastas como "Home" e /home.
-        if node.depth == 0 {
-            row = row.label(format!("{} ({})", node.name(), path.display()));
+        if let Some(label) = node.accessible_label() {
+            row = row.label(label);
         }
         let folder: Arc<Path> = path.into();
         if let Some(open) = node.open {

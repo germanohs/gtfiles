@@ -1,6 +1,5 @@
 //! Galeria do kit: um painel de sistema com dados fictícios, uma página por tipo de tela.
 //! Rode com `cargo run --release --example galeria`.
-#![windows_subsystem = "windows"]
 
 mod form;
 mod pages;

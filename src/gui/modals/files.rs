@@ -133,13 +133,21 @@ pub(super) fn copy_conflict(k: &Kit, conflict: &TransferConflict) -> Dialog {
 
 impl GtApp {
     fn delete_confirmed(&mut self) {
-        let Some(Modal::ConfirmDelete { paths, as_root, .. }) = self.modal.take() else {
+        let Some(Modal::ConfirmDelete {
+            paths,
+            as_root,
+            undo_position,
+        }) = self.modal.take()
+        else {
             return;
         };
         if as_root {
             self.ctrl.start_root_delete(paths);
         } else {
-            self.ctrl.start_delete(paths);
+            let parents = undo_position.map(|_| self.tree_parents(&paths));
+            if let (Some(id), Some(parents)) = (self.ctrl.start_delete(paths), parents) {
+                self.refresh_tree_after(id, parents);
+            }
         }
         self.show_ops_panel();
         self.clear_selection();

@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use self::counters::SearchCounters;
 use self::run::SearchRun;
-#[cfg(target_os = "linux")]
 use crate::app::trigram;
 use crate::core::matcher::FileSearchMatcher;
 use crate::core::models::{ContentSearchSummary, ExplorerItem};
@@ -20,8 +19,6 @@ use crate::core::parallel::{
 };
 use crate::core::paths::absolute_path;
 use crate::core::search_query::{CompiledSearchQuery, SearchQueryError, SearchRequest};
-#[cfg(any(target_os = "macos", windows))]
-use crate::platform::fs_ops;
 
 #[derive(Debug, Clone)]
 pub struct FileSearchMatch {
@@ -118,31 +115,14 @@ impl FileSearchService {
                 } else {
                     WalkDecision::Skip
                 };
-                let matches = matcher.matches(&name);
-                // No macOS e no Windows uma pasta pode estar oculta sem ponto no nome.
-                // Confira a pasta antes de descer, mesmo se só os filhos casarem.
-                let check_folder = cfg!(any(target_os = "macos", windows))
-                    && !show_hidden
-                    && we.file_type.is_dir();
-                if matches || check_folder {
+                if matcher.matches(&name) {
                     let meta = match we.entry.metadata() {
                         Ok(meta) => meta,
                         Err(err) => {
                             counters.errors.record(&we.path(), err);
-                            return if check_folder {
-                                WalkDecision::Skip
-                            } else {
-                                decision
-                            };
+                            return decision;
                         }
                     };
-                    #[cfg(any(target_os = "macos", windows))]
-                    if !show_hidden && fs_ops::is_hidden_entry(&name, Some(&meta)) {
-                        return WalkDecision::Skip;
-                    }
-                    if !matches {
-                        return decision;
-                    }
                     if counters.claim(None, cancel) {
                         items.push(ExplorerItem::from_metadata(
                             we.path(),
@@ -203,7 +183,6 @@ impl FileSearchService {
         } else {
             1
         };
-        #[cfg(target_os = "linux")]
         let index = if request.use_index && query.is_literal_content() {
             trigram::Index::open(&root, query.literal_content())
         } else {
@@ -214,7 +193,6 @@ impl FileSearchService {
             query: &query,
             cancel: &cancel,
             counters: &counters,
-            #[cfg(target_os = "linux")]
             index: index.as_ref(),
         };
         let shards = if cancel.is_cancelled() {
@@ -222,7 +200,6 @@ impl FileSearchService {
         } else {
             search.run(root, walk_threads, job.budget(request.content_workers))?
         };
-        #[cfg(target_os = "linux")]
         if let Some(index) = index
             && !cancel.is_cancelled()
         {

@@ -3,15 +3,14 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use kit_rune::prelude::*;
 use kit_rune::rune::{HasPopup, ScrollSpec};
 use kit_rune::rune_kit::{
-    Checkbox, Collapsible, ControlSize, DateValue, ScrollBar, Select, SelectOption, SelectState,
-    Slider,
+    Collapsible, ControlSize, DateValue, ScrollBar, Select, SelectOption, SelectState, Slider,
 };
 
 use super::{Criterion, SearchForm, date_of};
 use crate::core::parallel::MAX_PARALLEL;
 use crate::core::search_query::{ContentEncoding, ContentSearchMode, FileNameSearchMode};
 use crate::gui::app::GtApp;
-use crate::gui::controls::tool;
+use crate::gui::controls::{checkbox, tool};
 use crate::gui::icons;
 
 /// Chaves dos campos de data, na ordem de `SearchForm::dates`.
@@ -89,7 +88,7 @@ fn check(
     on: bool,
     of: fn(&mut SearchForm) -> &mut bool,
 ) -> El {
-    Checkbox::new(on)
+    checkbox(k, on)
         .label(label)
         .on_toggle(move |s: &mut GtApp| {
             let value = of(&mut s.adv_search);
@@ -300,15 +299,13 @@ impl GtApp {
                 f.documents,
                 |f| &mut f.documents,
             ))
-            .children(cfg!(target_os = "linux").then(|| {
-                check(
-                    k,
-                    "search-index",
-                    t!("Índice local (texto literal)", "Local index (literal text)"),
-                    f.use_index,
-                    |f| &mut f.use_index,
-                )
-            }))
+            .child(check(
+                k,
+                "search-index",
+                t!("Índice local (texto literal)", "Local index (literal text)"),
+                f.use_index,
+                |f| &mut f.use_index,
+            ))
     }
 
     /// Datas e threads, que ficam recolhidas.

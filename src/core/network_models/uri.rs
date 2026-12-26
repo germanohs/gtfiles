@@ -1,4 +1,4 @@
-//! Endereços de rede como texto: URLs e caminhos UNC do Windows.
+//! Endereços de rede como texto: URLs e caminhos UNC de compartilhamentos SMB.
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use super::{
@@ -62,7 +62,7 @@ impl NetworkConnectRequest {
     }
 }
 
-/// Parses network URLs or Windows-style UNC paths (`\\host\share`, `smb://...`, `sftp://...`,
+/// Parses network URLs or SMB UNC paths (`\\host\share`, `smb://...`, `sftp://...`,
 /// `nfs://...`, `ftp://...`, `webdav://...`, `davs://...`).
 pub fn parse_network_uri(raw: &str) -> Option<NetworkConnectRequest> {
     let trimmed = raw.trim().trim_matches('"').trim_matches('\'');

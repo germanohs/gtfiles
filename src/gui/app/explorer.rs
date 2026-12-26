@@ -56,7 +56,7 @@ impl GtApp {
             body = self.details_split(k, body, self.details_panel(k), list_w);
         }
         if sidebar {
-            body = self.sidebar_split(k, self.sidebar(k), body, width);
+            body = self.sidebar_split(k, self.sidebar(k, self.panes.sidebar), body, width);
         }
         if self.ops_open {
             // Abas, endereço, comandos e barra de status ocupam o resto da altura.

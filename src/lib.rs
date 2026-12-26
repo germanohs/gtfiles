@@ -1,4 +1,4 @@
-//! GT Files: gerenciador de arquivos para Linux, Windows e macOS.
+//! GT Files: gerenciador de arquivos para Linux.
 #[macro_use]
 pub mod i18n;
 

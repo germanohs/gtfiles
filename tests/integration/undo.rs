@@ -76,7 +76,6 @@ fn copy_uses_final_names_for_duplicate_sources_and_ignores_foreign_entries() {
     assert_eq!(fs::read(dest.join("note (4).txt")).unwrap(), b"foreign");
 }
 
-#[cfg(unix)]
 #[test]
 fn shared_destination_is_checked_again_if_replaced_by_a_link_after_inventory() {
     let (_dir, root, dest) = workspace();
@@ -293,7 +292,6 @@ fn cancelled_copy_does_not_offer_an_unfinished_directory_for_undo() {
     assert!(!dest.join("album/photo").exists());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn undo_across_volumes_uses_the_original_name_in_the_copy_plan() {
     use std::os::unix::fs::MetadataExt;

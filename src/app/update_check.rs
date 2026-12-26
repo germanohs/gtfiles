@@ -5,16 +5,9 @@ use std::process::Command;
 pub const RELEASES: &str = "https://github.com/germanohs/gtfiles/releases";
 const LATEST_API: &str = "https://api.github.com/repos/germanohs/gtfiles/releases/latest";
 
-/// Plataformas com pacote publicado nas releases.
-pub const SUPPORTED: bool = cfg!(all(
-    any(windows, target_os = "linux"),
-    target_arch = "x86_64"
-));
-const ASSET_SUFFIX: &str = if cfg!(windows) {
-    "-windows-x86_64.zip"
-} else {
-    "-linux-x86_64.tar.gz"
-};
+/// A distribuição oficial do GT Files é para Linux x86-64.
+pub const SUPPORTED: bool = cfg!(target_arch = "x86_64");
+const ASSET_SUFFIX: &str = "-linux-x86_64.tar.gz";
 
 /// Versão mais nova que `current` e com pacote terminado em `suffix`, lida do JSON da API.
 /// Só aceita números separados por ponto, então a versão pode entrar numa URL.
@@ -39,25 +32,19 @@ pub fn newer_version(json: &str, current: &str, suffix: &str) -> Option<String> 
         .strip_prefix('v')
         .unwrap_or(&release.tag_name);
     let parse = |v: &str| -> Option<Vec<u64>> { v.split('.').map(|n| n.parse().ok()).collect() };
+    // Só o identificador da instalação local admite o sufixo de desenvolvimento.
+    let current = current.strip_suffix("-dev").unwrap_or(current);
     let newer = parse(version)? > parse(current)?;
     let packaged = release.assets.iter().any(|a| a.name.ends_with(suffix));
     (newer && packaged && !release.draft && !release.prerelease).then(|| version.to_owned())
 }
 
-/// Usa o curl do sistema (Linux e Windows 10+): o projeto não tem cliente HTTP.
+/// Consulta a API com o curl do sistema.
 pub fn check() -> Result<Option<String>, String> {
     if !SUPPORTED {
         return Ok(None);
     }
-    let curl = if cfg!(windows) {
-        std::env::var_os("SystemRoot").map_or_else(
-            || "curl.exe".into(),
-            |root| std::path::Path::new(&root).join(r"System32\curl.exe"),
-        )
-    } else {
-        "curl".into()
-    };
-    let mut cmd = Command::new(curl);
+    let mut cmd = Command::new("curl");
     cmd.args(["-fsSL", "--max-time", "15"])
         .args(["-H", "Accept: application/vnd.github+json"])
         .args([
@@ -65,7 +52,6 @@ pub fn check() -> Result<Option<String>, String> {
             concat!("GTFiles/", env!("GT_APP_VERSION")),
             LATEST_API,
         ]);
-    crate::platform::tools::configure_background_command(&mut cmd);
     let out = cmd.output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
@@ -89,7 +75,7 @@ mod tests {
                 r#"{{"tag_name":"{tag}"{extra},"assets":[{{"name":"GTFiles-x-linux-x86_64.tar.gz"}}]}}"#
             )
         };
-        let linux = "-linux-x86_64.tar.gz";
+        let linux = super::ASSET_SUFFIX;
         assert_eq!(
             newer_version(&json("v0.0.18", ""), "0.0.17", linux).as_deref(),
             Some("0.0.18")
@@ -100,11 +86,20 @@ mod tests {
         );
         assert_eq!(newer_version(&json("v0.0.17", ""), "0.0.17", linux), None);
         assert_eq!(newer_version(&json("v0.0.9", ""), "0.0.17", linux), None);
-        // Sem pacote desta plataforma (a 0.0.18 saiu sem macOS).
+        // A compilação local deve anunciar a próxima versão publicada
+        // sem sugerir a reinstalação da versão que serviu de base.
         assert_eq!(
-            newer_version(&json("v0.0.18", ""), "0.0.17", "-macos-universal.zip"),
+            newer_version(&json("v2.0.1", ""), "2.0.0-dev", linux).as_deref(),
+            Some("2.0.1")
+        );
+        assert_eq!(newer_version(&json("v2.0.0", ""), "2.0.0-dev", linux), None);
+        assert_eq!(
+            newer_version(&json("v2.0.1-dev", ""), "2.0.0-dev", linux),
             None
         );
+        assert_eq!(newer_version(&json("v2.0.1", ""), "2.0.0-rc", linux), None);
+        let sources = json("v0.0.18", "").replace(super::ASSET_SUFFIX, "-source.zip");
+        assert_eq!(newer_version(&sources, "0.0.17", super::ASSET_SUFFIX), None);
         assert_eq!(
             newer_version(&json("v0.0.18", r#","prerelease":true"#), "0.0.17", linux),
             None

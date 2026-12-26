@@ -11,7 +11,8 @@ use crate::gui::icons;
 
 const HEIGHT: f32 = 44.0;
 const TAB_MAX_W: f32 = 220.0;
-const TAB_MIN_W: f32 = 72.0;
+const TAB_MIN_W: f32 = 104.0;
+const GAP: f32 = 4.0;
 
 impl GtApp {
     pub(in crate::gui::app) fn tab_strip(&self, k: &Kit, width: f32) -> El {
@@ -19,11 +20,44 @@ impl GtApp {
         let (active, count) = (st.active_tab_index(), st.tabs().len());
         let version = width > 720.0 && count < 4;
         let room = width - 60.0 - if version { 230.0 } else { 0.0 };
-        let tab_w = (room / count as f32).clamp(TAB_MIN_W, TAB_MAX_W);
-        let tabs = st.tabs().iter().enumerate().map(|(i, tab)| {
-            let title = folder_display_name(&tab.current_path);
+        // Reserva o botão +, as setas e os intervalos antes de dividir o espaço.
+        // Com muitas abas, mantém uma faixa em torno da aba ativa.
+        let fit = |room: f32| (((room + GAP) / (TAB_MIN_W + GAP)) as usize).clamp(1, count);
+        let overflow = fit(room) < count;
+        let room = if overflow {
+            room - 2.0 * (36.0 + GAP)
+        } else {
+            room
+        };
+        let shown = fit(room);
+        let first = active.saturating_sub(shown / 2).min(count - shown);
+        let tab_w = ((room + GAP) / shown as f32 - GAP).clamp(TAB_MIN_W, TAB_MAX_W);
+        let tabs = (first..first + shown).map(|i| {
+            let title = folder_display_name(&st.tabs()[i].current_path);
             self.tab(k, i, title, tab_w, i == active, count > 1)
         });
+        let step = |forward| {
+            let (glyph, label, key, delta) = if forward {
+                (
+                    &icon::CARET_RIGHT,
+                    t!("Próxima aba", "Next tab"),
+                    "next-tab",
+                    1,
+                )
+            } else {
+                (
+                    &icon::CARET_LEFT,
+                    t!("Aba anterior", "Previous tab"),
+                    "previous-tab",
+                    -1,
+                )
+            };
+            tool(glyph, label)
+                .on_press(move |s: &mut GtApp| s.cycle_tab(delta))
+                .build(k)
+                .key(key)
+                .keyboard_focus_only()
+        };
         let new_tab = tool(&icon::PLUS, shortcut!("Nova aba", "New tab", "T"))
             .on_press(|s: &mut GtApp| {
                 let path = s.ctrl.state.active_tab().current_path.clone();
@@ -37,9 +71,10 @@ impl GtApp {
             .w_full()
             .h(HEIGHT)
             .px(8.0)
-            .gap(4.0)
+            .gap(GAP)
             .items_center()
             .fill(k.c.bg_deep)
+            .children(overflow.then(|| step(false)))
             .child(
                 row()
                     .key("tablist")
@@ -47,10 +82,11 @@ impl GtApp {
                     .label(t!("Pastas abertas", "Open folders"))
                     .min_w(0.0)
                     .h_full()
-                    .gap(4.0)
+                    .gap(GAP)
                     .items_center()
                     .children(tabs),
             )
+            .children(overflow.then(|| step(true)))
             .child(new_tab)
             .child(el().grow(1.0))
             .children(version.then(|| {
@@ -77,7 +113,12 @@ impl GtApp {
             .key(format!("tab{i}"))
             .role("tab")
             .label(title.clone())
-            .help(title)
+            .help(
+                self.ctrl.state.tabs()[i]
+                    .current_path
+                    .to_string_lossy()
+                    .into_owned(),
+            )
             .a11y_selected(on)
             .focusable(true)
             .keyboard_focus_only()

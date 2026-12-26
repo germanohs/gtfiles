@@ -284,6 +284,13 @@ fn com_uma_coluna_encolhida_so_mexem_as_da_divisoria() {
         let new = width(&rt, id);
         assert!((new - old - change).abs() < 2.0, "{id}: {old} e {new}");
     }
+    assert_eq!(
+        rt.state.ctrl.state.settings.column_widths["location"], 539,
+        "Local não foi editada"
+    );
+    let saved = rt.state.ctrl.state.settings.clone();
+    let rt = list(&dir, saved, 2100.0, true);
+    assert!((width(&rt, "location") - 539.0).abs() < 1.5);
 }
 
 #[test]
@@ -436,7 +443,8 @@ fn o_local_parte_da_pasta_pesquisada_e_mostra_sempre_a_ultima() {
         shown.push(last.clone());
     }
     shown.sort();
-    assert_eq!(shown[..2], ["/2024", "/2025"]);
+    let sep = std::path::MAIN_SEPARATOR;
+    assert_eq!(shown[..2], [format!("{sep}2024"), format!("{sep}2025")]);
 }
 
 /// Abre o menu do título `id` e clica no item `label`.
@@ -459,4 +467,141 @@ fn choose(rt: &mut Runtime<GtApp>, id: &str, label: &str) {
     rt.update(|s, _| s.menu = None);
     rt.settle_all();
     settle(rt);
+}
+
+#[test]
+fn ordenar_muitos_arquivos_mantem_a_selecao_atual_e_respeita_o_filtro_novo() {
+    use crate::core::models::ExplorerItem;
+    const N: usize = 25_001;
+    let dir = Folder::new("colunas-grande");
+    dir.file("base.txt");
+    let mut rt = open(&dir.0, (1100.0, 700.0), true);
+    let model = ExplorerItem::from_path(&dir.0.join("base.txt")).unwrap();
+    rt.update(|s, _| {
+        let st = &mut s.ctrl.state;
+        st.settings.search_subfolders = false;
+        st.all_items = (0..N)
+            .map(|i| ExplorerItem {
+                name: format!("{i:05}.txt"),
+                full_path: dir.0.join(format!("{i:05}.txt")),
+                size: i as u64,
+                ..model.clone()
+            })
+            .collect::<Vec<_>>()
+            .into();
+        st.visible = (0..N).collect::<Vec<_>>().into();
+        s.select_row(3, false, false);
+        s.sort_by(SortColumn::Size);
+        assert_eq!(
+            s.ctrl.state.visible[0], 0,
+            "a ordenação não pode bloquear o clique"
+        );
+        s.sort_by(SortColumn::Name);
+        s.sort_by(SortColumn::Name);
+        s.select_row(7, true, false);
+    });
+    let limit = Instant::now() + Duration::from_secs(10);
+    while rt.state.ctrl.state.active_tab().sort_ascending {
+        assert!(Instant::now() < limit);
+        rt.frame(1.0 / 60.0);
+    }
+    let s = &rt.state;
+    assert_eq!(s.ctrl.state.visible[0], N - 1);
+    assert_eq!(s.anchor_row, Some(N - 4));
+    assert_eq!(s.cursor_row, Some(N - 8));
+    assert_eq!(
+        s.selected.iter().copied().collect::<Vec<_>>(),
+        [3, 4, 5, 6, 7]
+    );
+    rt.update(|s, _| {
+        s.sort_by(SortColumn::Size);
+        s.ctrl.set_search_text("00017.txt".to_owned());
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.ctrl.state.visible.as_slice(), &[17]);
+    assert!(rt.state.list.sorting.is_none());
+}
+
+#[test]
+fn aumentar_a_janela_nao_encolhe_uma_coluna_que_ja_cabia() {
+    let dir = Folder::new("colunas-espaco");
+    let mut prefs = settings_for(&dir);
+    prefs.show_column_kind = false;
+    prefs.column_widths.insert("size".into(), 480);
+    prefs.column_widths.insert("modified".into(), 235);
+    let rt = list(&dir, prefs, 1300.0, false);
+    let mut last = 0.0;
+    for width in 700..900 {
+        let cols = rt.state.list_table(width as f32).visible_columns(&rt.state);
+        let modified = cols
+            .iter()
+            .find(|c| c.id() == "modified")
+            .unwrap()
+            .fixed_width()
+            .unwrap();
+        assert!(
+            modified >= last,
+            "janela {width}, de {last} para {modified}"
+        );
+        last = modified;
+    }
+    assert_eq!(last, 235.0);
+}
+
+#[test]
+fn busca_rapida_distingue_nomes_iguais_em_janela_estreita() {
+    let dir = Folder::new("origem-na-busca");
+    for place in ["site", "api"] {
+        dir.folder(place);
+        dir.file(&format!("{place}/main.rs"));
+    }
+    for (window, chosen) in [
+        (480., None),
+        (560., Some(700)),
+        (800., None),
+        (1080., Some(560)),
+    ] {
+        let mut prefs = settings_for(&dir);
+        if let Some(w) = chosen {
+            prefs.column_widths.insert("location".into(), w);
+        }
+        let mut rt = open_with(prefs, (window, 560.), true);
+        assert!(rt.find("header/location").is_none());
+        command(&mut rt, 'f');
+        settle(&mut rt);
+        type_text(&mut rt, "main.rs");
+        press(&mut rt, Key::Enter, Mods::NONE);
+        settle(&mut rt);
+        rest(&mut rt);
+        assert_eq!(names(&rt), ["main.rs", "main.rs"]);
+        assert!(
+            rt.find("header/location").is_some(),
+            "faltou Local a {window} px"
+        );
+        assert!(width(&rt, "name") >= 119.);
+        assert!(header(&rt).iter().all(|(_, x, w)| *x + *w <= window + 1.));
+        let all = rt.elements();
+        for end in ["site", "api"] {
+            assert!(
+                all.iter().any(|e| !e.exiting
+                    && e.path.contains("/location/")
+                    && e.text.as_deref().is_some_and(|t| t.ends_with(end))),
+                "faltou {end}"
+            );
+        }
+        rt.click("clear-search");
+        settle(&mut rt);
+        rest(&mut rt);
+        assert!(rt.find("header/location").is_none());
+        assert_eq!(
+            rt.state
+                .ctrl
+                .state
+                .settings
+                .column_widths
+                .get("location")
+                .copied(),
+            chosen
+        );
+    }
 }

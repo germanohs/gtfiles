@@ -134,7 +134,6 @@ fn fechar_antes_da_resposta_descarta_o_resultado_sem_esperar() {
     assert!(tx.send(Ok(Properties::default())).is_err());
 }
 
-#[cfg(unix)]
 #[test]
 fn link_de_pasta_exibe_destino_sem_varrer_ou_compartilhar() {
     let waker: Waker = std::sync::Arc::new(|| {});

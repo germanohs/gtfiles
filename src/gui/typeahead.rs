@@ -1,11 +1,11 @@
-//! Busca por digitação na lista de arquivos, no estilo do Explorador do Windows.
+//! Busca por digitação na lista de arquivos.
 //!
 //! Digitar uma letra ou uma sequência rápida posiciona no primeiro item cujo nome começa com ela.
 //! Após uma pausa (`RESET`) a sequência recomeça. Repetir a mesma letra ("aaa") percorre os itens
 //! que começam com ela. A comparação ignora maiúsculas e acentos.
 use std::time::{Duration, Instant};
 
-/// Pausa que encerra a sequência digitada (o Windows usa cerca de 1 s).
+/// Pausa que encerra a sequência digitada.
 pub const RESET: Duration = Duration::from_millis(1000);
 
 #[derive(Default)]

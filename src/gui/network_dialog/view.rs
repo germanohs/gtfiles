@@ -1,7 +1,7 @@
 //! O que o diálogo "Conectar a servidor" mostra.
 use kit_rune::prelude::*;
 use kit_rune::rune::{Icon, ScrollSpec};
-use kit_rune::rune_kit::{Checkbox, ListRow, ScrollBar, Select, SelectOption, Spinner};
+use kit_rune::rune_kit::{ListRow, ScrollBar, Select, SelectOption, Spinner};
 use kit_rune::theme;
 
 use super::{DOMAIN, HOST, NAME, NetworkForm, PASSWORD, PORT, SHARE, USER};
@@ -112,8 +112,6 @@ impl NetworkForm {
                 t!("Domínio", "Domain"),
                 t!("Opcional (ex.: WORKGROUP)", "Optional (e.g. WORKGROUP)"),
             ));
-        }
-        if smb && cfg!(target_os = "linux") {
             body = body.child(check(
                 k,
                 "net-cifs",
@@ -139,14 +137,11 @@ impl NetworkForm {
             let label = t!("Nome do atalho", "Shortcut name");
             body = body.child(self.text_field(k, NAME, label, optional));
         }
-        if cfg!(target_os = "linux") {
-            let how = t!(
-                "Usa KIO-FUSE, GVFS, CIFS/NFS do kernel ou sshfs — o melhor disponível.",
-                "Uses KIO-FUSE, GVFS, kernel CIFS/NFS or sshfs — the best available."
-            );
-            body = body.child(note(k, how).key("net-note"));
-        }
-        body
+        let how = t!(
+            "Usa KIO-FUSE, GVFS, CIFS/NFS do kernel ou sshfs — o melhor disponível.",
+            "Uses KIO-FUSE, GVFS, kernel CIFS/NFS or sshfs — the best available."
+        );
+        body.child(note(k, how).key("net-note"))
     }
 
     /// O campo `key` e quem o altera.
@@ -267,14 +262,10 @@ impl NetworkForm {
         if hosts.is_empty() {
             return Some(note(
                 k,
-                if cfg!(target_os = "linux") {
-                    t!(
-                        "Nenhum computador encontrado (avahi-browse / nmblookup).",
-                        "No computers found (avahi-browse / nmblookup)."
-                    )
-                } else {
-                    t!("Nenhum computador encontrado.", "No computers found.")
-                },
+                t!(
+                    "Nenhum computador encontrado (avahi-browse / nmblookup).",
+                    "No computers found (avahi-browse / nmblookup)."
+                ),
             ));
         }
         let rows = hosts.iter().enumerate().map(|(i, h)| {
@@ -376,7 +367,7 @@ fn waiting(k: &Kit, shown: &str) -> El {
 }
 
 fn check(k: &Kit, key: &str, label: &str, on: bool, toggle: fn(&mut NetworkForm)) -> El {
-    Checkbox::new(on)
+    crate::gui::controls::checkbox(k, on)
         .label(label)
         .wrap()
         .on_toggle(on_form(toggle))

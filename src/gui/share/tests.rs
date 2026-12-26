@@ -223,7 +223,7 @@ fn aba_e_dialogos_sao_acessiveis_nos_dois_temas() {
             ("senha", Sheet::Password(Box::new(password))),
             (
                 "endereços",
-                Sheet::Addresses(vec![("Windows".into(), "\\\\PC\\teste".into())]),
+                Sheet::Addresses(vec![("SMB".into(), "smb://pc.local/teste".into())]),
             ),
             (
                 "status",

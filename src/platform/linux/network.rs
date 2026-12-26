@@ -137,7 +137,7 @@ pub fn disconnect_network_share(share: &MountedNetworkShare) -> Result<(), Strin
                 })?;
             unmounted(&output)?;
         }
-        NetworkUnmountKind::SessionManaged | NetworkUnmountKind::WindowsWNet => {
+        NetworkUnmountKind::SessionManaged => {
             dismiss_kio_mount(&share.mount_point);
         }
     }

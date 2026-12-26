@@ -59,9 +59,7 @@ impl GtApp {
             left.push(self.updates(k));
         }
         left.push(self.list_columns(k));
-        if cfg!(target_os = "linux") {
-            left.push(self.window_card(k));
-        }
+        left.push(self.window_card(k));
         left.push(self.search_card(k));
         let right = vec![
             self.performance(k, layer),

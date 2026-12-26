@@ -25,12 +25,32 @@ impl ResultRows {
     ) -> Self {
         let mut files = visible.to_vec();
         sort_indices(items, &mut files, column, ascending);
-        let mut groups: Vec<_> = files.into_iter().map(|item| (0, item)).collect();
+        Self::from_ordered(items, &files)
+    }
+
+    /// As duas listas às vezes já têm a mesma ordem. Nesse caso basta
+    /// calcular onde começa cada arquivo, sem copiar e ordenar de novo.
+    pub(crate) fn for_list(
+        items: &[ExplorerItem],
+        visible: &[usize],
+        order: (SortColumn, bool),
+        result_order: (SortColumn, bool),
+    ) -> Self {
+        if order == result_order {
+            Self::from_ordered(items, visible)
+        } else {
+            Self::build(items, visible, result_order)
+        }
+    }
+
+    /// O Explorador já preparou os índices nessa mesma ordem.
+    pub(crate) fn from_ordered(items: &[ExplorerItem], files: &[usize]) -> Self {
+        let mut groups = Vec::with_capacity(files.len());
         let mut len = 0;
-        for (start, item) in &mut groups {
-            *start = len;
+        for &item in files {
+            groups.push((len, item));
             // Header, actual preview lines (not total hits), and one separator.
-            len += 2 + items[*item]
+            len += 2 + items[item]
                 .content_matches
                 .as_ref()
                 .map_or(0, |s| s.lines.len());
@@ -57,6 +77,27 @@ impl ResultRows {
     pub fn file_at(&self, row: usize) -> Option<usize> {
         let at = self.groups.binary_search_by_key(&row, |&(start, _)| start);
         at.ok().map(|at| self.groups[at].1)
+    }
+
+    /// Posição de um cabeçalho entre os arquivos, sem contar linhas de texto e espaços.
+    pub fn file_position(&self, row: usize) -> Option<(usize, usize)> {
+        let at = self
+            .groups
+            .binary_search_by_key(&row, |&(start, _)| start)
+            .ok()?;
+        Some((at + 1, self.groups.len()))
+    }
+
+    /// As setas saltam de arquivo em arquivo, sem percorrer cada linha encontrada.
+    pub fn adjacent_header(&self, row: usize, down: bool) -> Option<usize> {
+        let at = if down {
+            self.groups.partition_point(|&(start, _)| start <= row)
+        } else {
+            self.groups
+                .partition_point(|&(start, _)| start < row)
+                .checked_sub(1)?
+        };
+        self.groups.get(at).map(|&(start, _)| start)
     }
 
     pub fn row_of(&self, file: usize) -> Option<usize> {
@@ -198,6 +239,86 @@ mod virtual_rows {
     const BY_PATH: (SortColumn, bool) = (SortColumn::Location, true);
 
     #[test]
+    fn name_order_matches_the_reference_for_large_and_filtered_lists() {
+        check_file_order(SortColumn::Name);
+    }
+
+    #[test]
+    fn location_order_matches_the_reference_for_large_and_filtered_lists() {
+        check_file_order(SortColumn::Location);
+    }
+
+    fn check_file_order(column: SortColumn) {
+        use crate::core::models::compare_ci;
+        let roots = ["a", "A", "Árvore", "árvore", "b/sub", "b", "B", "💾"];
+        let mut items: Vec<_> = (0..25_003)
+            .map(|i| {
+                let prefix = ["Arquivo", "arquivo", "Ação", "💾", "İ", "i"][i % 6];
+                let mut f = item(&format!("{prefix}-{:03}.p", i % 241), 0);
+                f.is_directory = i % 11 == 0;
+                f.full_path = std::path::Path::new(roots[i % roots.len()]).join(&f.name);
+                f
+            })
+            .collect();
+        items.push(item("sem-pasta.p", 0));
+        // Nomes diferentes no disco podem ter a mesma representação na lista.
+        {
+            use std::os::unix::ffi::OsStrExt;
+            for byte in [0xfe, 0xff] {
+                let mut f = item("arquivo.p", 0);
+                f.full_path =
+                    std::path::Path::new(std::ffi::OsStr::from_bytes(&[byte])).join(&f.name);
+                items.push(f);
+            }
+        }
+        for ascending in [true, false] {
+            for stride in [1, 7] {
+                let visible: Vec<_> = (0..items.len()).rev().step_by(stride).collect();
+                let mut expected = visible.clone();
+                expected.sort_by(|&x, &y| {
+                    let (a, b) = (&items[x], &items[y]);
+                    let left = a.full_path.parent().unwrap().to_string_lossy();
+                    let right = b.full_path.parent().unwrap().to_string_lossy();
+                    let place = compare_ci(&left, &right);
+                    let name = compare_ci(&a.name, &b.name);
+                    let (order, tie) = if column == SortColumn::Name {
+                        (name, place)
+                    } else {
+                        (place, name)
+                    };
+                    b.is_directory
+                        .cmp(&a.is_directory)
+                        .then(if ascending { order } else { order.reverse() })
+                        .then(tie)
+                        .then_with(|| a.full_path.as_os_str().cmp(b.full_path.as_os_str()))
+                });
+                let rows = ResultRows::build(&items, &visible, (column, ascending));
+                assert!(
+                    rows.files().eq(expected),
+                    "ascending={ascending}, stride={stride}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sorted_and_reversed_names_keep_stable_ties() {
+        let n = crate::core::models::PARALLEL_SORT_THRESHOLD + 2;
+        let mut items: Vec<_> = (0..n).map(|i| item(&format!("{i:06}.txt"), 0)).collect();
+        let mut rows: Vec<_> = (0..n).collect();
+        sort_indices(&items, &mut rows, SortColumn::Name, true);
+        assert!(rows.iter().copied().eq(0..n));
+        sort_indices(&items, &mut rows, SortColumn::Name, false);
+        assert!(rows.iter().copied().eq((0..n).rev()));
+        // Inverter tudo agora trocaria os dois arquivos com a mesma chave.
+        items[n / 2] = items[n / 2 - 1].clone();
+        sort_indices(&items, &mut rows, SortColumn::Name, true);
+        let mut expected: Vec<_> = (0..n).collect();
+        expected.swap(n / 2 - 1, n / 2);
+        assert_eq!(rows, expected);
+    }
+
+    #[test]
     fn the_order_moves_each_file_with_its_lines() {
         let mut items = [item("a.p", 1), item("b.p", 0), item("c.p", 2)];
         for (item, size) in items.iter_mut().zip([20, 30, 10]) {
@@ -211,6 +332,13 @@ mod virtual_rows {
             [Some(2), Some(0), Some(5)]
         );
         assert_eq!(rows.file_at(2), Some(0));
+        assert_eq!(rows.file_position(2), Some((2, 3)));
+        assert_eq!(rows.file_position(3), None);
+        assert_eq!(rows.adjacent_header(0, false), None);
+        assert_eq!(rows.adjacent_header(0, true), Some(2));
+        assert_eq!(rows.adjacent_header(2, true), Some(5));
+        assert_eq!(rows.adjacent_header(5, false), Some(2));
+        assert_eq!(rows.adjacent_header(5, true), None);
         assert_eq!((rows.file_at(1), rows.file_at(3)), (None, None));
     }
 

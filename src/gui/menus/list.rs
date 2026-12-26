@@ -282,7 +282,7 @@ fn open_entries(target: &Target) -> Vec<MenuEntry> {
     entries
 }
 
-/// Recortar, copiar, colar e mover.
+/// Recortar, copiar, duplicar, colar e mover.
 fn transfer_entries(target: &Target) -> Vec<MenuEntry> {
     let any = target.any;
     let mut entries = vec![
@@ -299,6 +299,13 @@ fn transfer_entries(target: &Target) -> Vec<MenuEntry> {
             shortcut!("C"),
             any,
             |s, _| s.copy_selection_to_clipboard(),
+        ),
+        entry(
+            Some(&icons::DUPLICATE),
+            t!("Duplicar", "Duplicate"),
+            "",
+            any,
+            |s, _| s.duplicate(s.selected_paths()),
         ),
         entry(
             Some(&icon::CLIPBOARD),

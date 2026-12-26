@@ -128,7 +128,12 @@ impl GtApp {
             // Com foco no painel esquerdo, cola DENTRO da pasta focada.
             ('v', folder) => self.paste_into(folder, false),
             ('z', _) if !shift => self.undo_last(),
-            ('a', _) => self.select_all(),
+            ('a', _) => {
+                self.select_all();
+                // O próximo comando de teclado (Menu ou Shift+F10) atua na lista
+                // mesmo quando a janela acabou de abrir.
+                tx.focus("list", true);
+            }
             _ => return false,
         }
         true
@@ -144,7 +149,7 @@ impl GtApp {
             Key::Function(2) => self.begin_rename_selected(),
             Key::Backspace => self.nav_up(),
             Key::Enter => self.open_selected(),
-            Key::Escape if self.ctrl.state.is_searching => self.ctrl.cancel_search(),
+            Key::Escape if self.ctrl.state.is_searching => self.cancel_search_input(),
             Key::Escape => self.clear_selection(),
             _ => return false,
         }
@@ -207,7 +212,6 @@ fn command_of(ev: &KeyEvent) -> char {
         Key::Command(c) if !mods.alt => c.to_ascii_lowercase(),
         Key::Insert if mods.cmd => 'c',
         Key::Insert if mods.shift => 'v',
-        Key::Delete if cfg!(windows) && mods.shift => 'x',
         _ => '\0',
     }
 }
@@ -236,8 +240,7 @@ mod tests {
         assert_eq!(command(Key::Insert, ctrl), 'c');
         assert_eq!(command(Key::Insert, shift), 'v');
         assert_eq!(command(Key::Insert, Mods::NONE), '\0');
-        let cut = if cfg!(windows) { 'x' } else { '\0' };
-        assert_eq!(command(Key::Delete, shift), cut);
+        assert_eq!(command(Key::Delete, shift), '\0');
         assert_eq!(command(Key::Delete, Mods::NONE), '\0');
     }
 }

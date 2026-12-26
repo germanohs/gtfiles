@@ -146,6 +146,20 @@ impl GtApp {
         self.transfer(paths, target, Transfer::Copy, as_root);
     }
 
+    /// Não alterar a área de transferência nem o recorte pendente.
+    pub(in crate::gui) fn duplicate(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let parents = self.tree_parents(&paths);
+        if let Some(id) = self.ctrl.start_duplicate(paths) {
+            self.refresh_tree_after(id, parents);
+            self.show_ops_panel();
+        } else {
+            self.toast(self.ctrl.state.status.clone(), ToastKind::Error);
+        }
+    }
+
     pub fn transfer(
         &mut self,
         paths: Vec<PathBuf>,

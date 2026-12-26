@@ -2,19 +2,19 @@
 
 <h1 align="center">GT Files</h1>
 
-<p align="center"><strong>Gerenciador de arquivos em Rust para Windows e Linux</strong></p>
+<p align="center"><strong>Gerenciador de arquivos em Rust para Linux</strong></p>
 
 [English](README.md) · **Português** · [v2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
-O GT Files roda no **Windows e no Linux (Wayland)**. No macOS e no X11, use as [versões anteriores](#macos-e-x11). Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
+O GT Files roda no **Linux (Wayland)**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 2.0.0 (pré-lançamento)** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
+**Baixar GT Files 2.0.0 (pré-lançamento)** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz)
 
 **Novidades da 2.0.0** · Interface nova, com colunas que mudam de lugar e de largura. [Ver mudanças](#novidades-da-200)
 
 ![GT Files 2.0.0 em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-200) · [Novidades](#novidades-da-200) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Plataformas](#recursos-por-plataforma) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-200) · [Novidades](#novidades-da-200) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
 
 ## Baixar 2.0.0
 
@@ -22,13 +22,11 @@ A versão 2.0.0 é um pré-lançamento. A versão estável mais recente é a [0.
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Windows x64 | [GTFiles.exe · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-windows-x86_64.zip) | Abra `GTFiles.exe` |
 | Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) | Execute `./GTFiles` |
-| macOS 12+ · Universal (0.0.17) | [GT Files.app · ZIP universal](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip) | Extraia e consulte o [guia para macOS](docs/macOS.md) |
 
 [SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-source.zip)
 
-Os pacotes de Windows e Linux incluem os manuais em português e inglês. O executável do Windows foi compilado com MinGW-w64 no Linux e não foi executado no Windows. O aplicativo para macOS tem assinatura ad hoc e não tem notarização da Apple.
+O pacote Linux inclui os manuais em português e inglês.
 
 ## Novidades da 2.0.0
 
@@ -36,7 +34,7 @@ Os pacotes de Windows e Linux incluem os manuais em português e inglês. O exec
 - **Colunas.** Arraste um título para mudar a coluna de lugar e uma divisória para mudar a largura, na lista de arquivos e nos resultados da pesquisa. Pelo teclado, chegue aos títulos com `Tab`, escolha um com as setas, ordene com `Enter` e veja as outras opções com `Shift+F10`.
 - **Ordenação.** No primeiro clique, a lista mostra os arquivos maiores primeiro, as datas mais recentes primeiro ou os nomes de A a Z.
 - **Resultados da pesquisa.** O local começa na pasta pesquisada, e os arquivos de mesmo nome ficam sempre na mesma ordem.
-- **O que saiu.** A versão 2 não tem o backup no Google Drive, não abre no X11 e não tem pacote para macOS.
+- **Plataforma.** Esta revisão é exclusiva para Linux com Wayland. Para X11, consulte a [versão anterior](#x11).
 - **CPU e memória.** Ao abrir uma pasta com 100 mil arquivos no Linux, o GT Files usou 600 ms de CPU nos três primeiros segundos, ante 350 ms na 0.0.20. A memória residente passou de 185 para 253 MiB. [Detalhes do teste](docs/benchmark/README.pt-BR.md#abertura-no-wayland)
 
 ## Desempenho
@@ -52,36 +50,7 @@ Os pacotes de Windows e Linux incluem os manuais em português e inglês. O exec
 
 Medianas de cinco execuções com dados sintéticos no Linux, sem interface e com otimizações para a CPU local. A comparação usa o código de `c23c9a3` e a revisão incorporada à 0.0.15. Os tempos de listagem, cópia e exclusão ficaram próximos dos anteriores. [Método e limites](docs/benchmark/estudos/revisao-2026-12-18.md) · [Dados por rodada](docs/benchmark/estudos/revisao-2026-12-18.csv)
 
-As comparações com outros gerenciadores de arquivos nas três seções seguintes foram feitas com a **0.0.14**.
-
-### macOS · GT Files e Finder
-
-Para copiar **10.000 arquivos de 4 KiB** no mesmo volume APFS, o GT Files levou **75,8% menos tempo** que o Finder. Entre volumes, as medianas foram **2.415 ms** no GT Files e **3.023 ms** no Finder.
-
-![Cópia de arquivos pequenos no GT Files e no Finder](docs/benchmark/v0.0.14/macos-small-pt.svg)
-
-Medianas de seis rodadas alternadas em uma VM Intel com Sonoma 14.8.9. No mesmo volume, o APFS pode clonar blocos. O segundo volume era uma imagem no mesmo disco virtual. [Método e resultados](docs/benchmark/README.pt-BR.md#macos--0014)
-
-**Arquivo de 1 GiB entre volumes.** O Finder levou 818,5 ms e o GT Files 824,5 ms. [Ver gráfico](docs/benchmark/v0.0.14/macos-large-pt.svg)
-
-**Pesquisa por conteúdo.** Em 10.000 arquivos de texto, os dois comandos retornaram os mesmos 100 caminhos. O GT Files leu o conteúdo em **33,92 ms** e o Spotlight consultou o índice já pronto em **120,34 ms**. [Gráfico da busca](docs/benchmark/v0.0.14/macos-search-pt.svg)
-
-### Windows: contra o Explorador, o robocopy e o RustyFiles
-
-![Tempos de cópia e exclusão no Windows: GT Files 0.0.14 e 0.0.13, RustyFiles, Explorador de Arquivos e robocopy](docs/benchmark/v0.0.14/windows-pt.svg)
-
-| Cópia no Windows | GT Files 0.0.14 | GT Files 0.0.13 | [RustyFiles](https://github.com/gelenmedya/rustyfiles) | Explorador | `robocopy /MT:128` |
-|---|---:|---:|---:|---:|---:|
-| 10.000 arquivos pequenos (40 MB) | **1,16 s** | 1,22 s | 1,72 s | 9,15 s | 1,55 s |
-| 150 mídias (3,3 GB) | 0,32 s | 0,33 s | 0,46 s | 0,83 s | **0,31 s** |
-| Um arquivo de 1,5 GB | **0,33 s** | 0,47 s | **0,33 s** | 0,35 s | **0,33 s** |
-| Um arquivo de 4,3 GB | **0,93 s** | 1,77 s | 1,35 s | 1,38 s | 1,39 s |
-
-- **Arquivos pequenos:** 7,9 vezes mais rápido que o Explorador e 1,3 vez mais rápido que o `robocopy` com 128 threads.
-- **Arquivo de 4,3 GB:** cerca de 1,5 vez mais rápido que o Explorador, o `robocopy` e o RustyFiles. Excluir essa cópia logo depois leva cerca de 1 ms, contra 0,27 s a 0,30 s nos outros.
-- **Onde empata:** nas mídias e no arquivo de 1,5 GB, GT Files, RustyFiles e `robocopy` ficam a até 0,02 s um do outro.
-
-Máquina virtual com Windows Server 2025, cópia dentro do mesmo disco virtual e depois exclusão definitiva da cópia. Cada programa rodou sem janela, em ordem alternada. O Explorador rodou pelo próprio motor de cópia (`IFileOperation`, que o Copiar e Colar chamam), sem perguntas. Mediana de 5 rodadas, 9 nos dois arquivos grandes. O RustyFiles foi compilado do código-fonte, no commit c1114dd, com o mesmo alvo MinGW-w64. Discos reais, HDs e pen drives não foram testados. [Tempos de exclusão e dados brutos](docs/benchmark/README.pt-BR.md#windows--0014)
+A comparação a seguir usa o GT Files **0.0.14**.
 
 ### Linux: contra cp, rsync, Nautilus e Dolphin
 
@@ -119,23 +88,23 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 
 ### Copiar, mover e colar
 
-- **Área de transferência do sistema.** O que você copia no Explorador do Windows, no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
+- **Área de transferência do sistema.** O que você copia no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
 - **Copiar para… e Mover para…** abrem um seletor de pasta. **Colar dentro desta pasta** cola numa pasta sem abri-la.
 - **Arrastar dentro da janela** para uma pasta da lista, do painel esquerdo ou da barra de endereço. No mesmo disco o arrasto move; entre discos ele copia. `Ctrl` força copiar e `Shift` força mover.
-- **Arrastar para outro aplicativo.** Arraste um arquivo para fora da janela e solte no editor, no navegador ou em outra pasta. Funciona no Windows e no Wayland, inclusive a partir dos resultados da pesquisa.
+- **Arrastar para outro aplicativo.** Arraste um arquivo para fora da janela e solte no editor, no navegador ou em outra pasta. Também funciona nos resultados da pesquisa.
 - **Receber arquivos** arrastados de outro programa.
 - **Nomes repetidos.** Antes de começar, o programa pergunta: substituir, manter os dois ou cancelar.
 - **Cópia em paralelo.** Primeiro o inventário completo da origem, depois a execução com vários arquivos ao mesmo tempo. Um arquivo só aparece no destino quando está completo.
-- **O que é preservado:** datas, permissões, atributos estendidos e arquivos esparsos no Linux; datas, atributos e fluxos alternativos de dados no Windows.
+- **Metadados.** O programa preserva datas, permissões, atributos estendidos de usuário e arquivos esparsos nos sistemas de arquivos compatíveis.
 - **Clonagem de blocos** pode acelerar as cópias em volumes compatíveis com Btrfs, XFS e bcachefs no Linux.
 - **Gravação contínua no Linux** é opcional. Em [Configurações → Desempenho](docs/MANUAL.pt-BR.md#9-operações-e-desempenho), você pode antecipar a gravação e esperar pela sincronização dos dados em arquivos locais a partir de 32 MiB.
-- **Arquivos grandes no Windows:** a partir de 1 GiB, a cópia não passa pelo cache do sistema.
 - **Mover entre discos:** a origem só é apagada depois que tudo foi copiado sem erro.
-- **Acesso de administrador.** No Windows e no Linux, é possível solicitar permissão para copiar e excluir em pastas protegidas. O Linux também permite mover como administrador.
+- **Acesso de administrador.** O Polkit pode solicitar autorização para copiar, mover e excluir arquivos em pastas protegidas.
 
 ### Criar, renomear, excluir e desfazer
 
 - **Nova pasta** (`Ctrl+Shift+N`) e **novo arquivo vazio**.
+- **Duplicar** no menu do botão direito cria uma cópia de cada arquivo ou pasta ao lado do original. O GT Files escolhe um nome livre e preserva a área de transferência. Disponível na versão em desenvolvimento.
 - **Renomear** com `F2`.
 - **Excluir** com `Delete`. A exclusão é permanente, sem lixeira, e sempre pede confirmação.
 - **Desfazer** com `Ctrl+Z`: renomear, criar, mover e copiar. Exclusões não podem ser desfeitas.
@@ -161,18 +130,20 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 - **Página Operações** com cada cópia, movimentação, exclusão e compactação: percentual, arquivos e bytes processados, velocidade, arquivos por segundo e tempo restante.
 - **Várias operações ao mesmo tempo**, cada uma com o próprio botão de cancelar.
 - **Lista de ocorrências** com os arquivos que não puderam ser copiados ou excluídos.
-- **Threads ajustáveis** de 1 a 64 para o inventário e para a execução, com três perfis prontos: Padrão, HD/USB e NVMe máximo.
+- **Threads ajustáveis** de 1 a 64 para o inventário e a execução. Escolha Padrão, HD/USB, [Maquina DEV](docs/MANUAL.pt-BR.md#maquina-dev) ou NVMe máximo.
 
-![Ajustes de desempenho com os perfis de threads](docs/images/08_desempenho_threads.png)
+O perfil **Maquina DEV** está no código em desenvolvimento. O pacote publicado da versão 2.0.0 ainda traz os três perfis anteriores.
+
+![Ajustes de desempenho com os perfis de threads](docs/images/08_desempenho_threads_pt-BR.png)
 
 ### Unidades, rede e compartilhamento
 
 - **Este computador:** discos, partições e unidades USB, com espaço usado e livre.
 - **Ejetar com segurança** uma unidade removível.
-- **Montar e desmontar** (Linux), inclusive volumes criptografados com LUKS. A senha nunca é gravada em disco. No Windows o próprio sistema monta as unidades.
+- **Montar e desmontar**, inclusive volumes criptografados com LUKS. A senha nunca é gravada em disco.
 - **Rede:** computadores encontrados na rede local e atalhos salvos.
-- **Conectar a servidor** por SMB nos dois sistemas e, no Linux, também por SFTP, NFS, FTP e WebDAV. As senhas não são gravadas.
-- **Compartilhar uma pasta** na rede local pelo Samba (Linux), com acesso de convidados e permissão por usuário.
+- **Conectar a servidor** por SMB, SFTP, NFS, FTP e WebDAV. O programa não grava as senhas.
+- **Compartilhar uma pasta** na rede local pelo Samba, com acesso de convidados e permissão por usuário.
 
 ### Compactar e extrair
 
@@ -196,7 +167,7 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 - **Idioma** português, inglês ou o do sistema.
 - **Janela adaptável:** a navegação se recolhe em janelas médias e estreitas.
 - **Colunas, altura das linhas e painel de detalhes** configuráveis.
-- **Tamanho da janela** lembrado. A posição também, no Windows e, com uma regra de janela, no KDE Plasma.
+- **Tamanho da janela.** O programa restaura o tamanho ao abrir. No KDE Plasma, uma regra do KWin pode lembrar a posição.
 - **Sem botão Salvar:** toda opção vale na hora.
 
 | Tema claro | Janela estreita |
@@ -226,49 +197,32 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 
 O [manual](docs/MANUAL.pt-BR.md) explica cada função em detalhe, os programas opcionais e os limites conhecidos.
 
-## Recursos por plataforma
+## Requisitos
 
-| Recurso | Windows | Linux |
-|---|---|---|
-| Navegar, copiar, mover, excluir, pesquisar | sim | sim |
-| Compactar e extrair | 7-Zip | 7-Zip |
-| Arrastar para outro aplicativo | sim | sim |
-| Cópia de arquivos grandes sem o cache do sistema | a partir de 1 GiB | — |
-| Clonagem de blocos | não | Btrfs, XFS, bcachefs |
-| Montar unidades | automático | sim, inclusive LUKS |
-| Conectar a servidor | SMB | SMB, SFTP, NFS, FTP e WebDAV |
-| Compartilhar pasta pelo Samba | não | sim |
-| Índice local de pesquisa | não | sim |
+O pacote para Linux x86-64 requer Wayland e glibc 2.35 ou mais recente.
 
 No Linux, alguns recursos usam programas opcionais: `udisks2` para montar unidades, `avahi` e `smbclient` para a rede, `samba` para compartilhar, `7zip` para compactar e `poppler` para pesquisar em PDF. A [lista completa](docs/MANUAL.pt-BR.md#1-instalar-e-abrir) está no manual.
 
-### macOS e X11
+### X11
 
-A versão 2 não tem pacote para macOS e não abre em sessões X11. No macOS, use o [GT Files 0.0.17](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17). No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20), que também tem o backup no Google Drive.
-
-![GT Files 0.0.15 no macOS, com a pasta de ícones selecionada e o painel de detalhes aberto](docs/images/09_macos.png)
-
-A versão 0.0.15 passou em [105 testes por arquitetura](https://github.com/germanohs/gtfiles/actions/runs/50372661207) no macOS 15. A janela acima foi aberta no Apple Silicon depois da verificação da assinatura do aplicativo extraído. **A exclusão é permanente.** [Guia de instalação](docs/macOS.md)
+No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20).
 
 ## Compilar a partir do código-fonte
 
-Para macOS, use a tag `v0.0.17` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
-
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
+Para compilar esta revisão, abra um terminal na raiz dos fontes extraídos. A tag `v2.0.0` nos links acima corresponde à distribuição original.
+
 ```bash
-git clone --branch v2.0.0 https://github.com/germanohs/gtfiles.git
-cd gtfiles
 cargo test --locked
 GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
 
-O pacote Linux publicado usa o alvo x86-64 genérico. A compilação local usa as instruções da CPU do próprio computador. No Linux, [`scripts/release/build.sh`](scripts/release/build.sh) gera os executáveis publicados para Linux e Windows. Para gerar o executável Windows x64 a partir do Linux, instale o MinGW-w64 e execute os comandos abaixo.
+A compilação local usa as instruções da CPU deste computador. Para gerar o pacote de distribuição para Linux x86-64 genérico, use o [script de compilação](scripts/release/build.sh).
 
 ```bash
-rustup target add x86_64-pc-windows-gnu
-GT_NO_BUMP=1 cargo build --release --locked --target x86_64-pc-windows-gnu
+bash scripts/release/build.sh
 ```
 
 ## Licença

@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kit_rune::rune::{Image, ImageCache, ImageLimits, Waker};
 
@@ -21,6 +21,8 @@ static SVG_TURN: Mutex<()> = Mutex::new(());
 const IMAGE_SIDE: f32 = 460.0;
 /// Quem percorre a pasta com as setas não espera a leitura de cada foto pelo caminho.
 const IMAGE_DELAY: Duration = Duration::from_millis(120);
+/// Primeiro texto imediato. Ao manter uma seta pressionada, só abrir o último.
+const RAPID_SELECTION: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -47,6 +49,8 @@ pub(super) struct ItemPreview {
     version: u64,
     pub(super) item: ExplorerItem,
     cancel: CancelToken,
+    selected: Instant,
+    delay: Duration,
     request: Request<PreviewData>,
 }
 
@@ -63,8 +67,10 @@ impl ItemPreview {
         waker: &Waker,
         version: u64,
         item: Option<&ExplorerItem>,
+        now: Instant,
     ) -> bool {
-        let Some(item) = item.filter(|item| item.is_symlink || kind_of(item).is_some()) else {
+        let kind = item.and_then(kind_of);
+        let Some(item) = item.filter(|item| item.is_symlink || kind.is_some()) else {
             *slot = None;
             return false;
         };
@@ -72,22 +78,46 @@ impl ItemPreview {
             .as_ref()
             .is_none_or(|old| !old.still_valid(version, item))
         {
-            // O cancelamento do anterior vem antes de começar o próximo.
-            *slot = None;
-            let (path, kind, link) = (item.full_path.clone(), kind_of(item), item.is_symlink);
-            let cancel = CancelToken::new();
-            let (worker_cancel, worker_waker) = (cancel.clone(), waker.clone());
-            let request = Request::start(waker, move || {
-                Ok(read(&path, link, kind, &worker_waker, &worker_cancel))
+            let rapid = slot.as_ref().is_some_and(|old| {
+                old.item.full_path != item.full_path
+                    && now.saturating_duration_since(old.selected) < RAPID_SELECTION
             });
+            let delay = match kind {
+                Some(Kind::Image) => IMAGE_DELAY,
+                Some(Kind::Text) if rapid => RAPID_SELECTION,
+                _ => Duration::ZERO,
+            };
+            // Substituir o slot cancela a leitura anterior. O relógio da janela
+            // cuida da espera, sem criar uma thread para cada item de passagem.
             *slot = Some(Self {
                 version,
                 item: item.clone(),
-                cancel,
-                request,
+                cancel: CancelToken::new(),
+                selected: now,
+                delay,
+                request: Request::Idle,
             });
         }
-        slot.as_mut().is_some_and(|current| current.request.poll())
+        let Some(current) = slot else { return false };
+        if current.remaining(now) == Some(Duration::ZERO) {
+            let (path, link) = (item.full_path.clone(), item.is_symlink);
+            let (worker_cancel, worker_waker) = (current.cancel.clone(), waker.clone());
+            current.request = Request::start(waker, move || {
+                Ok(read(&path, link, kind, &worker_waker, &worker_cancel))
+            });
+            // Se a thread não pôde iniciar, não haverá um aviso posterior.
+            if matches!(current.request, Request::Done(_)) {
+                return true;
+            }
+        }
+        current.request.poll()
+    }
+
+    pub(super) fn remaining(&self, now: Instant) -> Option<Duration> {
+        matches!(self.request, Request::Idle).then(|| {
+            self.delay
+                .saturating_sub(now.saturating_duration_since(self.selected))
+        })
     }
 
     /// Reler a pasta (`version`) não descarta a prévia de um arquivo que não mudou. Um link e uma
@@ -193,9 +223,6 @@ fn read(
             .ok()
             .map(|t| t.to_string_lossy().into_owned());
     }
-    if kind == Some(Kind::Image) {
-        std::thread::sleep(IMAGE_DELAY);
-    }
     if cancel.is_cancelled() {
         return data;
     }
@@ -217,7 +244,6 @@ fn read(
 fn open_file(path: &Path, max: u64) -> io::Result<Option<File>> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         // Um link pode apontar para uma fila FIFO ou terminal.
@@ -288,7 +314,6 @@ fn read_image(path: &Path, waker: &Waker, cancel: &CancelToken) -> io::Result<Op
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use std::time::Instant;
 
     fn waker() -> Waker {
         std::sync::Arc::new(|| {})
@@ -296,11 +321,11 @@ mod tests {
 
     fn preview<'a>(slot: &'a mut Option<ItemPreview>, item: &ExplorerItem) -> &'a PreviewData {
         let limit = Instant::now() + Duration::from_secs(5);
-        let mut received = ItemPreview::update(slot, &waker(), 2, Some(item));
-        while !received && slot.as_ref().unwrap().request.pending() {
+        let mut received = ItemPreview::update(slot, &waker(), 2, Some(item), Instant::now());
+        while !received && slot.as_ref().unwrap().result().is_none() {
             assert!(Instant::now() < limit);
             std::thread::sleep(Duration::from_millis(1));
-            received = ItemPreview::update(slot, &waker(), 2, Some(item));
+            received = ItemPreview::update(slot, &waker(), 2, Some(item), Instant::now());
         }
         slot.as_ref().unwrap().result().unwrap().unwrap()
     }
@@ -313,6 +338,63 @@ mod tests {
     }
 
     #[test]
+    fn nao_cria_thread_para_cada_foto_de_passagem() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("imagem.png");
+        std::fs::write(&path, b"arquivo de teste").unwrap();
+        let mut photo = ExplorerItem::from_path(&path).unwrap();
+        let mut slot = None;
+        for i in 0..32 {
+            photo.full_path = dir.path().join(format!("{i}.png"));
+            assert!(!ItemPreview::update(
+                &mut slot,
+                &waker(),
+                0,
+                Some(&photo),
+                Instant::now()
+            ));
+            assert!(
+                matches!(slot.as_ref().unwrap().request, Request::Idle),
+                "a espera da foto não deve ocupar uma thread"
+            );
+        }
+        ItemPreview::update(&mut slot, &waker(), 0, None, Instant::now());
+        assert!(slot.is_none());
+    }
+
+    #[test]
+    fn primeiro_texto_imediato_e_apenas_o_ultimo_de_uma_sequencia_rapida() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, c] = ["um.txt", "dois.txt", "tres.txt"].map(|name| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            ExplorerItem::from_path(&path).unwrap()
+        });
+        let mut slot = None;
+        let start = Instant::now();
+        ItemPreview::update(&mut slot, &waker(), 2, Some(&a), start);
+        assert!(slot.as_ref().unwrap().remaining(start).is_none());
+        let next = start + RAPID_SELECTION / 2;
+        ItemPreview::update(&mut slot, &waker(), 2, Some(&b), next);
+        let skipped = slot.as_ref().unwrap();
+        assert_eq!(skipped.remaining(next), Some(RAPID_SELECTION));
+        let cancel = skipped.cancel.clone();
+        let last = next + RAPID_SELECTION / 2;
+        ItemPreview::update(&mut slot, &waker(), 2, Some(&c), last);
+        assert!(cancel.is_cancelled());
+        let early = next + RAPID_SELECTION;
+        ItemPreview::update(&mut slot, &waker(), 2, Some(&c), early);
+        assert_eq!(
+            slot.as_ref().unwrap().remaining(early),
+            Some(RAPID_SELECTION / 2)
+        );
+        let due = last + RAPID_SELECTION;
+        ItemPreview::update(&mut slot, &waker(), 2, Some(&c), due);
+        assert!(slot.as_ref().unwrap().remaining(due).is_none());
+        assert_eq!(text(preview(&mut slot, &c)), Some("tres.txt"));
+    }
+
+    #[test]
     fn so_o_arquivo_que_mudou_ou_outra_selecao_descarta_a_previa() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("teste.txt");
@@ -321,12 +403,14 @@ mod tests {
         let cancel = CancelToken::new();
         let (tx, rx) = mpsc::channel();
         let mut slot = Some(ItemPreview {
+            selected: Instant::now(),
+            delay: Duration::ZERO,
             version: 1,
             item: before.clone(),
             cancel: cancel.clone(),
             request: Request::Pending(rx),
         });
-        ItemPreview::update(&mut slot, &waker(), 2, Some(&before));
+        ItemPreview::update(&mut slot, &waker(), 2, Some(&before), Instant::now());
         assert!(!cancel.is_cancelled(), "a pasta foi relida, o arquivo não");
 
         std::fs::write(&path, b"mais novo").unwrap();
@@ -341,7 +425,7 @@ mod tests {
         std::fs::write(&other, b"outra").unwrap();
         let item = ExplorerItem::from_path(&other).unwrap();
         assert_eq!(text(preview(&mut slot, &item)), Some("outra"));
-        ItemPreview::update(&mut slot, &waker(), 2, None);
+        ItemPreview::update(&mut slot, &waker(), 2, None, Instant::now());
         assert!(slot.is_none(), "sem um item não fica prévia");
     }
 
@@ -356,6 +440,8 @@ mod tests {
             ..Default::default()
         };
         let mut slot = Some(ItemPreview {
+            selected: Instant::now(),
+            delay: Duration::ZERO,
             version: 1,
             item: item.clone(),
             cancel: CancelToken::new(),
@@ -364,7 +450,6 @@ mod tests {
         assert_eq!(text(preview(&mut slot, &item)), Some("nota"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn previa_do_link_inclui_destino_e_texto_com_limite_de_linhas() {
         let dir = tempfile::tempdir().unwrap();
@@ -425,10 +510,10 @@ mod tests {
 
         let turn = SVG_TURN.lock().unwrap();
         let (mut waiting, mut slot) = (None, None);
-        ItemPreview::update(&mut waiting, &waker(), 2, Some(&drawing));
+        ItemPreview::update(&mut waiting, &waker(), 2, Some(&drawing), Instant::now());
         let content = &preview(&mut slot, &photo).content;
         assert!(matches!(content, Some(Content::Image(_))));
-        ItemPreview::update(&mut waiting, &waker(), 2, Some(&drawing));
+        ItemPreview::update(&mut waiting, &waker(), 2, Some(&drawing), Instant::now());
         assert!(waiting.as_ref().unwrap().request.pending());
         drop(turn);
         let content = &preview(&mut waiting, &drawing).content;

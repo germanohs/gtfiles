@@ -15,7 +15,6 @@ use crate::app::content_reader::{
 };
 use crate::app::find_text_worker::FindTextContentWorker;
 use crate::app::regex_stream;
-#[cfg(target_os = "linux")]
 use crate::app::trigram;
 use crate::core::binary_filter::is_skippable_binary_extension;
 use crate::core::models::ContentSearchSummary;
@@ -24,8 +23,6 @@ use crate::core::parallel::{WalkDecision, WalkEntry, walk_roots};
 use crate::core::search_query::{
     CompiledSearchQuery, ContentSearchMode, SearchQueryError, SearchRequest,
 };
-#[cfg(any(target_os = "macos", windows))]
-use crate::platform::fs_ops;
 
 /// Candidatos à leitura de conteúdo viajam em lotes da varredura para os leitores: um por um, cada
 /// arquivo custava um acorda-e-dorme de thread na fila, mais caro que ler o próprio arquivo.
@@ -57,7 +54,6 @@ struct Batch {
     queued: Vec<ReadJob>,
     bytes: u64,
     since: Option<Instant>,
-    #[cfg(target_os = "linux")]
     scratch: trigram::Scratch,
 }
 
@@ -84,7 +80,6 @@ pub(super) struct SearchRun<'a> {
     pub(super) query: &'a CompiledSearchQuery,
     pub(super) cancel: &'a CancelToken,
     pub(super) counters: &'a SearchCounters,
-    #[cfg(target_os = "linux")]
     pub(super) index: Option<&'a trigram::Index>,
 }
 
@@ -264,7 +259,6 @@ impl SearchRun<'_> {
         );
         let mut hits = Vec::new();
         for batch in batches {
-            #[cfg(target_os = "linux")]
             if let Some(idx) = self.index {
                 let mut scratch = batch.scratch;
                 idx.submit(&mut scratch);
@@ -295,13 +289,6 @@ impl SearchRun<'_> {
             return WalkDecision::Skip;
         }
         if entry.file_type.is_dir() && !entry.file_type.is_symlink() {
-            #[cfg(any(target_os = "macos", windows))]
-            if self.request.search_subfolders
-                && !self.request.show_hidden
-                && fs_ops::is_hidden_dir_entry(entry.entry)
-            {
-                return WalkDecision::Skip;
-            }
             return WalkDecision::Descend;
         }
         if entry.file_type.is_file()
@@ -341,16 +328,11 @@ impl SearchRun<'_> {
                 return None;
             }
         };
-        #[cfg(any(target_os = "macos", windows))]
-        if !request.show_hidden && fs_ops::is_hidden_entry(&shown_name, Some(&meta)) {
-            return None;
-        }
         let modified = meta.modified().ok();
         let created = meta.created().ok();
         if !query.matches_dates(modified, created, meta.accessed().ok()) {
             return None;
         }
-        #[cfg(target_os = "linux")]
         let data = match self.index {
             Some(index) if !is_document_path(&path) => {
                 match index.probe(&path, &meta, &mut batch.scratch) {
@@ -361,8 +343,6 @@ impl SearchRun<'_> {
             }
             _ => None,
         };
-        #[cfg(not(target_os = "linux"))]
-        let data = None;
         Some(ReadJob {
             file: FileSearchMatch {
                 full_path: path,
@@ -428,7 +408,6 @@ mod tests {
             query: &query,
             cancel: &cancel,
             counters: &counters,
-            #[cfg(target_os = "linux")]
             index: None,
         };
         let hits = run.run(dir.path().to_owned(), 4, 2).unwrap();

@@ -210,13 +210,23 @@ fn menu_collapses_and_opens_with_the_keyboard() {
             .count()
     };
     assert_eq!(labels(&rt), 1);
-    rt.click("nav-toggle");
-    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt).as_deref(), Some("Recolher menu"));
+    press(&mut rt, Key::Enter);
     assert_eq!(labels(&rt), 0, "recolhido, só os ícones");
     assert_eq!(focused(&rt).as_deref(), Some("Expandir menu"));
     press(&mut rt, Key::Enter);
     assert_eq!(labels(&rt), 1);
     assert_eq!(focused(&rt).as_deref(), Some("Recolher menu"));
+
+    // O clique recolhe o menu sem capturar o próximo Enter da página.
+    let mut pointer = open(false, 1200.0);
+    pointer.click("nav-toggle");
+    pointer.frame(1.0 / 60.0);
+    assert_eq!(labels(&pointer), 0);
+    assert_eq!(focused(&pointer), None);
+    press(&mut pointer, Key::Enter);
+    assert_eq!(labels(&pointer), 0);
 
     let narrow = open(false, 800.0);
     assert!(

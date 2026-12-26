@@ -36,9 +36,7 @@ impl ExplorerController {
         let mut count = 0usize;
         let mut outcome = EventOutcome::default();
         while let Ok(ev) = self.rx.try_recv() {
-            // Chega a cada 2 segundos, da conferência das unidades.
-            count += usize::from(!matches!(ev, UiEvent::SidebarUnchanged));
-            self.apply_event(ev, &mut outcome);
+            count += usize::from(self.apply_event(ev, &mut outcome));
         }
         if !outcome.operations_finished.is_empty()
             && self.state.close_after_cancel
@@ -50,7 +48,8 @@ impl ExplorerController {
         (count, outcome)
     }
 
-    fn apply_event(&mut self, ev: UiEvent, out: &mut EventOutcome) {
+    /// Devolve se a mensagem pode ter alterado a tela.
+    fn apply_event(&mut self, ev: UiEvent, out: &mut EventOutcome) -> bool {
         match ev {
             UiEvent::DirectoryPreview { version, items } => {
                 if self.state.load_version == version && self.state.is_loading {
@@ -65,14 +64,12 @@ impl ExplorerController {
             | UiEvent::AdvancedSearchFinished { version, .. }
                 if version != self.state.load_version => {}
             UiEvent::DirectoryLoaded {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 watch,
                 prepared,
                 items,
                 status,
                 ..
             } => {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
                     self.watch = watch;
                 }
@@ -195,13 +192,25 @@ impl ExplorerController {
                 notify_hotplug,
             } => {
                 self.state.last_storage_signature = sig;
+                // Uma montagem interna (por exemplo a do portal de documentos)
+                // muda /proc/mounts sem alterar nenhuma unidade exibida.
+                if notify_hotplug
+                    && self.state.storage_volumes == storage_volumes
+                    && self.state.mounted_network_shares == mounted_network_shares
+                {
+                    self.finish_sidebar_refresh();
+                    return false;
+                }
                 self.state.storage_volumes = storage_volumes;
                 self.state.mounted_network_shares = mounted_network_shares;
                 out.refresh_sidebar = true;
                 out.hotplug_refreshed |= notify_hotplug;
                 self.finish_sidebar_refresh();
             }
-            UiEvent::SidebarUnchanged => self.finish_sidebar_refresh(),
+            UiEvent::SidebarUnchanged => {
+                self.finish_sidebar_refresh();
+                return false;
+            }
             UiEvent::SettingsSaved(result) => self.state.settings_saved(result),
             UiEvent::DirectoryTreeExported {
                 status,
@@ -238,6 +247,7 @@ impl ExplorerController {
                 self.finish_external(id, status, error, refresh, out);
             }
         }
+        true
     }
 
     /// Uma unidade ou pasta de rede entrou ou saiu.
@@ -298,6 +308,41 @@ mod tests {
         })
         .unwrap();
         assert_eq!(ctrl.poll_events().0, 1);
+    }
+
+    #[test]
+    fn only_a_visible_hotplug_change_redraws_and_notifies() {
+        let mut ctrl = ExplorerController::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        ctrl.rx = rx;
+        let share = MountedNetworkShare {
+            display_name: "projetos".into(),
+            mount_point: "/mnt/projetos".into(),
+            source: String::new(),
+            protocol_label: "SMB".into(),
+            unmount_kind: NetworkUnmountKind::SessionManaged,
+        };
+        for (sig, shares, changed) in [
+            (1, vec![], false),
+            (2, vec![share.clone()], true),
+            (3, vec![share], false),
+            (4, vec![], true),
+        ] {
+            ctrl.sidebar_refreshing = true;
+            tx.send(UiEvent::SidebarRefreshed {
+                sig,
+                storage_volumes: vec![],
+                mounted_network_shares: shares,
+                notify_hotplug: true,
+            })
+            .unwrap();
+            let (count, out) = ctrl.poll_events();
+            assert_eq!(count, usize::from(changed));
+            assert_eq!(out.refresh_sidebar, changed);
+            assert_eq!(out.hotplug_refreshed, changed);
+            assert_eq!(ctrl.state.last_storage_signature, sig);
+            assert!(!ctrl.sidebar_refreshing);
+        }
     }
 
     #[test]

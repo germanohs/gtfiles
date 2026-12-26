@@ -77,18 +77,19 @@ impl GtApp {
         self.apply_tree_start_state(is_closed("inicio"), is_closed("sistema"));
     }
 
-    pub(super) fn sidebar(&self, k: &Kit) -> El {
+    pub(super) fn sidebar(&self, k: &Kit, width: f32) -> El {
+        let (left, right) = (8.0, 12.0);
         col()
             .key("sidebar")
             .role("navigation")
             .label(t!("Painel esquerdo", "Left pane"))
             .w_full()
-            .pl(8.0)
+            .pl(left)
             // A barra de rolagem fica à direita das linhas, sem cobrir o destaque delas.
-            .pr(12.0)
+            .pr(right)
             .py(8.0)
             .gap(12.0)
-            .child(self.tree_group(k))
+            .child(self.tree_group(k, width - left - right))
             .child(self.favorites_group(k))
             .child(self.volumes_group(k))
             .child(self.network_group(k))

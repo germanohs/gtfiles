@@ -62,6 +62,28 @@ fn focused(rt: &Runtime<GtApp>) -> String {
 }
 
 #[test]
+fn sucesso_na_pesquisa_fica_no_status_sem_cobrir_os_arquivos() {
+    let folder = sample("busca-status");
+    let mut rt = open_search(&folder, (1200.0, 800.0), true);
+    write(&mut rt, "search-name", "*.txt");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    settle(&mut rt);
+    let status = &rt.state.ctrl.state.status;
+    assert!(status.contains("3 encontrados"), "{status}");
+    let elements = rt.elements();
+    assert!(
+        elements
+            .iter()
+            .any(|e| e.role == "status" && e.text.as_ref() == Some(status))
+    );
+    assert!(!elements.iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|text| text.contains("Pesquisa concluída"))
+    }));
+}
+
+#[test]
 fn searches_with_the_keyboard_and_walks_the_results() {
     let folder = sample("busca-teclado");
     let mut rt = open_search(&folder, (1200.0, 800.0), true);
@@ -78,7 +100,10 @@ fn searches_with_the_keyboard_and_walks_the_results() {
         "{found:?}"
     );
     assert!(
-        found[1].starts_with(&format!("c.txt {one} {base}/sub ")),
+        found[1].starts_with(&format!(
+            "c.txt {one} {base}{}sub ",
+            std::path::MAIN_SEPARATOR
+        )),
         "{found:?}"
     );
 
@@ -115,7 +140,7 @@ fn the_menu_copies_the_path_and_opens_the_folder() {
     let mut rt = open_search(&folder, (1200.0, 800.0), false);
     write(&mut rt, "search-contents", "o total");
     enter(&mut rt);
-    let file = folder.0.join("sub/c.txt");
+    let file = folder.0.join("sub").join("c.txt");
     let menu = |rt: &mut Runtime<GtApp>, item: &str| {
         let (x, y) = rt.find("r0").unwrap();
         rt.secondary_down(x, y);
@@ -128,6 +153,16 @@ fn the_menu_copies_the_path_and_opens_the_folder() {
     let copied = rt.take_copy_request().unwrap();
     assert_eq!(copied.content().text(), file.to_string_lossy());
     assert!(rt.state.adv_search.menu.is_none());
+
+    menu(&mut rt, t!("Duplicar", "Duplicate"));
+    settle(&mut rt);
+    let duplicate = folder.0.join("sub").join("c (2).txt");
+    assert_eq!(
+        std::fs::read(duplicate).unwrap(),
+        std::fs::read(&file).unwrap()
+    );
+    assert!(rt.state.adv_search.menu.is_none());
+    assert!(!folder.0.join("c (2).txt").exists());
 
     menu(
         &mut rt,
@@ -493,4 +528,129 @@ fn bench_list() {
         "{rows} linhas: mediana {:.3} ms, pior {:.3} ms",
         times[100], times[199]
     );
+}
+
+#[test]
+fn pesquisa_longa_pula_ate_o_proximo_arquivo_sem_montar_todas_as_linhas() {
+    use crate::core::models::{ContentMatchLine, ContentSearchSummary, ExplorerItem};
+    use crate::core::search_results::ResultRows;
+    use crate::gui::filelist::KEY_COUNT;
+    let folder = sample("busca-longa");
+    let mut rt = open_search(&folder, (1200.0, 800.0), true);
+    let mut first = ExplorerItem::from_path(&folder.0.join("a.txt")).unwrap();
+    let last = ExplorerItem::from_path(&folder.0.join("b.rs")).unwrap();
+    first.content_matches = Some(ContentSearchSummary {
+        matching_lines: 10_000,
+        lines: (1..=10_000)
+            .map(|line_number| ContentMatchLine {
+                line_number,
+                text: "encontrado".into(),
+                matches: vec![(0, 10)],
+            })
+            .collect(),
+        preview_truncated: false,
+    });
+    rt.update(|s, _| {
+        let st = &mut s.ctrl.state;
+        st.active_tab_mut().active_search_request = Some(SearchRequest::default());
+        st.all_items = std::sync::Arc::new(vec![first, last]);
+        st.visible = std::sync::Arc::new(vec![0, 1]);
+        st.result_rows = ResultRows::build(&st.all_items, &st.visible, st.result_order);
+    });
+    KEY_COUNT.with(|n| n.set(0));
+    settle(&mut rt);
+    let count = KEY_COUNT.with(|n| n.get());
+    assert!(count < 2000, "{count} chaves na abertura dos resultados");
+    rt.click("r0");
+    press(&mut rt, Key::Down, Mods::NONE);
+    rt.settle_all();
+    assert_eq!(rt.state.current_result(), Some(10002));
+    assert!(rt.find("r10002").is_some(), "fim da pesquisa");
+    press(&mut rt, Key::Up, Mods::NONE);
+    rt.settle_all();
+    assert_eq!(rt.state.current_result(), Some(0));
+    assert!(rt.find("r0").is_some(), "início da pesquisa");
+}
+
+#[test]
+fn ordenar_lista_grande_nao_bloqueia_nem_substitui_uma_nova_busca() {
+    use crate::core::models::ExplorerItem;
+    use crate::core::search_results::ResultRows;
+    use crate::gui::desktop::DialogPurpose;
+
+    let folder = sample("ordenacao-grande");
+    let mut rt = open_search(&folder, (1200.0, 800.0), true);
+    let file = ExplorerItem::from_path(&folder.0.join("a.txt")).unwrap();
+    const N: usize = 25_001;
+    rt.update(|s, _| {
+        let st = &mut s.ctrl.state;
+        st.all_items = (0..N)
+            .map(|i| ExplorerItem {
+                name: format!("{i:05}.txt"),
+                full_path: folder.0.join(format!("{i:05}.txt")),
+                size: i as u64,
+                ..file.clone()
+            })
+            .collect::<Vec<_>>()
+            .into();
+        st.visible = (0..N).collect::<Vec<_>>().into();
+        st.active_tab_mut().active_search_request = Some(SearchRequest::default());
+        st.result_rows = ResultRows::build(&st.all_items, &st.visible, st.result_order);
+        s.mark_result(0);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    let (x, y) = rt.find("results-list").unwrap();
+    rt.wheel_xy(x, y, 0.0, -1600.0);
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(
+        rt.state.adv_search.viewport.0 > 0.0,
+        "vista {:?}, r0={:?}",
+        rt.state.adv_search.viewport,
+        rt.find("r0")
+    );
+    rt.update(|s, _| {
+        s.sort_results(SortColumn::Size);
+        assert_eq!(
+            s.ctrl.state.result_rows.file_at(0),
+            Some(0),
+            "o clique deve voltar antes de trocar as linhas"
+        );
+        s.sort_results(SortColumn::Name);
+        s.sort_results(SortColumn::Name);
+        s.mark_result(2);
+        let DialogPurpose::ExportResults { files, .. } = s.results_to_export(false) else {
+            panic!()
+        };
+        assert_eq!(files[0], 0, "a exportação usa a ordem ainda na tela");
+    });
+    let limit = Instant::now() + std::time::Duration::from_secs(10);
+    while rt.state.ctrl.state.result_order != (SortColumn::Name, false) {
+        assert!(Instant::now() < limit);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("r0").is_some());
+    assert!(files(&rt).iter().any(|name| name.starts_with("25000.txt ")));
+    let st = &rt.state.ctrl.state;
+    assert_eq!(st.result_rows.file_at(0), Some(N - 1));
+    assert_eq!(
+        st.result_rows.file_at(rt.state.current_result().unwrap()),
+        Some(1)
+    );
+    rt.update(|s, _| {
+        s.sort_results(SortColumn::Size);
+        s.ctrl
+            .start_advanced_search(SearchRequest {
+                name_query: "b.rs".into(),
+                ..Default::default()
+            })
+            .unwrap();
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.ctrl.state.result_rows.files().count(), 1);
+    assert_eq!(rt.state.ctrl.state.all_items[0].name, "b.rs");
+    assert!(rt.state.adv_search.sorting.is_none());
 }

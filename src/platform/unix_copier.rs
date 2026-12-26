@@ -1,4 +1,4 @@
-//! Operações por descritor usadas pelos copiadores do Linux e do macOS.
+//! Operações por descritor usadas na cópia no Linux.
 use std::ffi::{CString, OsStr};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -58,11 +58,6 @@ pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<
 }
 
 pub(super) fn entry_name(name: &OsStr) -> io::Result<CString> {
-    // Não permita que uma operação relativa ao descritor saia da pasta aberta.
-    #[cfg(target_os = "macos")]
-    if Path::new(name).file_name() != Some(name) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
     path_to_cstring(Path::new(name))
 }
 
@@ -119,8 +114,7 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
             ),
         ));
     }
-    #[allow(clippy::unnecessary_cast)] // dev_t é i32 no macOS e u64 no Linux.
-    if st.st_dev as u64 != expected.dev
+    if st.st_dev != expected.dev
         || st.st_ino != expected.ino
         || st.st_size as u64 != expected.len
         || st.st_mtime != expected.mtime_sec

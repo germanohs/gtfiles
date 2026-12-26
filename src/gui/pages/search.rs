@@ -1,6 +1,7 @@
 //! Página da pesquisa avançada: critérios de um lado e resultados do outro.
 mod form;
 mod results;
+mod sort;
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +17,9 @@ use crate::core::search_query::{
     CompiledSearchQuery, ContentEncoding, ContentSearchMode, DateRange, FileNameSearchMode,
     SearchRequest,
 };
+use crate::core::search_results::ResultRows;
 use crate::gui::app::GtApp;
+use crate::gui::sorting::Sorting;
 
 /// Largura da página a partir da qual os critérios ficam ao lado dos resultados.
 const SIDE_BY_SIDE_W: f32 = 860.0;
@@ -59,6 +62,9 @@ pub struct SearchForm {
     error: Option<(Criterion, String)>,
     /// Arquivo marcado nos resultados: a pesquisa (`load_version`) e a linha dele.
     current: Option<(u64, usize)>,
+    /// Deslocamento vertical e altura à vista da lista de resultados.
+    viewport: (f32, f32),
+    sorting: Option<Sorting<ResultRows>>,
     /// Arquivo com o menu do botão direito aberto.
     menu: Option<(PathBuf, PointerPress)>,
 }
@@ -84,6 +90,8 @@ impl Default for SearchForm {
             selects: Default::default(),
             error: None,
             current: None,
+            viewport: (0.0, 0.0),
+            sorting: None,
             menu: None,
         }
     }

@@ -48,7 +48,7 @@ impl GtApp {
     }
 
     /// Ícone e nome. Só este pedaço arrasta o item: à direita do nome a linha é área vazia para
-    /// efeito de arrasto, como na visão de detalhes do Windows Explorer.
+    /// efeito de arrasto.
     fn name_cell(&self, k: &Kit, at: usize, idx: usize, item: &ExplorerItem) -> El {
         let row_h = self.row_height();
         let size = (row_h * 0.62).clamp(14.0, 34.0);

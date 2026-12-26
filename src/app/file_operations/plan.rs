@@ -9,7 +9,7 @@ use super::validate::{
     destination_snapshot, link_error, probe_destination_leaf, probe_destination_path,
     reject_symlink, same_path_error, source_metadata, special_file_error,
 };
-use super::{CopyConflictMode, FileSnapshot, OperationLog, TransferNames};
+use super::{CopyConflictMode, Destination, FileSnapshot, OperationLog, TransferNames};
 use crate::core::file_snapshot::EntryKind;
 use crate::core::operation_progress::CancelToken;
 use crate::core::parallel::walk_jobs;
@@ -38,6 +38,7 @@ pub struct PlannedDirectory {
 
 #[derive(Default)]
 pub(super) struct OperationPlan {
+    pub(super) keep_source: bool,
     pub(super) files: Vec<PlannedFile>,
     pub(super) directories: Vec<PlannedDirectory>,
     /// The selected items, normalized (the delete opens folders beneath them).
@@ -88,14 +89,14 @@ impl OperationPlan {
 
     pub(super) fn scan(
         paths: &[PathBuf],
-        destination: Option<&Path>,
+        destination: Option<Destination<'_>>,
         scanners: usize,
         conflict_mode: CopyConflictMode,
         names: TransferNames,
         log: &mut OperationLog,
         cancel: &CancelToken,
     ) -> Option<Self> {
-        if let Some(dest) = destination
+        if let Some(Destination::Folder(dest)) = destination
             && let Err(err) = check_exact_path(dest)
         {
             log.record_error(dest, &err);
@@ -172,27 +173,37 @@ impl Inventory<'_> {
     fn add_roots(
         &self,
         roots: &[PathBuf],
-        destination: Option<&Path>,
+        destination: Option<Destination<'_>>,
         mut names: TransferNames,
         plan: &mut OperationPlan,
     ) -> Option<Vec<ScanJob>> {
         let mut jobs = Vec::new();
-        // As raízes são filhas diretas do mesmo destino. Confira os ancestrais
-        // uma vez, mantendo a consulta de cada nome e os erros por item.
-        // A criação e a publicação voltam a validar o caminho.
-        let parent = match destination {
-            Some(dest)
-                if roots.len() > 1 && matches!(probe_destination_path(dest, true), Ok(Some(_))) =>
-            {
-                DestParent::Checked
-            }
-            _ => DestParent::Unchecked,
-        };
+        // Confere uma vez os ancestrais de irmãos consecutivos. Uma pasta
+        // diferente nunca herda a validação da anterior.
+        let mut last_parent = None;
+        let mut parent = DestParent::Unchecked;
         for source in roots {
             if self.cancel.is_cancelled() {
                 return None;
             }
-            let root = self.prepare_root(source, destination, &mut names);
+            let dest = match destination {
+                None => None,
+                Some(Destination::Folder(path)) => Some(path),
+                // A raiz de um volume será rejeitada por source_metadata.
+                Some(Destination::BesideSource) => Some(source.parent().unwrap_or(source)),
+            };
+            if roots.len() > 1
+                && let Some(path) = dest
+                && last_parent != Some(path.as_os_str())
+            {
+                last_parent = Some(path.as_os_str());
+                parent = if matches!(probe_destination_path(path, true), Ok(Some(_))) {
+                    DestParent::Checked
+                } else {
+                    DestParent::Unchecked
+                };
+            }
+            let root = self.prepare_root(source, dest, &mut names);
             match root {
                 Ok((meta, target)) if meta.is_dir() => {
                     self.add_directory(source.clone(), target, parent, &mut |job| jobs.push(job));
@@ -263,17 +274,6 @@ impl Inventory<'_> {
         };
         let dir_meta = fs::symlink_metadata(src_dir)?;
         reject_symlink(&dir_meta)?;
-        // O motor não percorre links. Um pacote .app copiado ou excluído
-        // em partes poderia perder frameworks ou invalidar a assinatura.
-        if crate::core::paths::is_application_bundle(src_dir) {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                t!(
-                    "Use o Finder para copiar ou excluir um aplicativo completo.",
-                    "Use Finder to copy or delete an entire application."
-                ),
-            ));
-        }
         plan.directories.push(PlannedDirectory {
             source: src_dir.clone(),
             target: job.target.clone(),
@@ -299,22 +299,6 @@ impl Inventory<'_> {
                 Err(err) => self.log.record_error(&path, &err),
                 Ok((EntryKind::Link, _)) => self.log.record_error(&path, &link_error()),
                 Ok((EntryKind::Other, _)) => self.log.record_error(&path, &special_file_error()),
-                #[cfg(target_os = "macos")]
-                Ok((EntryKind::Directory, snapshot))
-                    if crate::platform::fs_ops::volume_id(src_dir, &dir_meta)
-                        != Some(snapshot.dev) =>
-                {
-                    self.log.record_error(
-                        &path,
-                        &io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            t!(
-                                "Unidade montada dentro da pasta. Seu conteúdo foi preservado.",
-                                "Mounted volume inside this folder. Its contents were preserved."
-                            ),
-                        ),
-                    );
-                }
                 Ok((EntryKind::Directory, _)) => self.add_directory(path, target, parent, enqueue),
                 Ok((EntryKind::File, snapshot)) => {
                     self.add_file(path, target, snapshot, parent, plan)
@@ -416,8 +400,6 @@ impl Inventory<'_> {
 }
 
 fn protect_selected_source(protected: &RootSet, target: &Path) -> io::Result<()> {
-    #[cfg(target_os = "macos")]
-    let target = &crate::core::paths::normalize_lexical(target);
     if protected.covers(target) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

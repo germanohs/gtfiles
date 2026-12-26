@@ -1,5 +1,6 @@
 //! Mouse na lista: abrir, retângulo de seleção, rolagem e arquivos trazidos de outro programa.
 use super::*;
+use kit_rune::rune::WheelEvent;
 
 /// Uma pasta com `count` arquivos e a subpasta `sub`, também cheia.
 fn full_folder(name: &str, count: usize) -> Folder {
@@ -141,4 +142,47 @@ fn arquivos_de_fora_dizem_onde_vao_cair() {
     settle(&mut rt);
     assert!(dir.0.join("nota.txt").exists());
     assert!(rt.find("drop-hint").is_none(), "e some depois de soltar");
+}
+
+#[test]
+fn roda_responde_logo_sem_saltar_nem_alterar_a_distancia() {
+    let dir = full_folder("roda", 80);
+    let size = (1100.0, 700.0);
+    let mut rt = open(&dir.0, size, true);
+    rt.set_viewport(size, 1.75);
+    rt.set_system_reduced_motion(false);
+    // Relógio simulado de 120 Hz, independente do tempo de execução do teste.
+    let dt = 1.0 / 120.0;
+    rt.frame(dt);
+    rt.wheel_event(WheelEvent::new(0.0, -120.0).at(600.0, 380.0).notch(true));
+    let mut last = 0.0;
+    for frame in 1..=30 {
+        rt.frame(dt);
+        let y = rt.scroll_offset_f64("list-scroll").unwrap().1;
+        assert!((0.0..=15.0).contains(&(y - last)), "{frame}: {last} → {y}");
+        if frame == 2 {
+            assert!(y >= 12.0, "início lento: {y}");
+        }
+        if frame == 8 {
+            assert!(y >= 60.0, "não chegou à metade: {y}");
+        }
+        last = y;
+    }
+    assert!((last - 120.0).abs() < 0.01);
+}
+
+#[test]
+fn roda_sem_animacoes_e_movimento_preciso_sao_imediatos() {
+    let dir = full_folder("roda-direta", 80);
+    let notch = WheelEvent::new(0.0, -120.0).notch(true);
+    let precise = WheelEvent::new(0.0, -7.5).precise(true);
+    for (reduced_motion, event, expected) in [(true, notch, 120.0), (false, precise, 7.5)] {
+        let mut rt = open(&dir.0, (1100.0, 700.0), true);
+        rt.set_system_reduced_motion(reduced_motion);
+        rt.frame(1.0 / 120.0);
+        rt.wheel_event(event.at(600.0, 380.0));
+        rt.frame(1.0 / 120.0);
+        let y = rt.scroll_offset_f64("list-scroll").unwrap().1;
+        assert!((y - expected).abs() < 0.01, "{y} ≠ {expected}");
+    }
 }

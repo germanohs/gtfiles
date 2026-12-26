@@ -120,7 +120,6 @@ fn export_directory_tree_recursive_sorted_and_symlink_safe() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn watch_detects_external_create() {
     let temp = TempDir::new().unwrap();

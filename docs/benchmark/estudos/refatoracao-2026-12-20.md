@@ -55,13 +55,13 @@ Cada aba passou a guardar caminho, histórico, busca e ordenação. A exportaç�
 A exclusão de pastas vazias passou a usar referências aos diretórios pais. O teste reproduziu a troca de uma subpasta por um link após a varredura e confirmou que a pasta externa sobreviveu. A movimentação também revalida o destino.
 
 - Passaram 156 testes padrão e os 11 testes normalmente ignorados, executados separadamente em ambientes temporários. O Clippy passou com `--all-targets -- -D warnings` com e sem GUI. O build de release preservou a versão e o conteúdo de `GTFiles.conf`.
-- No Linux, o Xvfb permitiu conferir explorador, busca, propriedades e uma colagem por Ctrl+V com comparação dos bytes. Um KWin virtual permitiu testar a área de transferência nativa do Wayland. Os testes de integração do rclone usaram armazenamento local. Não foram feitas montagens de rede nem alterações administrativas no Samba.
-- `cargo check --locked --all-targets` passou separadamente para `x86_64-pc-windows-gnu` e `aarch64-apple-darwin`. A verificação conjunta dos dois alvos reproduziu, na base e na revisão, o conflito entre as assinaturas de `eframe::App::on_exit` com e sem `glow`. A execução gráfica foi validada apenas no Linux.
+- No Linux, o Xvfb permitiu conferir explorador, busca, propriedades e uma colagem por Ctrl+V com comparação dos bytes. Um KWin virtual permitiu testar a área de transferência nativa do Wayland. Não foram feitas montagens de rede nem alterações administrativas no Samba.
+- A execução gráfica foi validada no Linux.
 - `git diff --check` e o rustfmt passaram nos arquivos Rust alterados e novos. O `cargo fmt --all -- --check` ainda aponta dez arquivos sem alterações que já divergiam na base, incluindo quatro do kit Fluent.
 
 ## Standards
 
-1. **Regra documentada, atendimento parcial.** [Trabalho em segundo plano](../../../src/fluent/RECEITAS.md#trabalho-em-segundo-plano) pede que operações demoradas saiam da interface. Samba, abertura com outro aplicativo, cor do sistema, exportação e leitura da área de transferência no Linux passaram para tarefas em segundo plano. A leitura inicial de metadados em [Propriedades](../../../src/gui/properties.rs), a resolução de links e o inventário para [desfazer](../../../src/gui/undo.rs) ainda podem causar pausas em volumes lentos.
+1. **Regra documentada, atendimento parcial.** A seção *Trabalho em segundo plano* (`src/fluent/RECEITAS.md` na versão testada) pede que operações demoradas saiam da interface. Samba, abertura com outro aplicativo, cor do sistema, exportação e leitura da área de transferência no Linux passaram para tarefas em segundo plano. A leitura inicial de metadados em [Propriedades](../../../src/gui/properties.rs), a resolução de links e o inventário para [desfazer](../../../src/gui/undo.rs) ainda podem causar pausas em volumes lentos.
 2. **Responsabilidades concentradas, avaliação de manutenção.** O controlador misturava navegação, tarefas, eventos e unidades. Essas funções agora têm [módulos separados](../../../src/app/controller/). A interface, as operações de arquivo e o leitor de conteúdo também foram divididos.
 3. **Duplicação, avaliação de manutenção.** Controles visuais, validação de nomes, contagem de linhas, consulta ao PATH, execução via pkexec e tipos de armazenamento passaram a usar implementações compartilhadas.
 

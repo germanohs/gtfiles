@@ -1,4 +1,4 @@
-//! Arrastar e soltar, como no Windows Explorer: arrasta os itens selecionados da lista para uma
+//! Arrastar e soltar, arrasta os itens selecionados da lista para uma
 //! pasta (na lista, na árvore/locais laterais ou na barra de caminho) ou para outro programa. Move
 //! quando a origem e o destino estão no mesmo sistema de arquivos e copia quando não estão; Ctrl
 //! força copiar e Shift força mover. A operação em si é a mesma de colar (`GtApp::transfer`).
@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use kit_rune::prelude::*;
 use kit_rune::rune::{
-    DragItem, DragOperation, DragOperations, DragOutcome, DropDescription, DropFeedback, Mods,
-    PointerEvent, WakeKey,
+    DragItem, DragOperation, DragOutcome, DropDescription, DropFeedback, Mods, PointerEvent,
+    WakeKey,
 };
 
 use super::app::{GtApp, Transfer};
@@ -91,9 +91,9 @@ impl GtApp {
             let paths = paths(s);
             (!paths.is_empty()).then(|| {
                 let item = paths.iter().fold(DragItem::new(), DragItem::file);
-                item.allow_move()
-                    .within_app()
-                    .opaque(s.ui.kit().c.surface_raised)
+                // O Wayland usa a mesma oferta para todos os destinos. Fora
+                // do GT Files, só a cópia é permitida.
+                item.within_app().opaque(s.ui.kit().c.surface_raised)
             })
         })
         .on_drag_start(move |s: &mut GtApp, _| {
@@ -144,14 +144,12 @@ impl GtApp {
                 let known = s.drop_target().filter(|t| t.folder == offered);
                 let kind = drop_kind(info.mods(), known.is_none_or(|t| t.same_fs));
                 let name = display_name(&offered);
-                let (operation, description) = match kind {
-                    Transfer::Move => (DragOperation::Move, DropDescription::move_to(name)),
-                    Transfer::Copy => (DragOperation::Copy, DropDescription::copy_to(name)),
+                let description = match kind {
+                    Transfer::Move => DropDescription::move_to(name),
+                    Transfer::Copy => DropDescription::copy_to(name),
                 };
-                // Aceitar as duas deixa o Wayland trocar uma pela outra com Ctrl e Shift.
-                DropFeedback::from(operation)
-                    .accepts(DragOperations::COPY | DragOperations::MOVE)
-                    .description(description)
+                // A transferência interna é do GT Files. A oferta Wayland permite apenas cópia.
+                DropFeedback::from(DragOperation::Copy).description(description)
             })
             .on_drop_hover(move |s: &mut GtApp, over, _| {
                 // Ao passar direto de uma pasta para outra, a saída pode chegar depois da entrada.
@@ -316,20 +314,17 @@ impl GtApp {
 
 /// Ctrl copia, Shift move; sem eles, move dentro do mesmo sistema de arquivos.
 fn drop_kind(mods: Mods, same_fs: bool) -> Transfer {
-    if !mods.cmd && (mods.shift || same_fs) {
+    if !mods.cmd && !mods.ctrl && (mods.shift || same_fs) {
         Transfer::Move
     } else {
         Transfer::Copy
     }
 }
 
-/// A ação combinada com o sistema, que no Wayland é quem vê as teclas durante o arrasto.
+/// Só para destinos internos. No Wayland a oferta externa é sempre cópia,
+/// e as teclas da janela determinam a ação exibida e executada aqui.
 fn chosen_kind(tx: &Tx, same_fs: bool) -> Transfer {
-    match tx.drop_operation() {
-        Some(DragOperation::Move) => Transfer::Move,
-        Some(DragOperation::Copy) => Transfer::Copy,
-        _ => drop_kind(tx.drag_mods(), same_fs),
-    }
+    drop_kind(tx.drag_mods(), same_fs)
 }
 
 /// Texto do arrasto: o que está sendo arrastado e, sobre um destino, o que vai acontecer.

@@ -136,7 +136,7 @@ pub struct ExplorerSettings {
     /// Migração da preferência de janela (1 = padrão Wayland nativo + regra do KWin).
     #[serde(default)]
     pub window_pref_version: u32,
-    /// Consulta a última release no GitHub ao abrir (Windows e Linux).
+    /// Consulta a última release no GitHub ao abrir.
     #[serde(default = "default_true")]
     pub check_updates: bool,
     /// Pasta escolhida quando `config_location = Manual`.
@@ -146,7 +146,7 @@ pub struct ExplorerSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ConfigLocation {
-    /// Pasta do aplicativo (Application Support no macOS).
+    /// Pasta do aplicativo.
     #[default]
     AppFolder,
     /// Pasta de trabalho atual do processo (de onde o aplicativo foi iniciado).
@@ -158,7 +158,6 @@ pub enum ConfigLocation {
 impl ConfigLocation {
     pub fn label(self) -> &'static str {
         match self {
-            ConfigLocation::AppFolder if cfg!(target_os = "macos") => "Application Support",
             ConfigLocation::AppFolder => t!("Pasta do aplicativo", "Application folder"),
             ConfigLocation::WorkingDir => t!(
                 "Pasta corrente (de onde foi iniciado)",

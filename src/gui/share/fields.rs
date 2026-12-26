@@ -2,7 +2,7 @@
 use kit_rune::overlays::select_field;
 use kit_rune::prelude::*;
 use kit_rune::rune::Key;
-use kit_rune::rune_kit::{Callout, Checkbox, Select, SelectOption};
+use kit_rune::rune_kit::{Callout, Select, SelectOption};
 
 use super::dialogs::{PASSWORD, PasswordForm, Sheet};
 use super::{AccessRow, EVERYONE, ShareForm, Task, act};
@@ -32,7 +32,7 @@ impl ShareForm {
         let setup = (!self.setup.is_empty()).then(|| self.setup_notice(k, id));
         let issues =
             (self.enabled && !self.issues.is_empty()).then(|| self.permissions_notice(k, id));
-        let share = Checkbox::new(self.enabled)
+        let share = crate::gui::controls::checkbox(k, self.enabled)
             .label(t!(
                 "Compartilhar esta pasta com outros computadores na rede local",
                 "Share this folder with other computers on the local network"
@@ -187,7 +187,7 @@ impl ShareForm {
                     .child(addresses),
             )
             .build(k);
-        let guests = Checkbox::new(self.guest_ok)
+        let guests = crate::gui::controls::checkbox(k, self.guest_ok)
             .label(t!(
                 "Permitir que convidados se conectem",
                 "Allow guests to connect"

@@ -12,6 +12,5 @@ mod regex_stream;
 pub mod search_service;
 pub mod settings_store;
 pub mod state;
-#[cfg(target_os = "linux")]
 mod trigram;
 pub mod update_check;

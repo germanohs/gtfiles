@@ -1,7 +1,6 @@
 //! Programas externos: 7-Zip e pdftotext.
 use std::env;
 use std::io::{self, Read};
-#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -13,31 +12,9 @@ use crate::platform::types::PdfExtractError;
 
 /// Alocador usado pelo executável (ver main.rs).
 pub fn allocator_name() -> &'static str {
-    #[cfg(target_os = "linux")]
-    {
-        "jemalloc"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        t!("o do macOS", "macOS system allocator")
-    }
-    #[cfg(windows)]
-    {
-        t!("o do Windows", "Windows heap")
-    }
+    "jemalloc"
 }
 
-#[cfg(unix)]
-pub fn configure_background_command(_cmd: &mut Command) {}
-
-#[cfg(windows)]
-pub fn configure_background_command(cmd: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(target_os = "linux")]
 pub(crate) fn has_command(name: &str) -> bool {
     find_executable(&[name]).is_some()
 }
@@ -48,21 +25,7 @@ pub(super) fn find_executable(candidates: &[&str]) -> Option<PathBuf> {
     let mut dirs: Vec<_> = env::split_paths(&paths)
         .filter(|p| p.is_absolute())
         .collect();
-    #[cfg(target_os = "macos")]
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
-    #[cfg(target_os = "linux")]
     dirs.extend(["/usr/bin", "/usr/local/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
-    #[cfg(windows)]
-    if candidates.contains(&"7z.exe") {
-        dirs.extend(
-            ["ProgramFiles", "ProgramFiles(x86)"]
-                .into_iter()
-                .filter_map(env::var_os)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join("7-Zip")),
-        );
-    }
     candidates
         .iter()
         .flat_map(|name| dirs.iter().map(move |d| d.join(name)))
@@ -70,59 +33,25 @@ pub(super) fn find_executable(candidates: &[&str]) -> Option<PathBuf> {
 }
 
 pub(super) fn executable_file(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
-    }
-    #[cfg(windows)]
-    {
-        path.is_file()
-    }
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
 }
 
-#[cfg(windows)]
-pub fn find_7zip_executable() -> io::Result<PathBuf> {
-    find_executable(&["7z.exe", "7za.exe"]).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            t!(
-                "7-Zip não encontrado. Instale o 7-Zip para Windows (7z.exe) e tente novamente.",
-                "7-Zip not found. Install 7-Zip for Windows (7z.exe) and try again."
-            ),
-        )
-    })
-}
-
-#[cfg(unix)]
 pub fn find_7zip_executable() -> io::Result<PathBuf> {
     find_executable(&["7z", "7zz", "7za"]).ok_or_else(|| {
-        let message = if cfg!(target_os = "macos") {
-            t!("Instale o 7-Zip (7zz) para macOS.", "Install 7-Zip (7zz) for macOS.")
-        } else {
-            t!("7-Zip não encontrado. Instale o pacote '7zip' ou 'p7zip' no Linux e tente novamente.", "7-Zip not found. Install the '7zip' or 'p7zip' package on Linux and try again.")
-        };
+        let message = t!(
+            "7-Zip não encontrado. Instale o pacote '7zip' ou 'p7zip' no Linux e tente novamente.",
+            "7-Zip not found. Install the '7zip' or 'p7zip' package on Linux and try again."
+        );
         io::Error::new(io::ErrorKind::NotFound, message)
     })
 }
 
 fn missing_pdftotext() -> PdfExtractError {
-    let message = if cfg!(windows) {
-        t!(
-            "A pesquisa em PDF no Windows requer 'pdftotext.exe' (Poppler) no PATH.",
-            "Searching PDFs on Windows requires 'pdftotext.exe' (Poppler) in the PATH."
-        )
-    } else if cfg!(target_os = "macos") {
-        t!(
-            "A pesquisa em PDF requer 'pdftotext' (Poppler) para macOS.",
-            "Searching PDFs requires 'pdftotext' (Poppler) for macOS."
-        )
-    } else {
-        t!(
-            "A pesquisa em arquivos PDF no Linux requer o utilitário 'pdftotext' (pacote poppler / poppler-utils) instalado.",
-            "Searching PDF files on Linux requires the 'pdftotext' utility (poppler / poppler-utils package) to be installed."
-        )
-    };
+    let message = t!(
+        "A pesquisa em arquivos PDF no Linux requer o utilitário 'pdftotext' (pacote poppler / poppler-utils) instalado.",
+        "Searching PDF files on Linux requires the 'pdftotext' utility (poppler / poppler-utils package) to be installed."
+    );
     PdfExtractError::NotSupported(message.to_owned())
 }
 
@@ -138,12 +67,7 @@ pub fn extract_pdf_text(
     let executable = if let Some(path) = PDFTOTEXT.get() {
         path
     } else {
-        let name = if cfg!(windows) {
-            "pdftotext.exe"
-        } else {
-            "pdftotext"
-        };
-        let path = find_executable(&[name]).ok_or_else(missing_pdftotext)?;
+        let path = find_executable(&["pdftotext"]).ok_or_else(missing_pdftotext)?;
         PDFTOTEXT.get_or_init(|| path)
     };
     let mut cmd = Command::new(executable);
@@ -163,7 +87,6 @@ fn run_pdftotext(
     max_chars: usize,
     timeout: Duration,
 ) -> Result<String, PdfExtractError> {
-    configure_background_command(&mut cmd);
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -264,8 +187,7 @@ fn extraction_failed(reason: &str) -> PdfExtractError {
     })
 }
 
-// shortcut: `sleep` e `yes` do sistema fazem o papel do pdftotext, por isso só em Unix; portar se o CI rodar no Windows.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

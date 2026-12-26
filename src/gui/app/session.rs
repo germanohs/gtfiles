@@ -59,7 +59,7 @@ impl GtApp {
         self.ctrl.state.finish_settings_writer();
     }
 
-    pub(in crate::gui) fn on_placement(&mut self, at: WindowPlacement, _: &mut Tx) -> bool {
+    pub(in crate::gui) fn on_placement(&mut self, at: WindowPlacement, _tx: &mut Tx) -> bool {
         if !(at.maximized || at.minimized || at.full_screen) {
             self.position = Some(at.position);
         }

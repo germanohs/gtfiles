@@ -149,7 +149,6 @@ fn o_teclado_preenche_corrige_e_cancela() {
 }
 
 /// Sem a pasta do SMB a conexão é recusada antes de chegar à rede.
-#[cfg(target_os = "linux")]
 #[test]
 fn conectar_salva_o_atalho_fecha_e_mostra_a_falha() {
     let (_dir, mut rt) = show("rede-conectar", (1000.0, 800.0), true, Default::default());

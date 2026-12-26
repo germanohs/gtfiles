@@ -157,15 +157,6 @@ fn document_with_external_entities_is_refused() {
 
 #[test]
 fn pdf_text_is_extracted() {
-    // O `pdftotext` é opcional no Windows e no macOS.
-    if !cfg!(target_os = "linux")
-        && std::process::Command::new("pdftotext")
-            .arg("-v")
-            .output()
-            .is_err()
-    {
-        return;
-    }
     let tmp = TempDir::new().unwrap();
     let cancel = CancelToken::new();
     let p_pdf = tmp.path().join("nota.pdf");

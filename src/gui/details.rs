@@ -3,8 +3,10 @@ mod preview;
 #[cfg(test)]
 pub(super) mod tests;
 
+use std::time::{Duration, Instant};
+
 use kit_rune::prelude::*;
-use kit_rune::rune::{Icon, Image, ScrollSpec, SurfaceFit, TextStyle};
+use kit_rune::rune::{Icon, Image, ScrollSpec, SurfaceFit, TextStyle, WakeKey};
 use kit_rune::rune_kit::ScrollBar;
 
 use self::preview::{Content, ItemPreview, Kind};
@@ -27,7 +29,7 @@ pub struct DetailsState {
 
 impl GtApp {
     /// Pede e recebe a prévia do item selecionado. Devolve `true` se algo mudou.
-    pub(super) fn poll_details(&mut self, _tx: &mut Tx) -> bool {
+    pub(super) fn poll_details(&mut self, tx: &mut Tx) -> bool {
         // O diálogo "Abrir com" não tem um `poll` próprio.
         let apps = self.poll_open_with();
         let mut item = None;
@@ -41,7 +43,17 @@ impl GtApp {
             return apps;
         }
         let version = self.ctrl.state.load_version;
-        apps | ItemPreview::update(&mut self.details.preview, &self.waker, version, item)
+        let now = Instant::now();
+        let ready = ItemPreview::update(&mut self.details.preview, &self.waker, version, item, now);
+        if let Some(wait) = self
+            .details
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.remaining(now))
+        {
+            tx.wake_after_key(WakeKey::new(6), wait + Duration::from_millis(1));
+        }
+        apps || ready
     }
 
     /// O item da prévia enquanto a pasta dele é relida: a lista fica vazia, e ele volta a ser

@@ -290,6 +290,7 @@ impl View for GtApp {
         changed |= self.poll_details(tx);
         changed |= self.poll_settings(tx);
         changed |= self.poll_search_input(tx);
+        changed |= self.poll_result_sort(tx);
         changed |= self.watch_drag_out(tx);
         self.scroll_dragged_list(tx);
         changed |= self.poll_disks(tx);
@@ -332,7 +333,6 @@ impl GtApp {
         self.last_disk_poll = Instant::now();
         tx.wake_after_key(WakeKey::new(1), DISK_POLL);
         self.ctrl.poll_storage_hotplug();
-        #[cfg(target_os = "linux")]
         if self.rename.is_none() && self.modal.is_none() && self.ctrl.directory_changed() {
             self.reload_keep_selection();
             return true;

@@ -1,0 +1,5 @@
+origem,destino,arquivos,bytes,teclas,durante_gravacao,mediana_ms,p95_ms,max_ms
+ext4,Btrfs,100000,102400000,60,9,7.19,17.91,20.56
+Btrfs,ext4,10000,40960000,60,0,5.88,16.47,20.88
+Btrfs,ext4,4,1073741824,60,3,7.805,19.03,26.05
+ext4,Btrfs,4,1073741824,60,3,5.355,17.41,21.03

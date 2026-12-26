@@ -158,9 +158,9 @@ fn desktop_entry(exe: &str) -> Option<String> {
          GenericName=File Manager\n\
          GenericName[pt]=Gerenciador de Arquivos\n\
          GenericName[pt_BR]=Gerenciador de Arquivos\n\
-         Comment=High-performance multithreaded file manager for Windows and Linux\n\
-         Comment[pt]=Explorador de arquivos multithread de alto desempenho para Windows e Linux\n\
-         Comment[pt_BR]=Explorador de arquivos multithread de alto desempenho para Windows e Linux\n\
+         Comment=High-performance multithreaded file manager for Linux\n\
+         Comment[pt]=Explorador de arquivos multithread de alto desempenho para Linux\n\
+         Comment[pt_BR]=Explorador de arquivos multithread de alto desempenho para Linux\n\
          Exec={exec} %U\nIcon={APP_ID}\nTerminal=false\n\
          Categories=System;FileTools;FileManager;Utility;\nStartupNotify=true\n\
          StartupWMClass={APP_ID}\nMimeType=inode/directory;\n\

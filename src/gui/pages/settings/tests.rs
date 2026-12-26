@@ -87,13 +87,29 @@ fn cada_controle_muda_a_sua_preferencia() {
     assert_eq!(threads(&rt), [32, 12, 4, 8]);
     rt.click("preset-slow");
     assert_eq!(threads(&rt), [4, 2, 4, 4]);
+    for (cpus, expected, hint) in [
+        (1, [1; 4], "1 thread lógica, usa até 1 scanner e 1 worker."),
+        (4, [2, 1, 2, 1], "2 scanners e 1 worker."),
+        (8, [4, 2, 4, 2], "4 scanners e 2 workers."),
+        (32, [8, 4, 8, 4], "8 scanners e 4 workers."),
+    ] {
+        rt.update(|s, _| s.threads = cpus);
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.elements().iter().any(|e| {
+                !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(hint))
+            }),
+            "faltou a descrição {hint}"
+        );
+        rt.click("preset-dev");
+        assert_eq!(threads(&rt), expected);
+    }
     rt.click("preset-max");
     assert!(threads(&rt).iter().all(|n| PARALLEL.contains(n)));
     rt.click("preset-default");
     assert_eq!(threads(&rt), [32, 8, 32, 8]);
     rt.click_by_role("radio", "2 s");
     assert_eq!(prefs(&rt).refresh_interval_seconds, 2);
-    #[cfg(target_os = "linux")]
     {
         pick(
             &mut rt,
@@ -123,6 +139,36 @@ fn cada_controle_muda_a_sua_preferencia() {
 }
 
 const PARALLEL: &[usize] = crate::core::settings::PARALLEL_OPTIONS;
+
+#[test]
+fn perfil_dev_preserva_gravacao_e_permite_ajustes_individuais() {
+    let dir = Folder::new("config-dev");
+    let mut rt = visit(&dir, 1040.0, false);
+    rt.update(|s, _| {
+        s.threads = 32;
+        s.ctrl.state.settings.continuous_write = true;
+        s.ctrl.state.settings.refresh_interval_seconds = 2;
+    });
+    rt.frame(1.0 / 60.0);
+    let dev_selected = |rt: &Runtime<GtApp>| {
+        rt.accessibility_tree().nodes.iter().find_map(|(_, node)| {
+            (node.label() == Some("Maquina DEV"))
+                .then(|| node.is_selected())
+                .flatten()
+        })
+    };
+    assert_eq!(dev_selected(&rt), Some(false));
+    rt.click("preset-dev");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(dev_selected(&rt), Some(true));
+    pick(&mut rt, "copy-workers", "2");
+    assert_eq!(dev_selected(&rt), Some(false));
+    let p = prefs(&rt);
+    assert_eq!((p.copy_scanners, p.copy_workers), (8, 2));
+    assert_eq!((p.delete_scanners, p.delete_workers), (8, 4));
+    assert!(p.continuous_write);
+    assert_eq!(p.refresh_interval_seconds, 2);
+}
 
 #[test]
 fn a_lista_fecha_com_esc_e_escolhe_com_o_teclado() {
@@ -182,7 +228,6 @@ fn a_pasta_informada_recebe_o_arquivo_e_a_falha_aparece() {
 
 /// Não aperta o botão: ele grava no KWin da sessão de quem roda os testes.
 #[test]
-#[cfg(target_os = "linux")]
 fn o_resultado_da_regra_do_kde_aparece_e_pode_ser_fechado() {
     let dir = Folder::new("config-regra");
     let mut rt = visit(&dir, 1200.0, true);
@@ -201,7 +246,7 @@ fn o_resultado_da_regra_do_kde_aparece_e_pode_ser_fechado() {
 #[test]
 fn nada_passa_da_borda_do_que_o_contem() {
     let dir = Folder::new("config-bordas");
-    for width in [1200.0, 1040.0, 500.0] {
+    for width in [1200.0, 1040.0, 500.0, 480.0] {
         let rt = visit(&dir, width, false);
         // Sem a página de onde se veio, que ainda está saindo da tela.
         let shown = rt.elements().into_iter().filter(|e| !e.exiting);
@@ -242,6 +287,9 @@ fn a_pagina_passa_na_auditoria_de_acessibilidade() {
             );
         };
         check(&mut rt, "página");
+        rt.click("preset-dev");
+        rt.frame(1.0 / 60.0);
+        check(&mut rt, "Maquina DEV");
         rt.update(|s, _| {
             s.ctrl.state.settings.config_location = ConfigLocation::Manual;
             s.ctrl.state.status = "Não foi possível salvar preferências: x".into();
@@ -293,4 +341,72 @@ fn as_subpastas_da_caixa_de_busca_nao_mexem_na_pesquisa_avancada() {
     rt.click("search-subfolders");
     settle(&mut rt);
     assert_eq!(found(&rt), 2);
+}
+
+#[test]
+fn maquina_dev_mostra_o_perfil_ativo_e_preserva_os_demais_ajustes() {
+    let dir = Folder::new("config-perfil-dev");
+    let mut rt = visit(&dir, 1200.0, true);
+    rt.update(|s, _| {
+        s.threads = 32;
+        let p = &mut s.ctrl.state.settings;
+        p.refresh_interval_seconds = 2;
+        p.continuous_write = true;
+    });
+    rt.click("preset-default");
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    let button = |rt: &Runtime<GtApp>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let active = button(&rt, "preset-default").fill;
+    let dev = button(&rt, "preset-dev");
+    assert_eq!(dev.accessible_name.as_deref(), Some("Maquina DEV"));
+    assert_ne!(dev.fill, active);
+    rt.click("preset-dev");
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert_eq!(
+        (
+            prefs(&rt).copy_scanners,
+            prefs(&rt).copy_workers,
+            prefs(&rt).delete_scanners,
+            prefs(&rt).delete_workers
+        ),
+        (8, 4, 8, 4)
+    );
+    rt.frame(1.0 / 60.0);
+    assert_eq!(button(&rt, "preset-dev").fill, active);
+    assert_ne!(button(&rt, "preset-default").fill, active);
+    let path = dir.0.join("perfil.conf");
+    prefs(&rt).clone().save_to(&path).unwrap();
+    let saved = ExplorerSettings::load_from(&path);
+    for deleting in [false, true] {
+        let op = saved.get_operation_profile(deleting);
+        assert_eq!((op.scanners, op.workers), (8, 4));
+        assert_eq!(op.refresh_interval_seconds, 2);
+    }
+    assert!(saved.continuous_write);
+    assert_eq!(rt.state.active_preset(), Some("Maquina DEV"));
+    pick(&mut rt, "copy-workers", "12");
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert_ne!(button(&rt, "preset-dev").fill, active);
+    assert!(rt.state.active_preset().is_none());
+    rt.update(|s, _| {
+        s.ctrl.state.settings = saved;
+        s.page = Shown::Explorer;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(rt.elements().iter().any(|e| {
+        !e.exiting
+            && e.path.contains("/status/")
+            && e.text
+                .as_deref()
+                .is_some_and(|text| text.contains("Maquina DEV"))
+    }));
 }

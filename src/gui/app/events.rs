@@ -87,6 +87,7 @@ impl GtApp {
             self.undo.record_transfer(change);
         }
         for id in out.operations_finished {
+            self.finish_tree_operation(id);
             self.announce_finished(id);
         }
         if out.reload_directory
@@ -116,13 +117,24 @@ impl GtApp {
         // A lista mudou: índices antigos deixam de valer. Re-seleciona por caminho quando pedido.
         self.selected.clear();
         self.rename = None;
-        if !self.reselect.is_empty() {
-            let wanted: std::collections::HashSet<PathBuf> =
-                std::mem::take(&mut self.reselect).into_iter().collect();
-            for (i, it) in self.ctrl.state.all_items.iter().enumerate() {
-                if wanted.contains(&it.full_path) {
+        let paths = std::mem::take(&mut self.reselect);
+        if !paths.is_empty() {
+            let items = &self.ctrl.state.all_items;
+            if let [only] = paths.as_slice() {
+                // Voltar à pasta anterior, mostrar na pasta ou renomear um arquivo.
+                if let Some(i) = items.iter().position(|it| it.full_path == *only) {
                     self.selected.insert(i);
                 }
+            } else {
+                // Na recarga da mesma pasta os caminhos vêm da própria listagem.
+                // Compare os bytes originais sem decompor cada caminho em componentes.
+                let wanted: std::collections::HashSet<_> =
+                    paths.into_iter().map(PathBuf::into_os_string).collect();
+                self.selected = items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, it)| wanted.contains(it.full_path.as_os_str()).then_some(i))
+                    .collect();
             }
             if let Some(&first) = self.selected.iter().next()
                 && let Some(row) = self.ctrl.state.visible.iter().position(|&v| v == first)
@@ -140,18 +152,20 @@ impl GtApp {
     }
 
     fn on_search_finished(&mut self) {
-        self.page = Page::Search;
+        let on_results = self.page == Page::Search;
+        // F5 e a troca de aba também repetem a pesquisa. Mantém a página escolhida.
         if let Some(res) = &self.ctrl.state.last_search_result {
-            let found = self.ctrl.state.all_items.len();
-            let msg = tf!(
-                "Pesquisa concluída: {} resultado(s) em {}",
-                "Search completed: {} result(s) in {}",
-                format_integer(found as u64),
-                crate::core::models::format_elapsed_precise(res.elapsed)
-            );
             if res.truncated || res.cancelled || res.errors > 0 {
                 self.toast(self.ctrl.state.status.clone(), ToastKind::Info);
-            } else {
+            } else if !on_results {
+                // Em Resultados o mesmo resumo já está no status acessível. A
+                // notificação animada cobriria as últimas linhas por vários segundos.
+                let msg = tf!(
+                    "Pesquisa concluída: {} resultado(s) em {}",
+                    "Search completed: {} result(s) in {}",
+                    format_integer(self.ctrl.state.all_items.len() as u64),
+                    crate::core::models::format_elapsed_precise(res.elapsed)
+                );
                 self.toast(msg, ToastKind::Success);
             }
         }

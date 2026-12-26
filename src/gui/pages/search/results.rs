@@ -3,23 +3,28 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use kit_rune::prelude::*;
-use kit_rune::rune::{GrowthSpec, Icon, Key, KeyEvent, Mods, PointerPress, Span, TextStyle, rich};
+use kit_rune::rune::{Icon, Key, KeyEvent, Mods, PointerPress, Span, TextStyle, rich};
 use kit_rune::rune_kit::{ControlSize, MenuItem, ScrollBar, Spinner, TableColumn, context_menu};
 
-use crate::core::models::{ContentMatchLine, ExplorerItem, SortColumn, format_integer};
+use crate::core::models::{
+    ContentMatchLine, ExplorerItem, PARALLEL_SORT_THRESHOLD, format_integer,
+};
 use crate::core::search_results::{MAX_DISPLAY_BYTES, ResultRow, visit_ftf_line_segments};
 use crate::gui::app::GtApp;
 use crate::gui::controls::quiet;
 use crate::gui::desktop::DialogPurpose;
-use crate::gui::filelist::{highlight, item_icon};
+use crate::gui::filelist::{fixed_rows, highlight, item_icon};
 use crate::gui::icons;
 use crate::gui::pages::Page;
 
 const RESULT_ROW_H: f32 = 24.0;
+const RESULTS_PAD: f32 = 4.0;
 /// Margem das linhas, a mesma do cabeçalho de colunas.
 const ROW_PAD: f32 = 8.0;
 
 fn row_key(row: usize) -> String {
+    #[cfg(test)]
+    crate::gui::filelist::KEY_COUNT.with(|n| n.set(n.get() + 1));
     format!("r{row}")
 }
 
@@ -31,7 +36,20 @@ impl GtApp {
         let title = text(t!("Resultados", "Results"))
             .role("heading")
             .font(kit_rune::theme::HEADING);
-        let mut head = col().w_full().px(16.0).py(12.0).gap(8.0).child(title);
+        let ordering = self.adv_search.sorting.as_ref().map(|_| {
+            text(t!("Ordenando…", "Sorting…"))
+                .key("sorting")
+                .role("status")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+        });
+        let mut head = col().w_full().px(16.0).py(12.0).gap(8.0).child(
+            row()
+                .gap(12.0)
+                .items_center()
+                .child(title)
+                .children(ordering),
+        );
         // Antes da primeira pesquisa o status ainda é o da pasta aberta no Explorador.
         if asked {
             head = head
@@ -209,28 +227,31 @@ impl GtApp {
         let st = &self.ctrl.state;
         let table = self.list_table(width);
         let cols: Rc<[TableColumn]> = table.visible_columns(self).into();
-        let rows = col()
-            .key("rows")
-            .w_full()
-            .py(4.0)
-            .selection_group(true)
-            .growth(GrowthSpec::default())
-            .virtual_rows_key_with(
-                st.result_rows.len(),
-                RESULT_ROW_H,
-                |_: &GtApp, row, emit| emit(&row_key(row)),
-                move |s: &GtApp, row| s.result_row(row, width, &cols),
-            )
-            .virtual_rows_version(st.load_version);
+        let rows = fixed_rows(
+            col()
+                .key("rows")
+                .w_full()
+                .py(RESULTS_PAD)
+                .selection_group(true),
+            st.result_rows.len(),
+            RESULT_ROW_H,
+            st.load_version,
+            |_, row| row_key(row),
+            move |s, row| s.result_row(row, width, &cols),
+        );
         let bar = kit_rune::theme::scroll_bar(k);
-        // A pesquisa nova e a ordem nova são outra lista: começam do topo.
-        let (version, order) = (st.load_version, st.result_order);
+        // Cada pesquisa começa no topo. Ao ordenar uma lista grande, o
+        // deslocamento volta a zero sem descartar o índice de blocos.
         let list = col()
-            .key(format!("results-scroll-{version}-{order:?}"))
+            .key(self.results_scroll_key())
             .w_full()
             .h_full()
             .scroll_xy()
             .child(rows)
+            .on_scroll_offset_state(|s: &mut GtApp, pos, tx| {
+                s.adv_search.viewport = (pos.offset[1], pos.viewport[1]);
+                tx.live_only();
+            })
             .scroll_bars_xy_styled(bar, bar.horizontal());
         let area = el()
             .key("results-list")
@@ -270,6 +291,11 @@ impl GtApp {
                 |s, file, _| s.put_paths_on_clipboard(vec![file], false),
             ))
             .item(item(
+                &icons::DUPLICATE,
+                t!("Duplicar", "Duplicate"),
+                |s, file, _| s.duplicate(vec![file]),
+            ))
+            .item(item(
                 &icons::CLIPBOARD_TEXT,
                 t!("Copiar caminho", "Copy path"),
                 |s, file, tx| s.copy_path_text(tx, &[file]),
@@ -287,17 +313,6 @@ impl GtApp {
         self.with_menu(page, k, layer)
     }
 
-    /// Reordena os arquivos. A marca continua no arquivo em que estava.
-    fn sort_results(&mut self, column: SortColumn) {
-        let rows = &self.ctrl.state.result_rows;
-        let marked = self.current_result().and_then(|row| rows.file_at(row));
-        self.ctrl.sort_results(column);
-        let rows = &self.ctrl.state.result_rows;
-        if let Some(row) = marked.and_then(|file| rows.row_of(file)) {
-            self.mark_result(row);
-        }
-    }
-
     fn result_at(&self, row: usize) -> Option<ResultRow<'_>> {
         let st = &self.ctrl.state;
         st.result_rows.window(&st.all_items, row..row + 1).next()
@@ -306,7 +321,14 @@ impl GtApp {
     fn result_row(&self, row: usize, width: f32, cols: &[TableColumn]) -> El {
         let k = self.ui.kit();
         match self.result_at(row) {
-            Some(ResultRow::Header(item)) => self.file_row(k, row, item, (width, cols)),
+            Some(ResultRow::Header(item)) => {
+                let line = self.file_row(k, row, item, (width, cols));
+                if let Some((pos, count)) = self.ctrl.state.result_rows.file_position(row) {
+                    line.position_in_set(pos, count)
+                } else {
+                    line
+                }
+            }
             Some(ResultRow::Line(line)) => match_line(k, line),
             Some(ResultRow::Blank) | None => el().w_full().h(RESULT_ROW_H),
         }
@@ -409,11 +431,19 @@ impl GtApp {
 
     /// O arquivo vizinho do marcado, pulando as linhas de texto.
     fn result_beside(&self, down: bool) -> Option<usize> {
-        let is_file = |row: &usize| matches!(self.result_at(*row), Some(ResultRow::Header(_)));
+        let rows = &self.ctrl.state.result_rows;
         match self.current_result() {
-            None => Some(0),
-            Some(at) if down => (at + 1..self.ctrl.state.result_rows.len()).find(is_file),
-            Some(at) => (0..at).rev().find(is_file),
+            None => (!rows.is_empty()).then_some(0),
+            Some(at) => rows.adjacent_header(at, down),
+        }
+    }
+
+    pub(super) fn results_scroll_key(&self) -> String {
+        let st = &self.ctrl.state;
+        if st.visible.len() > PARALLEL_SORT_THRESHOLD {
+            format!("results-scroll-{}", st.load_version)
+        } else {
+            format!("results-scroll-{}-{:?}", st.load_version, st.result_order)
         }
     }
 
@@ -426,7 +456,15 @@ impl GtApp {
             Key::Down | Key::Up => {
                 if let Some(row) = self.result_beside(ev.key == Key::Down) {
                     self.mark_result(row);
-                    tx.scroll_into_view(row_key(row));
+                    // O cabeçalho pode estar em um bloco ainda sem linhas montadas.
+                    let (offset, height) = self.adv_search.viewport;
+                    let top = f64::from(RESULTS_PAD) + row as f64 * f64::from(RESULT_ROW_H);
+                    let bottom = top + f64::from(RESULT_ROW_H);
+                    if height <= 0.0 || top < f64::from(offset) {
+                        tx.scroll_to_y_f64(self.results_scroll_key(), top);
+                    } else if bottom > f64::from(offset + height) {
+                        tx.scroll_to_y_f64(self.results_scroll_key(), bottom - f64::from(height));
+                    }
                 }
             }
             Key::Enter => {

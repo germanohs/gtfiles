@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 2.0.0** no Windows e no Linux (Wayland). Para Apple Silicon e Intel, consulte o [guia do macOS](https://github.com/germanohs/gtfiles/blob/v0.0.17/docs/macOS.md).
+Este manual cobre o **GT Files 2.0.0** no Linux com Wayland.
 
 ## Sumário
 
@@ -26,7 +26,7 @@ Este manual cobre o **GT Files 2.0.0** no Windows e no Linux (Wayland). Para App
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) e extraia os arquivos. No Windows, abra `GTFiles.exe`. No Linux, execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang e LLD. Na raiz do código-fonte, execute os comandos abaixo.
 
@@ -34,6 +34,8 @@ Para compilar o código-fonte no Linux, instale Rust estável, Clang e LLD. Na r
 GT_NO_BUMP=1 cargo build --release --locked
 ./target/release/GTFiles
 ```
+
+Para testar uma compilação local sem alterar o atalho da instalação principal, use `GT_NO_BUMP=1 GT_NO_DESKTOP_INTEGRATION=1 cargo build --release --locked` no código em desenvolvimento.
 
 No Linux, na primeira execução o programa registra o próprio ícone e um atalho no menu de aplicativos. Para instalar todos os tamanhos do ícone manualmente:
 
@@ -109,9 +111,11 @@ Se uma pasta deixou de existir (foi apagada ou a unidade foi removida), o progra
 
 A área de transferência é a do sistema: o que for copiado no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
 
+**Duplicar na mesma pasta.** Clique com o botão direito sobre um arquivo, uma pasta ou uma seleção e escolha **Duplicar**. A cópia de `relatório.txt` recebe o nome `relatório (2).txt`. Se ele já existir, o GT Files tenta `(3)` e assim por diante. A ação mantém o conteúdo da área de transferência e inclui as subpastas vazias. Na árvore lateral e nos resultados da busca, a cópia fica ao lado do original. No Explorador, use `Ctrl+Z` e confirme para remover as cópias criadas pelo lote.
+
 **Escolhendo o destino.** No menu de contexto, **Copiar para…** e **Mover para…** abrem um seletor de pasta.
 
-**Enviar para outro aplicativo.** Selecione os arquivos e arraste pelo nome ou ícone para fora da janela. Na pesquisa, arraste pela linha do arquivo. O GT Files passa o gesto ao sistema ao cruzar a borda da janela. No Linux, o destino recebe a seleção como cópia pelo Wayland. No Windows, o destino negocia a ação com o sistema. Use `Ctrl+Shift+C` para copiar apenas os caminhos como texto.
+**Enviar para outro aplicativo.** Selecione os arquivos e arraste pelo nome ou ícone para fora da janela. Na pesquisa, arraste pela linha do arquivo. O GT Files passa o gesto ao sistema ao cruzar a borda da janela. O destino recebe a seleção como cópia pelo Wayland. Use `Ctrl+Shift+C` para copiar apenas os caminhos como texto.
 
 **Arrastando.** Arraste os itens selecionados para uma pasta da lista, do painel esquerdo ou da barra de endereço. Dentro do mesmo disco o arrasto move; entre discos diferentes ele copia. `Ctrl` força copiar, `Shift` força mover e `Esc` cancela. No Explorador, arquivos arrastados de outro programa são copiados para a pasta atual.
 
@@ -125,7 +129,7 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 
 **Ao mover entre discos**, a origem só é apagada depois que tudo foi copiado sem erro.
 
-**Como administrador.** No Linux, o Polkit pede autorização para copiar, mover, colar ou excluir em pastas protegidas. No Windows, o controle de conta de usuário (UAC) permite autorizar cópias e exclusões.
+**Como administrador.** O Polkit pede autorização para copiar, mover, colar ou excluir em pastas protegidas.
 
 ## 6. Criar, renomear e excluir
 
@@ -149,7 +153,7 @@ O desfazer age só sobre os itens da própria operação. Exclusões não podem 
 
 ## 8. Buscar e pesquisar
 
-**Busca rápida.** `Ctrl+F` leva à caixa de busca. Ela filtra a pasta atual pelo nome enquanto você digita. Com **Pesquisar também nas subpastas** ligado, a busca varre as subpastas em paralelo. `Esc` cancela uma busca em andamento.
+**Busca rápida.** `Ctrl+F` leva à caixa de busca. Ela filtra a pasta atual pelo nome enquanto você digita. Com **Pesquisar também nas subpastas** ligado, a busca varre as subpastas em paralelo. A coluna **Local** identifica a pasta de cada resultado, inclusive em janelas estreitas. `Esc` cancela uma busca em andamento.
 
 **Pesquisa avançada.** `Ctrl+Shift+F` ou a página Pesquisa. Pressione `Enter` em qualquer campo dos critérios para pesquisar.
 
@@ -168,6 +172,8 @@ Nos resultados, o menu de contexto de cada linha abre o arquivo, abre a pasta de
 **Salvar a lista de uma pasta.** No menu de contexto, **Salvar lista de pastas e arquivos…** grava em um arquivo de texto tudo o que existe na pasta e nas subpastas.
 
 ### Índice local opcional no Linux
+
+Por padrão, a pesquisa lê os arquivos diretamente. Quando você ativa o índice, o GT Files grava os dados em arquivos binários próprios.
 
 Em **Pesquisa avançada**, marque **Índice local (texto literal)** para repetir pesquisas em uma árvore de código. A primeira pesquisa constrói o índice e pode demorar mais. Cada nova busca confere os metadados e relê os candidatos. Para fontes ABL antigos, mantenha a opção de UTF-8 com fallback para Windows-1252.
 
@@ -188,11 +194,22 @@ Em **Configurações → Desempenho (threads de E/S)** ficam quatro ajustes, cad
 | Exclusão: scanners | threads que fazem o inventário | 32 |
 | Exclusão: workers | arquivos excluídos ao mesmo tempo | 8 |
 
-Há três perfis prontos:
+Em **Perfis prontos**, o botão destacado indica qual perfil corresponde aos quatro limites atuais. Se você ajustar um valor manualmente e nenhum perfil corresponder, nenhum botão fica destacado.
 
-- **Padrão**: 32 scanners e 8 workers.
-- **HD/USB**: poucas threads, para discos mecânicos e pendrives, onde muita concorrência atrapalha.
-- **NVMe máximo**: scanners e workers no limite do processador.
+- **Padrão** usa 32 scanners e 8 workers na cópia e na exclusão.
+- **HD/USB** usa 4 scanners, 2 workers de cópia e 4 de exclusão. É uma opção para discos mecânicos e pendrives.
+- **Maquina DEV** reduz a concorrência para quem compila enquanto copia ou exclui arquivos.
+- **NVMe máximo** ajusta os limites ao número de threads lógicas do processador.
+
+### Maquina DEV
+
+Este perfil está disponível nas compilações de desenvolvimento posteriores ao pacote 2.0.0. Em janelas largas, a barra de status mostra o perfil correspondente aos quatro limites ou **Personalizado**.
+
+Abra **Configurações → Desempenho → Perfis prontos** e clique em **Maquina DEV**. O GT Files calcula os limites ao clicar. Para a cópia e a exclusão, usa metade das threads lógicas para o inventário e um quarto para a execução, com limites de 8 scanners e 4 workers. Arredonda para uma opção disponível, com o mínimo de 1. Em uma máquina com 8 threads são 4 e 2. Com 16 ou mais, como no Core i9-14900HX, são 8 e 4.
+
+O aplicativo salva os quatro valores para as próximas operações. A pesquisa, o modo de gravação e o intervalo de atualização mantêm os próprios ajustes. O perfil pode reduzir o tempo de CPU e aumentar a duração de uma cópia. Para voltar aos limites originais, clique em **Padrão**.
+
+### Modo de gravação
 
 No Linux, **Modo de gravação** vale para as próximas cópias e para a etapa de cópia ao mover arquivos entre discos.
 
@@ -220,6 +237,8 @@ O arquivo [benchmark/README.pt-BR.md](benchmark/README.pt-BR.md) traz testes med
 **Este computador.** O grupo lista os discos, as partições e as unidades USB, montados ou não. Clique em uma unidade desmontada para montar. O menu de contexto oferece **Abrir**, **Abrir em nova aba**, **Desmontar**, **Ejetar com segurança** e **Propriedades**. Volumes criptografados (LUKS) pedem a senha, que vai direto para o `udisks` e nunca é gravada em disco. O botão do grupo atualiza a lista.
 
 **Rede.** O grupo mostra os computadores encontrados na rede local e os atalhos salvos. **Conectar a servidor…** abre o formulário de conexão para SMB, SFTP, NFS, FTP e WebDAV, com servidor, pasta, usuário, domínio e porta. Os atalhos de rede são lembrados, mas as senhas não são gravadas.
+
+**Cópias por SMB, WebDAV e FTP no KDE.** Alguns servidores não aceitam datas ou permissões do Linux. Com o KIO-FUSE, uma cópia pode receber a data do servidor e ficar acessível apenas ao proprietário. O GT Files verifica o tamanho e as permissões informadas pela montagem antes de publicar o arquivo. Se uma movimentação entre volumes não puder preservar os metadados, o original permanece na origem.
 
 **Compartilhar uma pasta.** Em **Propriedades** de uma pasta, a aba **Compartilhar** publica a pasta na rede local pelo Samba: nome do compartilhamento, acesso de convidados e permissão por usuário. **Mostrar o status do Samba** confere se o serviço está instalado e em execução, e **Ver endereços** mostra por quais endereços os outros computadores alcançam a pasta.
 
@@ -249,7 +268,7 @@ Todas as opções valem na hora, sem botão Salvar.
 |---|---|
 | Aparência | tema claro, escuro ou o do sistema; cor de destaque; idioma (português, inglês ou o do sistema); altura das linhas da lista |
 | Painel de detalhes | mostrar ou esconder o painel à direita |
-| Atualizações (Windows e Linux) | procurar versão nova no GitHub ao abrir; se houver, a barra de status mostra um link para a página de download |
+| Atualizações (Linux x86-64) | procurar versão nova no GitHub ao abrir; se houver, a barra de status mostra um link para a página de download |
 | Colunas da lista de arquivos | mostrar ou esconder Modificado em, Tipo e Tamanho; a ordem e a largura mudam na própria lista |
 | Janela | lembrar tamanho e posição |
 | Desempenho (threads de E/S) | scanners e workers de cópia e exclusão, perfis prontos, modo de gravação no Linux e intervalo de atualização do progresso |
@@ -258,7 +277,7 @@ Todas as opções valem na hora, sem botão Salvar.
 | Menu das pastas: terminal | quais comandos aparecem no menu de contexto |
 | Arquivo de configuração | onde as preferências são gravadas |
 
-Sobre a posição da janela: no Windows o programa guarda o tamanho e a posição. No Linux guarda só o tamanho, porque no Wayland os aplicativos não podem escolher a própria posição. No KDE Plasma, o botão **Criar regra** cria uma regra de janela do KWin que lembra a posição.
+O GT Files lembra o tamanho da janela. No Wayland, o compositor decide a posição. No KDE Plasma, **Criar regra** permite que o KWin restaure essa posição.
 
 ## 15. Atalhos de teclado
 
@@ -303,4 +322,3 @@ Atenção: `cargo clean` apaga a pasta `target/` e, com ela, o `GTFiles.conf` qu
 - No Explorador, os arquivos de outro programa caem na pasta atual, mesmo quando soltos sobre uma subpasta.
 - No Linux, o programa precisa de uma sessão Wayland; não abre no X11.
 - No Wayland, lembrar a posição da janela depende de uma regra do KDE.
-- No Windows não há a aba Compartilhar (compartilhamento Samba), e os programas opcionais que só existem no Linux não são usados.

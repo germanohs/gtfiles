@@ -50,14 +50,26 @@ impl GtApp {
     }
 
     pub(super) fn status_bar(&self, k: &Kit, width: f32) -> El {
-        let wide = width > NARROW_W;
-        let pending = self.status_late.then(|| {
-            if self.undo.busy() {
-                t!("Aplicando alteração…", "Applying change…")
-            } else {
-                t!("Verificando destino…", "Checking destination…")
-            }
-        });
+        let update = self.update_link(k, width);
+        // O aviso aparece depois de abrir a janela. Reserve seu espaço antes
+        // de decidir se cabem os indicadores secundários.
+        let available = width - if update.is_some() { 204.0 } else { 0.0 };
+        let wide = available > NARROW_W;
+        let pending = self
+            .status_late
+            .then(|| {
+                if self.undo.busy() {
+                    t!("Aplicando alteração…", "Applying change…")
+                } else {
+                    t!("Verificando destino…", "Checking destination…")
+                }
+            })
+            .or_else(|| {
+                self.list
+                    .sorting
+                    .is_some()
+                    .then(|| t!("Ordenando…", "Sorting…"))
+            });
         let bar = row()
             .key("status")
             .w_full()
@@ -68,11 +80,7 @@ impl GtApp {
             .fill(k.c.bg_deep)
             .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
             .child(icon(&icons::LIGHTNING, 13.0).color(k.c.text_accent))
-            .child(if wide || pending.is_some() {
-                self.status_message(k, pending)
-            } else {
-                el().grow(1.0)
-            });
+            .child(self.status_message(k, pending));
         if !wide && pending.is_some() {
             return bar;
         }
@@ -81,10 +89,9 @@ impl GtApp {
         } else {
             Vec::new()
         };
-        bar.children(self.totals(k)).children(engine).children(
-            self.update_link(k)
-                .filter(|_| self.ctrl.state.settings.check_updates),
-        )
+        bar.children(self.totals(k, available))
+            .children(engine)
+            .children(update)
     }
 
     /// Aviso de espera, "Pronto" ou o resultado da última ação.
@@ -102,6 +109,7 @@ impl GtApp {
         text(shown)
             .key("status-message")
             .role("status")
+            .help(shown.to_owned())
             .font(k.ty.small)
             .color(if failed {
                 k.c.danger.fg
@@ -110,14 +118,17 @@ impl GtApp {
             })
             .truncate()
             .grow(1.0)
-            .min_w(0.0)
+            .min_w(132.0)
     }
 
-    /// Threads em uso e o tempo da última listagem.
+    /// Perfil de cópia e exclusão, processador e tempo da última listagem.
     fn engine_info(&self, k: &Kit) -> Vec<El> {
         let st = &self.ctrl.state;
         let small = |shown: String| text(shown).font(k.ty.small).color(k.c.text_muted);
         let (threads, io) = (self.threads, self.io_threads);
+        let profile = self
+            .active_preset()
+            .unwrap_or(t!("Personalizado", "Custom"));
         let help = tf!(
             "{} threads lógicas detectadas. Varreduras paralelas usam até {} requisições \
              simultâneas (fila profunda para NVMe PCIe 4.0/5.0).\nCópia: {} scanners / {} \
@@ -132,13 +143,7 @@ impl GtApp {
             st.settings.delete_scanners,
             st.settings.delete_workers
         );
-        let mut shown = vec![
-            small(tf!(
-                "{threads} threads · E/S {io}",
-                "{threads} threads · I/O {io}"
-            ))
-            .help(help),
-        ];
+        let mut shown = vec![small(format!("{threads} threads · {profile}")).help(help)];
         if let Some(elapsed) = st.last_load_elapsed {
             let ms = format!("{} ms", format_decimal(elapsed.as_secs_f64() * 1000.0, 1));
             shown.push(small(ms).help(t!(
@@ -150,9 +155,14 @@ impl GtApp {
     }
 
     /// Seleção e conteúdo da pasta.
-    fn totals(&self, k: &Kit) -> Vec<El> {
+    fn totals(&self, k: &Kit, available: f32) -> Vec<El> {
         let st = &self.ctrl.state;
         let mut shown = Vec::new();
+        let folder = format!(
+            "{} · {}",
+            directory_counts(st.dir_count as u64, st.file_count as u64),
+            format_size(st.visible_bytes)
+        );
         if !self.selected.is_empty() {
             let count = format_integer(self.selected.len() as u64);
             let (_, bytes) = self.selection_totals();
@@ -165,29 +175,44 @@ impl GtApp {
             } else {
                 tf!("{count} selecionado(s)", "{count} selected")
             };
+            // Com pouco espaço, a seleção tem prioridade. O total da
+            // pasta continua disponível na dica.
+            let compact = available < 1000.0;
+            let help = if compact {
+                format!("{label}\n{folder}")
+            } else {
+                label.clone()
+            };
             shown.push(
                 text(label)
                     .key("selection-totals")
                     .font(k.ty.small)
-                    .color(k.c.text_accent),
+                    .color(k.c.text_accent)
+                    .truncate()
+                    .min_w(0.0)
+                    .help(help),
             );
+            if compact {
+                return shown;
+            }
         }
-        let folder = format!(
-            "{} · {}",
-            directory_counts(st.dir_count as u64, st.file_count as u64),
-            format_size(st.visible_bytes)
-        );
         shown.push(
-            text(folder)
+            text(folder.clone())
                 .key("folder-totals")
                 .font(k.ty.small)
-                .color(k.c.text_muted),
+                .color(k.c.text_muted)
+                .truncate()
+                .min_w(0.0)
+                .help(folder),
         );
         shown
     }
 
     /// Aviso de versão nova, com link para a página da release.
-    fn update_link(&self, k: &Kit) -> Option<El> {
+    fn update_link(&self, k: &Kit, width: f32) -> Option<El> {
+        if !self.ctrl.state.settings.check_updates {
+            return None;
+        }
         let Request::Done(Ok(Some(version))) = &self.update_job else {
             return None;
         };
@@ -197,17 +222,22 @@ impl GtApp {
             "Version {version} available"
         );
         Some(
-            Button::new(label)
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Mini)
-                .help(t!(
-                    "Abrir a página de download no navegador",
-                    "Open the download page in the browser"
-                ))
-                .on_press(move |_: &mut GtApp| crate::gui::desktop::open_in_browser(&url))
-                .build(k)
-                .key("update")
-                .keyboard_focus_only(),
+            Button::new(if width < 900.0 || version.len() > 12 {
+                t!("Nova versão", "New version").to_owned()
+            } else {
+                label.clone()
+            })
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Mini)
+            .help(t!(
+                "Abrir a página de download no navegador",
+                "Open the download page in the browser"
+            ))
+            .on_press(move |_: &mut GtApp| crate::gui::desktop::open_in_browser(&url))
+            .build(k)
+            .key("update")
+            .label(label)
+            .keyboard_focus_only(),
         )
     }
 }

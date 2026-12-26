@@ -61,6 +61,7 @@ impl GtApp {
     /// Itens de uma pasta da árvore.
     fn tree_entries(&self, path: &Path) -> Vec<MenuEntry> {
         let folder = || path.to_path_buf();
+        let duplicate = folder();
         let (cut, copied, into, shown, favorite) =
             (folder(), folder(), folder(), folder(), folder());
         let mut entries = vec![
@@ -77,6 +78,13 @@ impl GtApp {
                 shortcut!("C"),
                 true,
                 move |s, _| s.put_paths_on_clipboard(vec![copied.clone()], false),
+            ),
+            entry(
+                Some(&icons::DUPLICATE),
+                t!("Duplicar", "Duplicate"),
+                "",
+                path.parent().is_some(),
+                move |s, _| s.duplicate(vec![duplicate.clone()]),
             ),
             entry(
                 Some(&icon::CLIPBOARD),

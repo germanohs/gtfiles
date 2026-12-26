@@ -39,7 +39,7 @@ impl NetworkProtocol {
 
     pub fn label(self) -> &'static str {
         match self {
-            NetworkProtocol::Smb => "SMB / Windows (CIFS)",
+            NetworkProtocol::Smb => "SMB (CIFS)",
             NetworkProtocol::Sftp => "SFTP / SSH",
             NetworkProtocol::Nfs => "NFS (Linux / NAS)",
             NetworkProtocol::Ftp => "FTP",
@@ -214,7 +214,6 @@ pub enum NetworkUnmountKind {
     Fusermount,
     GioUnmount,
     SessionManaged,
-    WindowsWNet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,7 +229,6 @@ pub struct NetworkConnectRequest {
 }
 
 impl NetworkConnectRequest {
-    #[cfg(not(target_os = "macos"))]
     pub(crate) fn validate_connection(&self) -> Result<(), String> {
         if split_host_port(&self.host, self.port).0.is_empty() {
             return Err(t!(
@@ -262,20 +260,6 @@ impl NetworkConnectRequest {
             format!("{host_disp} ({})", self.protocol.short_badge())
         } else {
             format!("{host_disp}/{share} ({})", self.protocol.short_badge())
-        }
-    }
-
-    pub fn build_windows_unc(&self) -> String {
-        let (clean_host, _) = split_host_port(&self.host, self.port);
-        let share = self
-            .share_or_path
-            .trim()
-            .trim_matches(['/', '\\'])
-            .replace('/', "\\");
-        if share.is_empty() {
-            format!("\\\\{clean_host}")
-        } else {
-            format!("\\\\{clean_host}\\{share}")
         }
     }
 }
