@@ -45,37 +45,13 @@ The Linux package includes English and Portuguese manuals.
 
 ## Performance
 
-### Linux · Improvements in 0.0.15
+### Linux and RTX 4070
 
-| Operation | Before | After | Time saved |
-|---|---:|---:|---:|
-| Prepare 1,000 paths in one folder | 133.873 ms | 0.335 ms | 99.7% |
-| Filter 100,000 names by `*.txt` | 3.395 ms | 0.654 ms | 80.7% |
-| Sort 100,000 items by location | 44.797 ms | 20.257 ms | 54.8% |
-| Build 199,999 result rows | 42.141 ms | 21.229 ms | 49.6% |
+GT Files can show the first frame on the CPU while Vulkan starts. This revision prefers a GeForce RTX 4070 for the interface, including the Laptop model. Rune selects an adapter automatically when the card is unavailable or incompatible with the Wayland compositor. File operations still run on the CPU.
 
-Medians of five runs on synthetic data on Linux, without the GUI and with optimizations for the local CPU. The comparison covers commit `c23c9a3` and the changes included in 0.0.15. Listing, copying and deleting files took about the same time as before. [Method and limits in Portuguese](docs/benchmark/estudos/revisao-2026-12-18.md) · [Raw measurements](docs/benchmark/estudos/revisao-2026-12-18.csv)
+To check which adapter draws the window, run `RUNE_GPU_LOG=1 ./GTFiles` in the executable folder. Look for `a surface draws with wgpu Vulkan` followed by the GPU name. To test CPU rendering, run `RUNE_CPU_FIRST=only ./GTFiles`.
 
-The next section compares **0.0.14** with other file managers.
-
-### Linux: against cp, rsync, Nautilus and Dolphin
-
-![Copy and delete times for the Fontes folder on Linux: GT Files, cp, rsync, rm, Nautilus and Dolphin](docs/benchmark/v0.0.14/linux.svg)
-
-| Fontes folder, 123,966 files (3.6 GB) | Copy | Delete |
-|---|---:|---:|
-| **GT Files 0.0.14** | **1.20 s** | **1.27 s** |
-| `cp -a` / `rm -rf` | 1.54 s | 1.37 s |
-| Nautilus | 3.53 s | 6.22 s |
-| `rsync -a` | 8.77 s | |
-| Dolphin | 247.95 s | 1.34 s |
-
-- **Copy:** 1.3 times faster than `cp`, 2.9 times faster than Nautilus and 7.3 times faster than `rsync`. Dolphin took more than 4 minutes.
-- **Delete:** 4.9 times faster than Nautilus. GT Files, Dolphin and `rm` are within 0.1 s of each other.
-
-Intel Core i9-14900HX, Samsung 9100 PRO with Btrfs. Every program except `rsync` cloned the blocks instead of writing 3.6 GB. Warm read cache, median of 3 runs with the order changing every run, in a private session with a virtual KWin screen. Every copy was checked: byte by byte in the first run, by file count and size in the others. [Raw data](docs/benchmark/README.md#linux--0014)
-
-The [benchmarks page](docs/benchmark/README.md) also has search times, the effect of the thread count, SSD tests and the series from earlier versions.
+[Linux navigation, search and transfer tests](docs/benchmark/README.md)
 
 ## Features
 

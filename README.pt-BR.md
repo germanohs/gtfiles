@@ -45,37 +45,13 @@ O pacote Linux inclui os manuais em português e inglês.
 
 ## Desempenho
 
-### Linux · Melhorias da 0.0.15
+### Linux e RTX 4070
 
-| Operação | Antes | Depois | Redução do tempo |
-|---|---:|---:|---:|
-| Preparar 1.000 caminhos na mesma pasta | 133,873 ms | 0,335 ms | 99,7% |
-| Filtrar 100 mil nomes por `*.txt` | 3,395 ms | 0,654 ms | 80,7% |
-| Ordenar 100 mil itens por localização | 44,797 ms | 20,257 ms | 54,8% |
-| Montar 199.999 linhas de resultados | 42,141 ms | 21,229 ms | 49,6% |
+O GT Files pode exibir a janela pela CPU enquanto o Vulkan inicia. Esta revisão dá preferência à GeForce RTX 4070 para desenhar a interface, incluindo a edição Laptop. O Rune escolhe outro adaptador automaticamente se a placa não estiver disponível ou não for compatível com o compositor Wayland. As operações de arquivos continuam na CPU.
 
-Medianas de cinco execuções com dados sintéticos no Linux, sem interface e com otimizações para a CPU local. A comparação usa o código de `c23c9a3` e a revisão incorporada à 0.0.15. Os tempos de listagem, cópia e exclusão ficaram próximos dos anteriores. [Método e limites](docs/benchmark/estudos/revisao-2026-12-18.md) · [Dados por rodada](docs/benchmark/estudos/revisao-2026-12-18.csv)
+Para verificar qual placa desenha a janela, execute `RUNE_GPU_LOG=1 ./GTFiles` a partir da pasta do executável. Procure por `a surface draws with wgpu Vulkan` seguido do nome da placa. Para testar o desenho pela CPU, use `RUNE_CPU_FIRST=only ./GTFiles`.
 
-A comparação a seguir usa o GT Files **0.0.14**.
-
-### Linux: contra cp, rsync, Nautilus e Dolphin
-
-![Tempos de cópia e exclusão da pasta Fontes no Linux: GT Files, cp, rsync, rm, Nautilus e Dolphin](docs/benchmark/v0.0.14/linux-pt.svg)
-
-| Pasta Fontes, 123.966 arquivos (3,6 GB) | Cópia | Exclusão |
-|---|---:|---:|
-| **GT Files 0.0.14** | **1,20 s** | **1,27 s** |
-| `cp -a` / `rm -rf` | 1,54 s | 1,37 s |
-| Nautilus | 3,53 s | 6,22 s |
-| `rsync -a` | 8,77 s | |
-| Dolphin | 247,95 s | 1,34 s |
-
-- **Cópia:** 1,3 vez mais rápido que o `cp`, 2,9 vezes mais rápido que o Nautilus e 7,3 vezes mais rápido que o `rsync`. O Dolphin levou mais de 4 minutos.
-- **Exclusão:** 4,9 vezes mais rápido que o Nautilus. GT Files, Dolphin e `rm` ficam a até 0,1 s um do outro.
-
-Intel Core i9-14900HX, Samsung 9100 PRO com Btrfs. Todos os programas, menos o `rsync`, clonaram os blocos em vez de gravar 3,6 GB. Cache de leitura quente, mediana de 3 rodadas com a ordem trocando a cada rodada, numa sessão privada com tela virtual do KWin. Toda cópia foi conferida: byte a byte na primeira rodada e por contagem e tamanho nas outras. [Dados brutos](docs/benchmark/README.pt-BR.md#linux--0014)
-
-A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos de pesquisa, o efeito do número de threads, os testes do SSD e as séries das versões anteriores.
+[Testes de navegação, pesquisa e transferência no Linux](docs/benchmark/README.pt-BR.md)
 
 ## Funções
 

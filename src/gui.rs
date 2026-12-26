@@ -74,6 +74,13 @@ pub(crate) fn window(app: GtApp) -> App<GtApp> {
     }
 }
 
+fn is_rtx_4070(vendor: u32, name: &str) -> bool {
+    let mut words = name.split_ascii_whitespace();
+    vendor == 0x10de
+        && words.any(|word| word.eq_ignore_ascii_case("RTX"))
+        && words.next() == Some("4070")
+}
+
 /// Ponto de entrada da interface.
 pub fn run() -> Result<(), String> {
     // Uma compilação de teste ao lado da versão instalada pode preservar
@@ -83,7 +90,21 @@ pub fn run() -> Result<(), String> {
     }
     let settings = crate::app::settings_store::load_with_path();
     let state = crate::app::state::AppState::with_settings(settings);
-    window(GtApp::from_state(state)).try_run()
+    let app = window(GtApp::from_state(state));
+    // O Rune mantém a abertura pela CPU e valida a compatibilidade com o Wayland.
+    // Sem a 4070, ou com preferência explícita do usuário, vale a seleção do Rune.
+    let app = if std::env::var_os("WGPU_POWER_PREF").is_none()
+        && std::env::var_os("WGPU_ADAPTER_NAME").is_none()
+    {
+        app.gpu_adapter(|adapters| {
+            adapters
+                .iter()
+                .position(|gpu| is_rtx_4070(gpu.vendor, &gpu.name))
+        })
+    } else {
+        app
+    };
+    app.try_run()
 }
 
 #[cfg(test)]
@@ -93,6 +114,15 @@ mod tests {
     use super::*;
     use crate::app::state::AppState;
     use crate::core::settings::{ExplorerSettings, Language};
+
+    #[test]
+    fn prefere_rtx_4070_sem_exigir_placa_dedicada() {
+        assert!(is_rtx_4070(0x10de, "NVIDIA GeForce RTX 4070 Laptop GPU"));
+        assert!(is_rtx_4070(0x10de, "GeForce RTX 4070"));
+        assert!(!is_rtx_4070(0x10de, "NVIDIA GeForce RTX 4060"));
+        assert!(!is_rtx_4070(0x10de, "RTX 40700"));
+        assert!(!is_rtx_4070(0x8086, "RTX 4070"));
+    }
 
     // O idioma é global. As janelas de teste compartilham o processo com testes que
     // conferem textos em português. O inglês roda em processo próprio em tests/i18n.rs.
