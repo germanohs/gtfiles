@@ -4,33 +4,33 @@
 
 <p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v2.0.2](https://github.com/germanohs/gtfiles/releases/tag/v2.0.2) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.3](https://github.com/germanohs/gtfiles/releases/tag/v2.0.3) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 2.0.2** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-linux-x86_64.tar.gz)
+**Download GT Files 2.0.3** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-linux-x86_64.tar.gz)
 
-**New in 2.0.2** · GT Files now prefers the RTX 4070 for Vulkan rendering. [See changes](#what-changed-in-202)
+**New in 2.0.3** · Shorter rendering queue on Wayland. [See changes](#what-changed-in-203)
 
 ![GT Files with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-202) · [What changed](#what-changed-in-202) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
+**On this page** · [Download](#download-203) · [What changed](#what-changed-in-203) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 2.0.2
+## Download 2.0.3
 
 To verify the download, put `SHA256SUMS` next to the archive and run `sha256sum --check --ignore-missing SHA256SUMS`. Then extract the package into a new folder.
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.2) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.3) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-source.zip)
 
 The Linux package includes English and Portuguese manuals.
 
-## What changed in 2.0.2
+## What changed in 2.0.3
 
-- On Linux with Wayland, GT Files prefers the NVIDIA GeForce RTX 4070 when available. Rune handles device selection on other systems or when you set a rendering preference.
+- GT Files requests one frame in flight to reduce presentation latency while scrolling. With VSync enabled, Rune prefers FIFO on Wayland.
 
 ### Upgrading from 0.0.20
 
@@ -188,7 +188,7 @@ On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/
 
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-Open a terminal in the root of the extracted [2.0.2 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-source.zip).
+Open a terminal in the root of the extracted [2.0.3 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-source.zip).
 
 ```bash
 cargo test --locked

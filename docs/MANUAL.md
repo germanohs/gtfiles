@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 2.0.2** on Linux with Wayland.
+This manual covers **GT Files 2.0.3** on Linux with Wayland.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -28,7 +28,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [2.0.2 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.2/GTFiles-2.0.2-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [2.0.3 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 To build from source on Linux, install stable Rust, Clang and LLD. Run these commands in the source directory.
 
