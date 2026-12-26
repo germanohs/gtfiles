@@ -30,12 +30,14 @@ pub struct EventOutcome {
 }
 
 impl ExplorerController {
-    /// Drains all pending worker events, updating `self.state` and returning aggregated UI hints.
+    /// Drains all pending worker events, updating `self.state` and returning aggregated UI hints
+    /// and how many of the events may have changed something on screen.
     pub fn poll_events(&mut self) -> (usize, EventOutcome) {
         let mut count = 0usize;
         let mut outcome = EventOutcome::default();
         while let Ok(ev) = self.rx.try_recv() {
-            count += 1;
+            // Chega a cada 2 segundos, da conferência das unidades.
+            count += usize::from(!matches!(ev, UiEvent::SidebarUnchanged));
             self.apply_event(ev, &mut outcome);
         }
         if !outcome.operations_finished.is_empty()
@@ -281,6 +283,21 @@ mod tests {
         assert!(!ctrl.sidebar_refreshing);
         assert!(ctrl.state.mounted_network_shares.is_empty());
         assert!(outcome.refresh_sidebar);
+    }
+
+    #[test]
+    fn a_sidebar_check_without_news_is_not_a_change() {
+        let mut ctrl = ExplorerController::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        ctrl.rx = rx;
+        tx.send(UiEvent::SidebarUnchanged).unwrap();
+        assert_eq!(ctrl.poll_events().0, 0);
+        tx.send(UiEvent::VolumeUnmounted {
+            label: String::new(),
+            ejected: false,
+        })
+        .unwrap();
+        assert_eq!(ctrl.poll_events().0, 1);
     }
 
     #[test]

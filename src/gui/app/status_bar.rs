@@ -1,185 +1,252 @@
-//! Barra de status: última mensagem, seleção e totais da pasta.
-use eframe::egui::{self, Align, Layout, RichText};
+//! Barra de status: última mensagem, versão nova, seleção e totais da pasta.
 use std::time::{Duration, Instant};
 
-use super::{GtApp, NARROW_W};
-use crate::app::state::{AppState, OperationKind};
+use kit_rune::prelude::*;
+use kit_rune::rune::WakeKey;
+use kit_rune::rune_kit::{ButtonVariant, ControlSize};
+
+use super::{GtApp, NARROW_W, Request};
+use crate::app::state::OperationKind;
+use crate::app::update_check;
 use crate::core::models::{
     directory_counts, format_decimal, format_integer, format_size, is_directory_counts,
 };
-use crate::fluent::{self, icon as I};
+use crate::gui::icons;
 
-/// Evita piscar a barra em operações rápidas. A conclusão acorda a janela
-/// pelo canal da consulta, então só agendamos o início do aviso.
-fn pending_status(
-    ctx: &egui::Context,
-    since: &mut Option<Instant>,
-    editing: bool,
-    checking: bool,
-) -> Option<&'static str> {
-    const DELAY: Duration = Duration::from_millis(250);
-    if !editing && !checking {
-        *since = None;
-        return None;
-    }
-    let start = since.get_or_insert_with(Instant::now);
-    let elapsed = start.elapsed();
-    if elapsed < DELAY {
-        ctx.request_repaint_after(DELAY - elapsed);
-        return None;
-    }
-    Some(if editing {
-        t!("Aplicando alteração…", "Applying change…")
-    } else {
-        t!("Verificando destino…", "Checking destination…")
-    })
-}
+/// Espera antes de avisar que uma edição ou a conferência do destino está demorando, para a barra
+/// não piscar em operações rápidas.
+const PENDING_DELAY: Duration = Duration::from_millis(250);
 
 impl GtApp {
-    pub(super) fn status_bar(&mut self, ui: &mut egui::Ui, bytes: u64) {
+    /// Marca o início da espera e inicia, uma vez, a consulta de versão nova.
+    pub(super) fn poll_status(&mut self, tx: &mut Tx) -> bool {
         let checking = self.ctrl.state.operations.iter().any(|task| {
             task.is_running
                 && task.progress.is_none()
                 && matches!(task.kind, OperationKind::Copy | OperationKind::Move)
         });
-        let pending = pending_status(
-            ui.ctx(),
-            &mut self.status_pending_since,
-            self.undo.busy(),
-            checking,
-        );
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(
-                RichText::new(I::LIGHTNING)
-                    .font(fluent::icon_font(13.0))
-                    .color(fluent::accent().fill),
-            );
-            let wide = ui.available_width() > NARROW_W;
-            if wide || pending.is_some() {
-                status_message(ui, &self.ctrl.state, pending);
-                if !wide {
-                    return;
-                }
+        let before = self.status_late;
+        if self.undo.busy() || checking {
+            let since = *self.status_pending_since.get_or_insert_with(Instant::now);
+            let left = PENDING_DELAY.checked_sub(since.elapsed());
+            self.status_late = left.is_none();
+            if let Some(left) = left {
+                tx.wake_after_key(WakeKey::new(3), left + Duration::from_millis(1));
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                if self.ctrl.state.settings.check_updates {
-                    crate::gui::update::status_link(ui, &mut self.update_job);
-                }
-                if wide {
-                    self.engine_info(ui);
-                }
-                self.totals(ui, bytes);
-            });
+        } else {
+            self.status_pending_since = None;
+            self.status_late = false;
+        }
+        // Falha de rede fica em silêncio. Testes e capturas não consultam a rede.
+        if update_check::SUPPORTED
+            && self.ctrl.state.settings.check_updates
+            && matches!(self.update_job, Request::Idle)
+            && !cfg!(test)
+            && !kit_rune::rune::is_headless()
+        {
+            self.update_job = Request::start(&self.waker, update_check::check);
+        }
+        self.update_job.poll() || before != self.status_late
+    }
+
+    pub(super) fn status_bar(&self, k: &Kit, width: f32) -> El {
+        let wide = width > NARROW_W;
+        let pending = self.status_late.then(|| {
+            if self.undo.busy() {
+                t!("Aplicando alteração…", "Applying change…")
+            } else {
+                t!("Verificando destino…", "Checking destination…")
+            }
         });
+        let bar = row()
+            .key("status")
+            .w_full()
+            .h(28.0)
+            .px(12.0)
+            .gap(12.0)
+            .items_center()
+            .fill(k.c.bg_deep)
+            .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+            .child(icon(&icons::LIGHTNING, 13.0).color(k.c.text_accent))
+            .child(if wide || pending.is_some() {
+                self.status_message(k, pending)
+            } else {
+                el().grow(1.0)
+            });
+        if !wide && pending.is_some() {
+            return bar;
+        }
+        let engine = if wide {
+            self.engine_info(k)
+        } else {
+            Vec::new()
+        };
+        bar.children(self.totals(k)).children(engine).children(
+            self.update_link(k)
+                .filter(|_| self.ctrl.state.settings.check_updates),
+        )
+    }
+
+    /// Aviso de espera, "Pronto" ou o resultado da última ação.
+    fn status_message(&self, k: &Kit, pending: Option<&str>) -> El {
+        let st = &self.ctrl.state;
+        let dragged = self.drag_message();
+        let shown = match dragged.as_deref().or(pending) {
+            Some(message) => message,
+            None if !st.is_loading && is_directory_counts(&st.status) => t!("Pronto", "Ready"),
+            None => st.status.as_str(),
+        };
+        let failed = ["Falha", "Não foi", "Fail", "Could not"]
+            .iter()
+            .any(|mark| shown.contains(mark));
+        text(shown)
+            .key("status-message")
+            .role("status")
+            .font(k.ty.small)
+            .color(if failed {
+                k.c.danger.fg
+            } else {
+                k.c.text_muted
+            })
+            .truncate()
+            .grow(1.0)
+            .min_w(0.0)
     }
 
     /// Threads em uso e o tempo da última listagem.
-    fn engine_info(&self, ui: &mut egui::Ui) {
-        let p = fluent::pal();
+    fn engine_info(&self, k: &Kit) -> Vec<El> {
         let st = &self.ctrl.state;
-        let threads = tf!(
-            "{} threads · E/S {}",
-            "{} threads · I/O {}",
-            self.threads,
-            self.io_threads
+        let small = |shown: String| text(shown).font(k.ty.small).color(k.c.text_muted);
+        let (threads, io) = (self.threads, self.io_threads);
+        let help = tf!(
+            "{} threads lógicas detectadas. Varreduras paralelas usam até {} requisições \
+             simultâneas (fila profunda para NVMe PCIe 4.0/5.0).\nCópia: {} scanners / {} \
+             workers · Exclusão: {} / {}",
+            "{} logical threads detected. Parallel scans use up to {} simultaneous requests \
+             (deep queue for NVMe PCIe 4.0/5.0).\nCopy: {} scanners / {} workers · \
+             Delete: {} / {}",
+            threads,
+            io,
+            st.settings.copy_scanners,
+            st.settings.copy_workers,
+            st.settings.delete_scanners,
+            st.settings.delete_workers
         );
-        ui.label(RichText::new(threads).size(11.5).color(p.text_tertiary))
-            .on_hover_ui(|ui| {
-                ui.label(tf!(
-                    "{} threads lógicas detectadas. Varreduras paralelas usam até {} requisições \
-                     simultâneas (fila profunda para NVMe PCIe 4.0/5.0).\nCópia: {} scanners / {} \
-                     workers · Exclusão: {} / {}",
-                    "{} logical threads detected. Parallel scans use up to {} simultaneous requests \
-                     (deep queue for NVMe PCIe 4.0/5.0).\nCopy: {} scanners / {} workers · \
-                     Delete: {} / {}",
-                    self.threads,
-                    self.io_threads,
-                    st.settings.copy_scanners,
-                    st.settings.copy_workers,
-                    st.settings.delete_scanners,
-                    st.settings.delete_workers
-                ));
-            });
-        if let Some(el) = st.last_load_elapsed {
-            let ms = format!("{} ms", format_decimal(el.as_secs_f64() * 1000.0, 1));
-            ui.label(RichText::new(ms).size(11.5).color(p.text_tertiary))
-                .on_hover_text(t!(
-                    "Tempo da última listagem/pesquisa",
-                    "Time of the last listing/search"
-                ));
+        let mut shown = vec![
+            small(tf!(
+                "{threads} threads · E/S {io}",
+                "{threads} threads · I/O {io}"
+            ))
+            .help(help),
+        ];
+        if let Some(elapsed) = st.last_load_elapsed {
+            let ms = format!("{} ms", format_decimal(elapsed.as_secs_f64() * 1000.0, 1));
+            shown.push(small(ms).help(t!(
+                "Tempo da última listagem/pesquisa",
+                "Time of the last listing/search"
+            )));
         }
+        shown
     }
 
     /// Seleção e conteúdo da pasta.
-    fn totals(&self, ui: &mut egui::Ui, bytes: u64) {
+    fn totals(&self, k: &Kit) -> Vec<El> {
         let st = &self.ctrl.state;
-        let sel = self.selected.len() as u64;
-        if sel > 0 {
-            let sel = format_integer(sel);
-            let text = if bytes > 0 {
+        let mut shown = Vec::new();
+        if !self.selected.is_empty() {
+            let count = format_integer(self.selected.len() as u64);
+            let (_, bytes) = self.selection_totals();
+            let label = if bytes > 0 {
+                let size = format_size(bytes);
                 tf!(
-                    "{} selecionado(s) · {}",
-                    "{} selected · {}",
-                    sel,
-                    format_size(bytes)
+                    "{count} selecionado(s) · {size}",
+                    "{count} selected · {size}"
                 )
             } else {
-                tf!("{} selecionado(s)", "{} selected", sel)
+                tf!("{count} selecionado(s)", "{count} selected")
             };
-            ui.label(RichText::new(text).size(11.5).color(fluent::accent().fill));
+            shown.push(
+                text(label)
+                    .key("selection-totals")
+                    .font(k.ty.small)
+                    .color(k.c.text_accent),
+            );
         }
-        let text = format!(
+        let folder = format!(
             "{} · {}",
             directory_counts(st.dir_count as u64, st.file_count as u64),
             format_size(st.visible_bytes)
         );
-        ui.label(
-            RichText::new(text)
-                .size(11.5)
-                .color(fluent::pal().text_secondary),
+        shown.push(
+            text(folder)
+                .key("folder-totals")
+                .font(k.ty.small)
+                .color(k.c.text_muted),
         );
+        shown
     }
-}
 
-/// Aviso de espera, "Pronto" ou o resultado da última ação.
-fn status_message(ui: &mut egui::Ui, st: &AppState, pending: Option<&str>) {
-    let p = fluent::pal();
-    let shown = if let Some(message) = pending {
-        message
-    } else if !st.is_loading && is_directory_counts(&st.status) {
-        t!("Pronto", "Ready")
-    } else {
-        st.status.as_str()
-    };
-    let failed = ["Falha", "Não foi", "Fail", "Could not"]
-        .iter()
-        .any(|mark| shown.contains(mark));
-    let color = if failed { p.critical } else { p.text_secondary };
-    ui.add(egui::Label::new(RichText::new(shown).size(12.0).color(color)).truncate());
+    /// Aviso de versão nova, com link para a página da release.
+    fn update_link(&self, k: &Kit) -> Option<El> {
+        let Request::Done(Ok(Some(version))) = &self.update_job else {
+            return None;
+        };
+        let url = format!("{}/tag/v{version}", update_check::RELEASES);
+        let label = tf!(
+            "Nova versão {version} disponível",
+            "Version {version} available"
+        );
+        Some(
+            Button::new(label)
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Mini)
+                .help(t!(
+                    "Abrir a página de download no navegador",
+                    "Open the download page in the browser"
+                ))
+                .on_press(move |_: &mut GtApp| crate::gui::desktop::open_in_browser(&url))
+                .build(k)
+                .key("update")
+                .keyboard_focus_only(),
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::state::OperationTask;
+    use crate::gui::app::tests::{Folder, open};
 
     #[test]
-    fn aviso_na_barra_so_aparece_em_consultas_demoradas_e_some_ao_concluir() {
-        let ctx = egui::Context::default();
-        let mut since = None;
-        assert_eq!(pending_status(&ctx, &mut since, true, false), None);
-        assert!(since.is_some());
-        since = Some(Instant::now() - Duration::from_secs(1));
-        assert_eq!(
-            pending_status(&ctx, &mut since, true, true),
-            Some(t!("Aplicando alteração…", "Applying change…"))
-        );
-        assert_eq!(
-            pending_status(&ctx, &mut since, false, true),
-            Some(t!("Verificando destino…", "Checking destination…"))
-        );
-        assert_eq!(pending_status(&ctx, &mut since, false, false), None);
-        assert!(since.is_none());
+    fn a_barra_avisa_quando_a_conferencia_do_destino_demora() {
+        let dir = Folder::new("espera");
+        let mut rt = open(&dir.0, (1000.0, 600.0), true);
+        rt.update(|s, _| {
+            s.ctrl.state.operations.push(OperationTask {
+                id: 1,
+                kind: OperationKind::Copy,
+                summary: String::new(),
+                profile: s.ctrl.state.settings.get_operation_profile(false),
+                cancel: None,
+                finished_at: None,
+                progress: None,
+                simple_percent: None,
+                status_text: String::new(),
+                is_running: true,
+                cancelled: false,
+                error_count: 0,
+                error_samples: Vec::new(),
+            });
+        });
+        rt.frame(1.0 / 60.0);
+        let shown = |rt: &kit_rune::rune::Runtime<GtApp>| {
+            let waiting = t!("Verificando destino…", "Checking destination…");
+            rt.find_by_role("status", waiting).is_ok()
+        };
+        assert!(!shown(&rt), "ainda não");
+        std::thread::sleep(PENDING_DELAY);
+        rt.frame(1.0 / 60.0);
+        assert!(shown(&rt));
     }
 }

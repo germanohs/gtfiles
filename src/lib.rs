@@ -8,6 +8,4 @@ pub mod core;
 pub mod platform;
 
 #[cfg(feature = "gui")]
-pub mod fluent;
-#[cfg(feature = "gui")]
 pub mod gui;

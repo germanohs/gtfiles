@@ -1,10 +1,9 @@
-//! Regras do programa sem interface: listagem, pesquisa, operações de arquivo, Drive e preferências.
+//! Regras do programa sem interface: listagem, pesquisa, operações de arquivo e preferências.
 pub mod archive;
 pub mod content_prefilter;
 pub mod content_reader;
 pub mod controller;
 pub mod directory;
-pub mod drive;
 pub mod export;
 pub mod file_operations;
 pub mod find_text_worker;

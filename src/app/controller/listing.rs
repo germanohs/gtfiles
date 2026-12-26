@@ -54,9 +54,22 @@ impl ExplorerController {
         let asc = if self.state.active_tab().sort_column == col {
             !self.state.active_tab().sort_ascending
         } else {
-            true
+            col.starts_ascending()
         };
         self.set_sort(col, asc);
+    }
+
+    /// Ordena a lista da pesquisa avançada; a mesma coluna de novo inverte.
+    pub fn sort_results(&mut self, col: SortColumn) {
+        let (current, ascending) = self.state.result_order;
+        let ascending = if current == col {
+            !ascending
+        } else {
+            col.starts_ascending()
+        };
+        let st = &mut self.state;
+        st.result_order = (col, ascending);
+        st.result_rows = ResultRows::build(&st.all_items, &st.visible, st.result_order);
     }
 
     pub fn set_sort(&mut self, col: SortColumn, ascending: bool) {
@@ -146,6 +159,7 @@ impl ExplorerController {
     ) -> io::Result<()> {
         let version = self.state.load_version;
         let order = self.sort_order();
+        let result_order = self.state.result_order;
         self.state.active_tab_mut().active_search_request = Some(req.clone());
         self.state.status = t!(
             "Pesquisando arquivos com os filtros selecionados…",
@@ -182,7 +196,7 @@ impl ExplorerController {
                 .collect();
             let visible = AppState::prepare_visible(&items, None, order);
             Some(UiEvent::AdvancedSearchFinished {
-                result_rows: ResultRows::build(&items, &visible),
+                result_rows: ResultRows::build(&items, &visible, result_order),
                 items,
                 visible,
                 order,

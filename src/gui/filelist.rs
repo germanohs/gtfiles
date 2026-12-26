@@ -1,265 +1,208 @@
-//! Lista de arquivos virtualizada: desenha só as linhas visíveis (milhões de itens sem custo).
+//! Lista de arquivos virtualizada: só as linhas visíveis são montadas (milhões de itens sem custo).
 mod band;
+mod columns;
 mod empty;
-mod menus;
 mod row;
 
-use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, Vec2};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use kit_rune::prelude::*;
+use kit_rune::rune::{GrowthSpec, ScrollSpec};
+use kit_rune::rune_kit::{ScrollBar, TableColumn, TableState};
 
 pub use self::band::Band;
-use self::band::{Viewport, scroll_request_id};
-use self::row::RowEvents;
+pub(super) use self::row::{highlight, item_icon, kind_color};
 use super::app::GtApp;
 use crate::core::models::SortColumn;
 use crate::core::settings::ExplorerSettings;
-use crate::fluent::{self, icon as I};
 
-#[derive(Clone, Copy)]
-struct Cols {
-    width: f32,
-    name: f32,
-    location: f32,
-    modified: f32,
-    kind: f32,
-    size: f32,
+/// Altura do cabeçalho de colunas.
+const HEADER_H: f32 = 32.0;
+/// Margem da linha até a borda da lista e folga interna da linha.
+const ROW_PAD: f32 = 8.0;
+
+/// O que se sabe da lista desenhada.
+pub struct ListView {
+    /// Ordem, larguras e seta do cabeçalho.
+    pub(super) table: TableState,
+    /// O título que as setas marcaram no cabeçalho.
+    heading: SortColumn,
+    pub(super) offset: f32,
+    pub(super) height: f32,
+    /// Quanto a lista anda por vez com um arrasto junto à borda.
+    pub(super) drag_scroll: f32,
+    /// Muda quando as linhas mudam. A cópia de `visible` garante um ponteiro novo a cada mudança.
+    revision: u64,
+    shown: Arc<Vec<usize>>,
 }
 
-/// Larguras das colunas; 0 = escondida. Uma coluna aparece só se a preferência permitir e couber.
-fn compute_cols(width: f32, searching: bool, settings: &ExplorerSettings) -> Cols {
-    let modified = if settings.show_column_modified {
-        150.0
-    } else {
-        0.0
-    };
-    let size = if settings.show_column_size { 96.0 } else { 0.0 };
-    let kind = if settings.show_column_kind && width > 760.0 {
-        118.0
-    } else {
-        0.0
-    };
-    let location = if searching && width > 900.0 {
-        (width * 0.30).clamp(200.0, 420.0)
-    } else {
-        0.0
-    };
-    let name = (width - modified - size - kind - location - 16.0).max(160.0);
-    Cols {
-        width,
-        name,
-        location,
-        modified,
-        kind,
-        size,
+impl ListView {
+    pub(super) fn new(settings: &ExplorerSettings) -> Self {
+        Self {
+            table: columns::saved_table(settings),
+            heading: SortColumn::Name,
+            offset: 0.0,
+            height: 0.0,
+            drag_scroll: 0.0,
+            revision: 0,
+            shown: Arc::default(),
+        }
     }
 }
 
 impl GtApp {
-    pub fn file_list(&mut self, ui: &mut egui::Ui) {
-        let searching = self.ctrl.state.active_tab().active_search_request.is_some()
-            || (self.ctrl.state.settings.search_subfolders
-                && !self.ctrl.state.active_tab().search_text.trim().is_empty());
-        let cols = compute_cols(ui.available_width(), searching, &self.ctrl.state.settings);
-        let row_h = (self.ctrl.state.settings.file_row_height as f32).clamp(20.0, 72.0) + 4.0;
-        self.list_header(ui, &cols);
-
-        let n = self.ctrl.state.visible.len();
-        if n == 0 {
-            self.empty_state(ui);
-            return;
-        }
-
-        // A preview is not authoritative. Selection and file actions wait for completion.
-        if self.ctrl.state.is_loading {
-            ui.disable();
-        }
-        // `show_rows` soma `item_spacing.y` à altura de cada linha; as linhas são alocadas sem
-        // espaçamento, então zera aqui também. Sem isso a área virtual fica maior que a real e
-        // "rolar até a linha" (setas, busca por digitação, item recém-criado) para antes do item.
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let view_id = ui.scope_id().with("gt-list-view");
-        let scroll = self.list_scroll_area(ui, row_h, view_id);
-        let range_id = ui.scope_id().with("gt-visible-range");
-        let mut events = RowEvents::default();
-        let out = scroll.show_rows(ui, row_h, n, |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.data_mut(|d| d.insert_temp(range_id, (range.start, range.end)));
-            for row in range {
-                self.list_row(ui, row, row_h, &cols, &mut events);
-            }
-        });
-
-        let view = Viewport {
-            inner: out.inner_rect,
-            offset: out.state.clamped_offset().y,
-            content_h: out.content_size.y,
-            row_h,
-            rows: n,
-        };
-        self.remember_offset(view.offset);
-        ui.data_mut(|d| d.insert_temp(view_id, (view.offset, view.inner.height())));
-        self.list_background(ui, &view, &mut events.band_start);
-        self.selection_band(ui, &view, events.band_start);
-        self.apply_row_action(events.action);
+    pub(super) fn row_height(&self) -> f32 {
+        (self.ctrl.state.settings.file_row_height as f32).clamp(20.0, 72.0) + 4.0
     }
 
-    /// Cabeçalho de colunas do Windows 11: texto simples, divisórias finas, sem fundo.
-    fn list_header(&mut self, ui: &mut egui::Ui, cols: &Cols) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(cols.width, 32.0), Sense::hover());
-        ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() - 0.5,
-            Stroke::new(1.0, fluent::pal().stroke_divider),
-        );
-        let columns = [
-            (t!("Nome", "Name"), cols.name, SortColumn::Name),
-            (t!("Local", "Location"), cols.location, SortColumn::Location),
-            (
-                t!("Modificado em", "Date modified"),
-                cols.modified,
-                SortColumn::Modified,
-            ),
-            (t!("Tipo", "Type"), cols.kind, SortColumn::Extension),
-            (t!("Tamanho", "Size"), cols.size, SortColumn::Size),
-        ];
-        let mut x = rect.left() + 8.0;
-        for (label, w, col) in columns {
-            if w > 0.0 {
-                let cell =
-                    Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, rect.height()));
-                self.header_cell(ui, cell, label, col);
-                x += w;
-            }
-        }
+    /// Os itens vieram de uma pesquisa, então podem estar em pastas diferentes.
+    fn listing_results(&self) -> bool {
+        let tab = self.ctrl.state.active_tab();
+        tab.active_search_request.is_some()
+            || (self.ctrl.state.settings.search_subfolders && !tab.search_text.trim().is_empty())
     }
 
-    fn header_cell(&mut self, ui: &mut egui::Ui, r: Rect, label: &str, col: SortColumn) {
-        let p = fluent::pal();
-        let resp = ui.interact(r, ui.scope_id().with(("hdr", label)), Sense::click());
-        let active = self.ctrl.state.active_tab().sort_column == col;
-        if resp.hovered() {
-            ui.painter().rect_filled(
-                r.shrink2(Vec2::new(0.0, 3.0)),
-                fluent::cr(fluent::RADIUS_CONTROL),
-                p.subtle,
-            );
-        }
-        if col != SortColumn::Name {
-            ui.painter().vline(
-                r.left(),
-                (r.top() + 8.0)..=(r.bottom() - 8.0),
-                Stroke::new(1.0, p.stroke_divider),
-            );
-        }
-        let color = if resp.hovered() || active {
-            p.text
+    /// A lista com o cabeçalho, para uma área de `width` pontos.
+    pub(super) fn file_list(&self, k: &Kit, width: f32) -> El {
+        let table = self.list_table(width);
+        let body = if self.ctrl.state.visible.is_empty() {
+            self.empty_state(k)
         } else {
-            p.text_secondary
+            self.rows(k, table.visible_columns(self).into())
         };
-        let arrow = if active {
-            if self.ctrl.state.active_tab().sort_ascending {
-                I::CARET_UP
-            } else {
-                I::CARET_DOWN
-            }
-        } else {
-            ""
-        };
-        // O tamanho é alinhado à direita, como os valores da coluna.
-        let right = col == SortColumn::Size;
-        let text_pos = if right {
-            Pos2::new(r.right() - 22.0, r.center().y)
-        } else {
-            Pos2::new(r.left() + 4.0, r.center().y)
-        };
-        let galley =
-            ui.painter()
-                .layout_no_wrap(label.to_string(), egui::FontId::proportional(12.5), color);
-        let gx = if right {
-            text_pos.x - galley.size().x
-        } else {
-            text_pos.x
-        };
-        let gw = galley.size().x;
-        ui.painter().galley(
-            Pos2::new(gx, r.center().y - galley.size().y / 2.0),
-            galley,
-            color,
-        );
-        if !arrow.is_empty() {
-            ui.painter().text(
-                Pos2::new(gx + gw + 9.0, r.center().y),
-                Align2::CENTER_CENTER,
-                arrow,
-                fluent::icon_font(11.0),
-                color,
-            );
-        }
-        if resp.clicked() {
-            self.sort_by(col);
-        }
+        let area = el()
+            .key("list")
+            .role("listbox")
+            .label(t!("Arquivos", "Files"))
+            .focusable(true)
+            .focus_ring(2.0, -2.0, k.c.border_focus)
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .clip_rounded(0.0)
+            .on_drag(GtApp::list_pointer)
+            .on_secondary_press_local(GtApp::list_menu)
+            .child(body)
+            .children(self.band_box(k));
+        col()
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .child(self.list_header(k, table, GtApp::sort_by))
+            .child(self.scrolls_while_dragging(area))
     }
 
-    fn sort_by(&mut self, col: SortColumn) {
+    fn rows(&self, k: &Kit, cols: Rc<[TableColumn]>) -> El {
+        let count = self.ctrl.state.visible.len();
+        let rows = col()
+            .key("rows")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows_key_with(
+                count,
+                self.row_height(),
+                |s: &GtApp, row, emit| {
+                    let item = s.ctrl.state.visible.get(row).copied().unwrap_or(usize::MAX);
+                    emit(&row_key(item));
+                },
+                move |s: &GtApp, row| s.list_row(row, &cols),
+            )
+            .virtual_rows_version(self.list.revision)
+            // Sem isto a lista iria atrás da linha do topo quando a ordem muda: ao clicar em uma
+            // coluna ou quando a prévia de uma pasta grande, na ordem do disco, é ordenada.
+            .no_scroll_anchor();
+        col()
+            .key("list-scroll")
+            .w_full()
+            .h_full()
+            .child(rows)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_scroll_offset_state(|s: &mut GtApp, pos, tx| {
+                s.list.offset = pos.offset[1];
+                s.list.height = pos.viewport[1];
+                s.remember_offset();
+                // Só o retângulo de seleção e o nome em edição dependem da rolagem; o resto da
+                // tela continua igual.
+                if !s.stretch_band() && !s.drop_offscreen_rename() {
+                    tx.live_only();
+                }
+            })
+            .scroll_bar_styled(kit_rune::theme::scroll_bar(k))
+    }
+
+    fn sort_by(&mut self, column: SortColumn) {
         // As linhas trocam de lugar: cursor e âncora (Shift) seguem os itens.
         let item_at = |row: Option<usize>, v: &[usize]| row.and_then(|r| v.get(r).copied());
         let cursor = item_at(self.cursor_row, &self.ctrl.state.visible);
         let anchor = item_at(self.anchor_row, &self.ctrl.state.visible);
-        self.ctrl.toggle_sort(col);
+        self.ctrl.toggle_sort(column);
         let visible = &self.ctrl.state.visible;
         let row_of = |item: Option<usize>| item.and_then(|i| visible.iter().position(|&v| v == i));
         self.cursor_row = row_of(cursor);
         self.anchor_row = row_of(anchor);
+        // Quem ordena quer ver os primeiros.
+        self.scroll_to_row = Some(0);
     }
 
-    /// Rolagem da lista, já com a posição pedida: linha a mostrar, volta à pasta ou retângulo.
-    fn list_scroll_area(
-        &mut self,
-        ui: &egui::Ui,
-        row_h: f32,
-        view_id: egui::Id,
-    ) -> egui::ScrollArea {
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("gt-file-list")
-            .auto_shrink([false, false]);
-        // Rolagem e altura visível do frame anterior, para trazer a linha pedida para a tela.
-        if let Some(row) = self.scroll_to_row.take() {
-            let (offset, view_h): (f32, f32) =
-                ui.data(|d| d.get_temp(view_id)).unwrap_or((0.0, 0.0));
+    /// Depois de cada evento: nota a troca das linhas e atende os pedidos de rolagem.
+    pub(super) fn sync_list(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = self.sync_sort_mark();
+        if !Arc::ptr_eq(&self.list.shown, &self.ctrl.state.visible) {
+            changed = true;
+            self.list.shown = Arc::clone(&self.ctrl.state.visible);
+            self.list.revision += 1;
+        }
+        let mut target = None;
+        // Com a lista ainda vazia não há o que rolar: o pedido espera os itens da pasta.
+        if !self.ctrl.state.visible.is_empty()
+            && let Some(row) = self.scroll_to_row.take()
+        {
+            let (offset, height, row_h) = (self.list.offset, self.list.height, self.row_height());
             let top = row as f32 * row_h;
             let bottom = top + row_h;
-            if view_h <= 0.0 || top < offset {
-                scroll = scroll.vertical_scroll_offset(top);
-            } else if bottom > offset + view_h {
-                scroll = scroll.vertical_scroll_offset((bottom - view_h).max(0.0));
+            if height <= 0.0 || top < offset {
+                target = Some(top);
+            } else if bottom > offset + height {
+                target = Some(bottom - height);
             }
         }
-
         if !self.ctrl.state.is_loading
             && let Some(offset) = self.restore_offset.take()
         {
-            scroll = scroll.vertical_scroll_offset(offset);
+            target = Some(offset);
         }
-
-        // Rolagem automática pedida pelo retângulo de seleção no frame anterior.
-        if let Some(y) = ui.data_mut(|d| d.remove_temp::<f32>(scroll_request_id(ui))) {
-            scroll = scroll.vertical_scroll_offset(y);
+        if let Some(y) = target {
+            tx.scroll_to_instant("list-scroll", 0.0, y);
         }
-        scroll
+        changed
     }
 
     /// Guarda a rolagem da pasta atual, para quando se voltar a ela.
-    fn remember_offset(&mut self, offset: f32) {
-        if !self.ctrl.state.is_loading
-            && self.ctrl.state.active_tab().search_text.is_empty()
-            && self.ctrl.state.active_tab().active_search_request.is_none()
-        {
-            let path = &self.ctrl.state.active_tab().current_path;
-            if self.offsets.front().is_none_or(|(p, _)| p != path) {
-                self.offsets.retain(|(p, _)| p != path);
-                self.offsets.push_front((path.clone(), 0.));
-                self.offsets.truncate(64);
-            }
-            self.offsets.front_mut().unwrap().1 = offset;
+    fn remember_offset(&mut self) {
+        let st = &self.ctrl.state;
+        let tab = st.active_tab();
+        if st.is_loading || !tab.search_text.is_empty() || tab.active_search_request.is_some() {
+            return;
         }
+        let path = &tab.current_path;
+        if self.offsets.front().is_none_or(|(p, _)| p != path) {
+            self.offsets.retain(|(p, _)| p != path);
+            self.offsets.push_front((path.clone(), 0.));
+            self.offsets.truncate(64);
+        }
+        self.offsets.front_mut().unwrap().1 = self.list.offset;
     }
+
+    /// Uma prévia ainda não vale: seleção e ações esperam a pasta terminar de carregar.
+    pub(super) fn list_blocked(&self) -> bool {
+        self.ctrl.state.is_loading
+    }
+}
+
+/// Chave da linha do item `item` (índice em `all_items`).
+pub(super) fn row_key(item: usize) -> String {
+    format!("i{item}")
 }

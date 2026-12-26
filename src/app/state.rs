@@ -47,7 +47,7 @@ impl TabState {
     }
 }
 
-/// 100% UI-agnostic application state (egui frontend in v4; any future frontend).
+/// 100% UI-agnostic application state.
 pub struct AppState {
     pub settings: ExplorerSettings,
     pub config_path: PathBuf,
@@ -61,6 +61,8 @@ pub struct AppState {
     /// Índices visíveis em `all_items`, já filtrados e ordenados (sem clonar itens).
     pub visible: Arc<Vec<usize>>,
     pub result_rows: ResultRows,
+    /// Ordem da lista da pesquisa avançada, à parte da do Explorador.
+    pub result_order: (SortColumn, bool),
     pub dir_count: usize,
     pub file_count: usize,
     pub visible_bytes: u64,
@@ -126,6 +128,7 @@ impl AppState {
             all_items: Arc::default(),
             visible: Arc::default(),
             result_rows: ResultRows::default(),
+            result_order: (SortColumn::Location, true),
             dir_count: 0,
             file_count: 0,
             visible_bytes: 0,

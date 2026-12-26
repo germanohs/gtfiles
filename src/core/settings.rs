@@ -1,5 +1,6 @@
 //! Preferências do usuário, com valores padrão e correção dos valores fora do limite.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
@@ -82,10 +83,19 @@ pub struct ExplorerSettings {
     pub show_column_kind: bool,
     #[serde(default = "default_true")]
     pub show_column_size: bool,
+    /// Ordem das colunas ("name", "location", "modified", "kind", "size"); vazia, a de fábrica.
+    #[serde(default)]
+    pub column_order: Vec<String>,
+    /// Larguras escolhidas, em pontos; as demais colunas usam a padrão.
+    #[serde(default)]
+    pub column_widths: BTreeMap<String, u32>,
     #[serde(default = "default_row_height")]
     pub file_row_height: i32,
     #[serde(default)]
     pub theme_mode: ThemeMode,
+    /// Cor de destaque em `0xRRGGBB`; `None` usa a do tema.
+    #[serde(default)]
+    pub accent_color: Option<u32>,
     #[serde(default)]
     pub language: Language,
     #[serde(default)]
@@ -119,8 +129,8 @@ pub struct ExplorerSettings {
     /// `TERMINAL_MENU`). Os comandos cargo só aparecem em pastas com `Cargo.toml`.
     #[serde(default = "default_terminal_menu")]
     pub terminal_menu: Vec<String>,
-    /// Abrir a janela via X11/XWayland (padrão): no Wayland nativo o compositor não deixa o
-    /// aplicativo ler nem definir a posição da própria janela, então X/Y não seriam restaurados.
+    /// Escolha da 0.0.20 de abrir por X11. A versão 2 não a usa; fica para não se perder se a
+    /// pessoa voltar à anterior.
     #[serde(default)]
     pub window_use_x11: bool,
     /// Migração da preferência de janela (1 = padrão Wayland nativo + regra do KWin).
@@ -284,8 +294,11 @@ impl Default for ExplorerSettings {
             show_column_modified: true,
             show_column_kind: true,
             show_column_size: true,
+            column_order: Vec::new(),
+            column_widths: BTreeMap::new(),
             file_row_height: DEFAULT_FILE_ROW_HEIGHT,
             theme_mode: ThemeMode::System,
+            accent_color: None,
             language: Language::System,
             operation_profile_version: 0,
             window_width: default_window_width(),

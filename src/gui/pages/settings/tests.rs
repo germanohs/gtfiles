@@ -1,0 +1,273 @@
+//! Testes da página, com o mouse e o teclado como uma pessoa.
+use std::time::{Duration, Instant};
+
+use kit_rune::rune::{A11yAuditOptions, Key, Mods, Runtime};
+
+use super::*;
+use crate::core::search_query::SearchRequest;
+use crate::core::settings::{ExplorerSettings, ThemeMode};
+use crate::gui::app::tests::{Folder, open, press, settle};
+
+/// A página aberta pelo menu lateral, alta o bastante para tudo estar à vista.
+fn visit(folder: &Folder, width: f32, dark: bool) -> Runtime<GtApp> {
+    let mut rt = open(&folder.0, (width, 3000.0), dark);
+    // Como as que vêm do disco: a primeira gravação já não converte as de versões antigas.
+    rt.update(|s, _| s.ctrl.state.settings.normalize());
+    rt.click(t!("Configurações", "Settings"));
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+fn prefs(rt: &Runtime<GtApp>) -> &ExplorerSettings {
+    &rt.state.ctrl.state.settings
+}
+
+/// Abre a lista `key` e escolhe a opção `label`.
+fn pick(rt: &mut Runtime<GtApp>, key: &str, label: &str) {
+    rt.click(&format!("{key}-trigger"));
+    rt.frame(1.0 / 60.0);
+    rt.click_by_role("option", label);
+    rt.frame(1.0 / 60.0);
+}
+
+/// Espera a gravação, que roda em outra thread.
+fn wait(rt: &mut Runtime<GtApp>, what: &str, done: impl Fn(&Runtime<GtApp>) -> bool) {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while !done(rt) {
+        assert!(Instant::now() < limit, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+        rt.frame(1.0 / 60.0);
+    }
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn cada_controle_muda_a_sua_preferencia() {
+    let dir = Folder::new("config");
+    let mut rt = visit(&dir, 1200.0, true);
+    for key in [
+        "details-pane",
+        "check-updates",
+        "column-modified",
+        "column-kind",
+        "column-size",
+        "search-subfolders",
+    ] {
+        rt.click(key);
+        rt.frame(1.0 / 60.0);
+    }
+    let p = prefs(&rt);
+    let on = [
+        p.show_details_panel,
+        p.check_updates,
+        p.show_column_modified,
+        p.show_column_kind,
+        p.show_column_size,
+        p.search_subfolders,
+    ];
+    assert_eq!(on, [false; 6]);
+    assert!(!rt.state.details_open);
+    rt.click("details-pane");
+    assert!(prefs(&rt).show_details_panel && rt.state.details_open);
+
+    pick(&mut rt, "row-height", "36 px");
+    assert_eq!(prefs(&rt).file_row_height, 36);
+    pick(&mut rt, "copy-workers", "12");
+    pick(&mut rt, "delete-scanners", "4");
+    let threads = |rt: &Runtime<GtApp>| {
+        let p = prefs(rt);
+        [
+            p.copy_scanners,
+            p.copy_workers,
+            p.delete_scanners,
+            p.delete_workers,
+        ]
+    };
+    assert_eq!(threads(&rt), [32, 12, 4, 8]);
+    rt.click("preset-slow");
+    assert_eq!(threads(&rt), [4, 2, 4, 4]);
+    rt.click("preset-max");
+    assert!(threads(&rt).iter().all(|n| PARALLEL.contains(n)));
+    rt.click("preset-default");
+    assert_eq!(threads(&rt), [32, 8, 32, 8]);
+    rt.click_by_role("radio", "2 s");
+    assert_eq!(prefs(&rt).refresh_interval_seconds, 2);
+    #[cfg(target_os = "linux")]
+    {
+        pick(
+            &mut rt,
+            "write-mode",
+            t!("Gravação contínua", "Continuous writing"),
+        );
+        assert!(prefs(&rt).continuous_write);
+    }
+
+    // Tema e cor são do kit; `sync_appearance` leva a escolha às preferências.
+    rt.click_by_role("radio", t!("Claro", "Light"));
+    rt.click_by_role("radio", t!("Roxo", "Purple"));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(prefs(&rt).theme_mode, ThemeMode::Light);
+    assert_eq!(prefs(&rt).accent_color, Some(0x8764B8));
+
+    // As caixas põem e tiram itens das listas gravadas.
+    rt.click("start-inicio");
+    rt.click("start-rede");
+    assert_eq!(prefs(&rt).start_closed, ["sistema", "rede"]);
+    rt.click("terminal-clean");
+    rt.click("terminal-test");
+    assert_eq!(
+        prefs(&rt).terminal_menu,
+        ["terminal", "build_release", "test"]
+    );
+}
+
+const PARALLEL: &[usize] = crate::core::settings::PARALLEL_OPTIONS;
+
+#[test]
+fn a_lista_fecha_com_esc_e_escolhe_com_o_teclado() {
+    let dir = Folder::new("config-teclado");
+    let mut rt = visit(&dir, 1200.0, true);
+    rt.click("copy-workers-trigger");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.settings_view.open_list, Some("copy-workers"));
+    press(&mut rt, Key::Escape, Mods::NONE);
+    assert_eq!(rt.state.settings_view.open_list, None);
+    press(&mut rt, Key::Enter, Mods::NONE);
+    // Depois do mouse, a primeira seta só mostra o realce na opção atual.
+    press(&mut rt, Key::Down, Mods::NONE);
+    press(&mut rt, Key::Down, Mods::NONE);
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.settings_view.open_list, None);
+    assert_eq!(prefs(&rt).copy_workers, 12);
+}
+
+#[test]
+fn a_pasta_informada_recebe_o_arquivo_e_a_falha_aparece() {
+    let dir = Folder::new("config-pasta");
+    let mut rt = visit(&dir, 1200.0, false);
+    assert!(rt.find("config-dir").is_none());
+    pick(
+        &mut rt,
+        "config-place",
+        t!("Pasta informada", "Custom folder"),
+    );
+    let place = dir.0.join("prefs");
+    rt.click("config-dir");
+    let typed = place.to_string_lossy().into_owned();
+    press(&mut rt, Key::Text(typed.clone()), Mods::NONE);
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(prefs(&rt).config_dir.as_deref(), Some(typed.as_str()));
+    let file = place.join(config_file_name());
+    wait(&mut rt, "o arquivo vai para a pasta", |rt| {
+        rt.state.ctrl.state.config_path == file
+    });
+    assert!(file.is_file());
+
+    // Um arquivo no lugar da pasta: não dá para gravar. Sair do campo também grava.
+    let blocked = dir.0.join("ocupado");
+    std::fs::write(&blocked, "x").unwrap();
+    rt.update(|s, _| s.settings_view.config_dir.replace_text(""));
+    rt.click("config-dir");
+    let typed = blocked.to_string_lossy().into_owned();
+    press(&mut rt, Key::Text(typed), Mods::NONE);
+    rt.click("column-size");
+    wait(&mut rt, "a falha aparece junto do campo", |rt| {
+        rt.find("config-error").is_some()
+    });
+    pick(&mut rt, "config-place", ConfigLocation::AppFolder.label());
+    assert!(rt.find("config-error").is_none(), "corrigida, ela some");
+    assert!(rt.find("config-dir").is_none());
+}
+
+/// Não aperta o botão: ele grava no KWin da sessão de quem roda os testes.
+#[test]
+#[cfg(target_os = "linux")]
+fn o_resultado_da_regra_do_kde_aparece_e_pode_ser_fechado() {
+    let dir = Folder::new("config-regra");
+    let mut rt = visit(&dir, 1200.0, true);
+    assert!(rt.find("kwin-message").is_none());
+    for result in [Ok(true), Ok(false), Err("sem kwriteconfig6".to_string())] {
+        rt.update(|s, _| s.settings_view.kwin_job = Request::Done(result.clone()));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.settings_view.kwin_result, Some(result));
+        assert!(rt.find("kwin-message").is_some());
+        rt.click("kwin-dismiss");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.settings_view.kwin_result.is_none());
+    }
+}
+
+#[test]
+fn a_pagina_passa_na_auditoria_de_acessibilidade() {
+    let dir = Folder::new("config-a11y");
+    let mut problems = Vec::new();
+    for (width, dark) in [
+        (1200.0, false),
+        (1200.0, true),
+        (500.0, false),
+        (500.0, true),
+    ] {
+        let mut rt = visit(&dir, width, dark);
+        let mut check = |rt: &mut Runtime<GtApp>, place: &str| {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+            let issues = rt.a11y_audit_with(&A11yAuditOptions::new().with_contrast(true));
+            problems.extend(
+                issues
+                    .iter()
+                    .map(|issue| format!("{place}, {width} px, escuro={dark}: {issue:?}")),
+            );
+        };
+        check(&mut rt, "página");
+        rt.update(|s, _| {
+            s.ctrl.state.settings.config_location = ConfigLocation::Manual;
+            s.ctrl.state.status = "Não foi possível salvar preferências: x".into();
+            s.settings_view.kwin_result = Some(Err("erro".into()));
+        });
+        check(&mut rt, "com erros");
+        rt.click("row-height-trigger");
+        check(&mut rt, "lista aberta");
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// O interruptor é da caixa de busca; a pesquisa avançada tem a caixa "Subpastas" dela.
+#[test]
+fn as_subpastas_da_caixa_de_busca_nao_mexem_na_pesquisa_avancada() {
+    let dir = Folder::new("config-subpastas");
+    std::fs::create_dir(dir.0.join("sub")).unwrap();
+    std::fs::write(dir.0.join("a.txt"), "x").unwrap();
+    std::fs::write(dir.0.join("sub/b.txt"), "x").unwrap();
+    let mut rt = visit(&dir, 1200.0, true);
+    let found = |rt: &Runtime<GtApp>| rt.state.ctrl.state.visible.len();
+
+    let request = SearchRequest {
+        name_query: "*.txt".into(),
+        search_subfolders: true,
+        ..Default::default()
+    };
+    rt.update(|s, _| s.ctrl.start_advanced_search(request).unwrap());
+    settle(&mut rt);
+    assert_eq!(found(&rt), 2);
+    rt.click(t!("Configurações", "Settings"));
+    rt.frame(1.0 / 60.0);
+    rt.click("search-subfolders");
+    settle(&mut rt);
+    assert!(!prefs(&rt).search_subfolders);
+    assert!(rt.state.page == Shown::Settings, "a página não muda");
+    assert_eq!(found(&rt), 2, "o resultado continua o da pesquisa");
+    let tab = rt.state.ctrl.state.active_tab();
+    let request = tab.active_search_request.as_ref().unwrap();
+    assert!(request.search_subfolders);
+
+    // Sem pesquisa avançada, o filtro digitado é refeito na hora.
+    rt.update(|s, _| {
+        s.ctrl.clear_search();
+        s.ctrl.set_search_text("txt".into());
+    });
+    settle(&mut rt);
+    assert_eq!(found(&rt), 1);
+    rt.click("search-subfolders");
+    settle(&mut rt);
+    assert_eq!(found(&rt), 2);
+}

@@ -1,356 +1,487 @@
 //! Resultados da pesquisa: situação, exportação e lista virtualizada.
-use eframe::egui::{self, Align, Color32, Layout};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use crate::app::state::AppState;
-use crate::core::models::{ContentMatchLine, ExplorerItem, format_elapsed_precise, format_integer};
+use kit_rune::prelude::*;
+use kit_rune::rune::{GrowthSpec, Icon, Key, KeyEvent, Mods, PointerPress, Span, TextStyle, rich};
+use kit_rune::rune_kit::{ControlSize, MenuItem, ScrollBar, Spinner, TableColumn, context_menu};
+
+use crate::core::models::{ContentMatchLine, ExplorerItem, SortColumn, format_integer};
 use crate::core::search_results::{MAX_DISPLAY_BYTES, ResultRow, visit_ftf_line_segments};
-use crate::fluent::{icon as I, *};
 use crate::gui::app::GtApp;
-use crate::gui::controls::menu_choice;
+use crate::gui::controls::quiet;
 use crate::gui::desktop::DialogPurpose;
+use crate::gui::filelist::{highlight, item_icon};
+use crate::gui::icons;
 use crate::gui::pages::Page;
 
 const RESULT_ROW_H: f32 = 24.0;
+/// Margem das linhas, a mesma do cabeçalho de colunas.
+const ROW_PAD: f32 = 8.0;
 
-/// O que foi pedido sobre um arquivo encontrado.
-enum ResultAction {
-    Open(PathBuf),
-    OpenFolder(PathBuf),
-    Copy(PathBuf),
-    CopyPath(PathBuf),
-    Drag(PathBuf),
+fn row_key(row: usize) -> String {
+    format!("r{row}")
 }
 
 impl GtApp {
-    pub(super) fn search_results(&mut self, ui: &mut egui::Ui) {
-        let (searching, has_req, empty) = {
-            let st = &self.ctrl.state;
-            (
-                st.is_searching,
-                st.active_tab().active_search_request.is_some(),
-                st.visible.is_empty(),
-            )
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(body_strong(t!("Resultados", "Results")));
-            // Antes da primeira pesquisa o status ainda é o da pasta aberta no Explorador.
-            if has_req {
-                ui.label(caption(&self.ctrl.state.status));
-            }
-        });
-        if searching {
-            if let Some(pr) = &self.ctrl.state.search_progress {
-                ui.label(caption(tf!(
-                    "{} examinados · {} encontrados · {} binários ignorados · {}",
-                    "{} examined · {} found · {} binary files skipped · {}",
-                    format_integer(pr.examined_files),
-                    format_integer(pr.found_files as u64),
-                    format_integer(pr.skipped_binary),
-                    format_elapsed_precise(pr.elapsed)
-                )));
-            }
-            ui.horizontal(|ui| {
-                progress_bar(ui, None, 240.0);
-                if button(ui, BtnKind::Standard, Some(icon::STOP), t!("Parar", "Stop")).clicked() {
-                    self.ctrl.cancel_search();
-                }
-            });
-        }
-        if !has_req {
-            ui.label(body(t!(
-                "Preencha os critérios acima e clique em Pesquisar.",
-                "Fill in the criteria above and click Search."
-            )));
-            return;
-        }
-        ui.horizontal_wrapped(|ui| self.result_buttons(ui, empty));
-        ui.add_space(SP_S);
+    /// O cartão dos resultados, na altura que receber.
+    pub(super) fn search_results(&self, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
         let st = &self.ctrl.state;
-        if st.result_rows.is_empty() {
-            ui.label(body(if searching {
-                t!("Pesquisando…", "Searching…")
-            } else {
-                t!("Nenhum resultado.", "No results.")
-            }));
-            return;
+        let asked = st.active_tab().active_search_request.is_some();
+        let title = text(t!("Resultados", "Results"))
+            .role("heading")
+            .font(kit_rune::theme::HEADING);
+        let mut head = col().w_full().px(16.0).py(12.0).gap(8.0).child(title);
+        // Antes da primeira pesquisa o status ainda é o da pasta aberta no Explorador.
+        if asked {
+            head = head
+                .child(
+                    text(st.status.as_str())
+                        .role("status")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                )
+                .children(st.is_searching.then(|| self.search_progress(k)))
+                .child(self.result_buttons(k));
         }
-        if let Some(action) = result_list(ui, st, None) {
-            self.apply_result_action(ui.ctx(), action);
-        }
+        panel(k)
+            .key("results")
+            .clip_rounded(12.0)
+            .child(head)
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+                    .child(self.result_body(k, asked, width, layer)),
+            )
     }
 
-    fn result_buttons(&mut self, ui: &mut egui::Ui, empty: bool) {
-        let exports = [
-            (
+    /// O botão de parar e o que o status não conta.
+    fn search_progress(&self, k: &Kit) -> El {
+        let skipped = self.ctrl.state.search_progress.as_ref().map(|progress| {
+            text(tf!(
+                "{} binários ignorados",
+                "{} binary files skipped",
+                format_integer(progress.skipped_binary)
+            ))
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+        });
+        row()
+            .key("progress")
+            .w_full()
+            .gaps(8.0, 12.0)
+            .flex_wrap()
+            .items_center()
+            .child(
+                Button::new(t!("Parar", "Stop"))
+                    .icon(&icon::STOP)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut GtApp| s.ctrl.cancel_search())
+                    .build(k)
+                    .key("search-stop"),
+            )
+            .children(skipped)
+    }
+
+    fn result_buttons(&self, k: &Kit) -> El {
+        let none = self.ctrl.state.visible.is_empty();
+        let export = |key: &'static str, label: &str, include_lines| {
+            Button::new(label)
+                .icon(&icon::EXPORT)
+                .control_size(ControlSize::Small)
+                .disabled(none)
+                .on_press(move |s: &mut GtApp| s.export_results(include_lines))
+                .build(k)
+                .key(key)
+        };
+        row()
+            .key("actions")
+            .w_full()
+            .gaps(8.0, 8.0)
+            .flex_wrap()
+            .child(export(
+                "export-lines",
                 t!("Exportar com linhas…", "Export with lines…"),
+                true,
+            ))
+            .child(export(
+                "export-paths",
+                t!("Exportar caminhos…", "Export paths…"),
+                false,
+            ))
+            .child(
+                Button::new(t!("Mostrar no Explorador", "Show in Explorer"))
+                    .icon(&icon::FOLDER_OPEN)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut GtApp| s.page = Page::Explorer)
+                    .build(k)
+                    .key("show-results"),
+            )
+            .child(
+                quiet(&icon::X, t!("Sair da pesquisa", "Exit search"))
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut GtApp| s.exit_search())
+                    .build(k)
+                    .key("exit-search"),
+            )
+    }
+
+    fn export_results(&self, include_lines: bool) {
+        let (title, file) = if include_lines {
+            (
                 t!("Exportar resultados", "Export results"),
                 t!("Resultado_pesquisa.txt", "Search_results.txt"),
-                true,
-            ),
+            )
+        } else {
             (
-                t!("Exportar caminhos…", "Export paths…"),
                 t!("Exportar lista de arquivos", "Export file list"),
                 t!("Arquivos_encontrados.txt", "Files_found.txt"),
-                false,
+            )
+        };
+        let suggested = self.ctrl.state.active_tab().current_path.join(file);
+        let purpose = self.results_to_export(include_lines);
+        self.dialogs
+            .save_file(&self.waker, title, &suggested, purpose);
+    }
+
+    /// A lista deste momento: com o diálogo aberto dá para sair da pesquisa ou mudar de pasta.
+    pub(super) fn results_to_export(&self, include_lines: bool) -> DialogPurpose {
+        let st = &self.ctrl.state;
+        DialogPurpose::ExportResults {
+            items: st.all_items.clone(),
+            files: st.result_rows.files().collect(),
+            include_lines,
+        }
+    }
+
+    /// A lista ou o motivo de ela não aparecer.
+    fn result_body(&self, k: &Kit, asked: bool, width: f32, layer: &mut Vec<El>) -> El {
+        let st = &self.ctrl.state;
+        let blank = |glyph: &'static Icon, title: &str, hint: &str| {
+            empty(k, glyph, title, hint).w_full().grow(1.0)
+        };
+        if !asked {
+            return blank(
+                &icon::MAGNIFYING_GLASS,
+                t!("Nenhuma pesquisa ainda", "No search yet"),
+                t!(
+                    "Preencha os critérios e clique em Pesquisar.",
+                    "Fill in the criteria and click Search."
+                ),
+            );
+        }
+        if !st.result_rows.is_empty() {
+            return self.result_list(k, width, layer);
+        }
+        if st.is_searching {
+            return col()
+                .w_full()
+                .h_full()
+                .center()
+                .gap(12.0)
+                .child(Spinner::new().size(32.0).color(k.c.text_accent).build(k))
+                .child(text(t!("Pesquisando…", "Searching…")).font(k.ty.ui_medium));
+        }
+        // Sem resultado guardado, a pesquisa falhou: o motivo está no status.
+        if st.last_search_result.is_none() {
+            return blank(
+                &icon::WARNING_CIRCLE,
+                t!("A pesquisa não terminou", "The search did not finish"),
+                &st.status,
+            );
+        }
+        blank(
+            &icon::MAGNIFYING_GLASS,
+            t!("Nenhum resultado", "No results"),
+            t!(
+                "Mude os critérios e pesquise de novo.",
+                "Change the criteria and search again."
             ),
-        ];
-        for (label, title, file, include_lines) in exports {
-            if enabled_if(ui, !empty, |ui| {
-                button(ui, BtnKind::Standard, Some(icon::EXPORT), label)
-            })
-            .clicked()
-            {
-                let suggested = self.ctrl.state.active_tab().current_path.join(file);
-                let purpose = DialogPurpose::ExportResults { include_lines };
-                self.dialogs.save_file(ui.ctx(), title, &suggested, purpose);
-            }
-        }
-        if button(
-            ui,
-            BtnKind::Standard,
-            Some(icon::FOLDER_OPEN),
-            t!("Mostrar no Explorador", "Show in Explorer"),
         )
-        .clicked()
-        {
-            self.page = Page::Explorer;
-        }
-        if button(
-            ui,
-            BtnKind::Subtle,
-            Some(icon::X),
-            t!("Sair da pesquisa", "Exit search"),
-        )
-        .clicked()
-        {
-            self.exit_search();
-        }
     }
 
-    fn apply_result_action(&mut self, ctx: &egui::Context, action: ResultAction) {
-        match action {
-            ResultAction::Open(file) => {
-                let _ = crate::platform::desktop::open_with_default_app(&file);
-            }
-            ResultAction::OpenFolder(file) => {
-                if let Some(dir) = file.parent() {
-                    // Abre a pasta já com o arquivo selecionado e visível.
-                    self.page = Page::Explorer;
-                    if self.navigate(dir.to_path_buf()) {
-                        self.reselect = vec![file];
+    /// Os arquivos em colunas, cada um seguido das linhas encontradas nele.
+    fn result_list(&self, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
+        let st = &self.ctrl.state;
+        let table = self.list_table(width);
+        let cols: Rc<[TableColumn]> = table.visible_columns(self).into();
+        let rows = col()
+            .key("rows")
+            .w_full()
+            .py(4.0)
+            .selection_group(true)
+            .growth(GrowthSpec::default())
+            .virtual_rows_key_with(
+                st.result_rows.len(),
+                RESULT_ROW_H,
+                |_: &GtApp, row, emit| emit(&row_key(row)),
+                move |s: &GtApp, row| s.result_row(row, width, &cols),
+            )
+            .virtual_rows_version(st.load_version);
+        let bar = kit_rune::theme::scroll_bar(k);
+        // A pesquisa nova e a ordem nova são outra lista: começam do topo.
+        let (version, order) = (st.load_version, st.result_order);
+        let list = col()
+            .key(format!("results-scroll-{version}-{order:?}"))
+            .w_full()
+            .h_full()
+            .scroll_xy()
+            .child(rows)
+            .scroll_bars_xy_styled(bar, bar.horizontal());
+        let area = el()
+            .key("results-list")
+            .role("listbox")
+            .label(t!("Arquivos encontrados", "Files found"))
+            .focusable(true)
+            .focus_ring(2.0, -2.0, k.c.border_focus)
+            .on_key(GtApp::result_key)
+            .active_descendant(self.current_result().map(row_key).unwrap_or_default())
+            .w_full()
+            .h_full()
+            .child(list);
+        let item = |glyph: &'static Icon, label: &str, act: fn(&mut GtApp, PathBuf, &mut Tx)| {
+            MenuItem::new(label)
+                .icon(glyph)
+                .on_select_tx(move |s: &mut GtApp, tx| {
+                    if let Some((file, _)) = s.adv_search.menu.take() {
+                        act(s, file, tx);
                     }
-                }
-            }
-            ResultAction::Copy(path) => self.put_paths_on_clipboard(vec![path], false),
-            ResultAction::CopyPath(path) => self.copy_path_text(ctx, &[path]),
-            ResultAction::Drag(path) => self.begin_path_drag(vec![path]),
+                })
+        };
+        let at = self.adv_search.menu.as_ref().map(|(_, at)| *at);
+        let list = context_menu("results-menu", area, at)
+            .item(item(
+                &icon::FILE,
+                t!("Abrir arquivo", "Open file"),
+                |s, file, _| s.open_path(file, false),
+            ))
+            .item(item(
+                &icon::FOLDER_OPEN,
+                t!("Abrir pasta do arquivo", "Open containing folder"),
+                |s, file, _| s.show_in_folder(file),
+            ))
+            .item(item(
+                &icon::COPY,
+                t!("Copiar arquivo", "Copy file"),
+                |s, file, _| s.put_paths_on_clipboard(vec![file], false),
+            ))
+            .item(item(
+                &icons::CLIPBOARD_TEXT,
+                t!("Copiar caminho", "Copy path"),
+                |s, file, tx| s.copy_path_text(tx, &[file]),
+            ))
+            .on_close(|s: &mut GtApp| s.adv_search.menu = None)
+            .build(k, layer)
+            .grow(1.0)
+            .min_h(0.0);
+        let page = col()
+            .w_full()
+            .h_full()
+            .child(self.list_header(k, table, GtApp::sort_results))
+            .child(list);
+        // O menu dos títulos.
+        self.with_menu(page, k, layer)
+    }
+
+    /// Reordena os arquivos. A marca continua no arquivo em que estava.
+    fn sort_results(&mut self, column: SortColumn) {
+        let rows = &self.ctrl.state.result_rows;
+        let marked = self.current_result().and_then(|row| rows.file_at(row));
+        self.ctrl.sort_results(column);
+        let rows = &self.ctrl.state.result_rows;
+        if let Some(row) = marked.and_then(|file| rows.row_of(file)) {
+            self.mark_result(row);
         }
     }
-}
 
-fn result_list(ui: &mut egui::Ui, st: &AppState, offset: Option<f32>) -> Option<ResultAction> {
-    let mut action = None;
-    card(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.style_mut().interaction.selectable_labels = true;
-        let mut scroll = egui::ScrollArea::both()
-            .id_salt(("search-results", st.load_version))
-            .auto_shrink([false, false]);
-        if let Some(y) = offset {
-            scroll = scroll.vertical_scroll_offset(y);
+    fn result_at(&self, row: usize) -> Option<ResultRow<'_>> {
+        let st = &self.ctrl.state;
+        st.result_rows.window(&st.all_items, row..row + 1).next()
+    }
+
+    fn result_row(&self, row: usize, width: f32, cols: &[TableColumn]) -> El {
+        let k = self.ui.kit();
+        match self.result_at(row) {
+            Some(ResultRow::Header(item)) => self.file_row(k, row, item, (width, cols)),
+            Some(ResultRow::Line(line)) => match_line(k, line),
+            Some(ResultRow::Blank) | None => el().w_full().h(RESULT_ROW_H),
         }
-        scroll.show_rows(ui, RESULT_ROW_H, st.result_rows.len(), |ui, range| {
-            let start = range.start;
-            for (i, row) in st.result_rows.window(&st.all_items, range).enumerate() {
-                // Reserve exactly one step even for blanks, long paths and small fonts.
-                let (_, rect) = ui.allocate_space(egui::vec2(0.0, RESULT_ROW_H));
-                if matches!(row, ResultRow::Blank) {
-                    continue;
-                }
-                let mut line_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt(start + i)
-                        .max_rect(rect.with_max_x(ui.max_rect().right()))
-                        .layout(Layout::left_to_right(Align::Center)),
-                );
-                match row {
-                    ResultRow::Header(item) => header_row(&mut line_ui, item, &mut action),
-                    ResultRow::Line(line) => match_line(&mut line_ui, line),
-                    ResultRow::Blank => unreachable!(),
-                }
-                ui.set_min_width(line_ui.min_rect().width());
-            }
+    }
+
+    /// O arquivo encontrado nas colunas à vista, com a contagem de linhas, o arrasto e o menu.
+    fn file_row(
+        &self,
+        k: &Kit,
+        at: usize,
+        item: &ExplorerItem,
+        (width, cols): (f32, &[TableColumn]),
+    ) -> El {
+        let selected = self.current_result() == Some(at);
+        let lines = item
+            .content_matches
+            .as_ref()
+            .map_or(0, |found| found.matching_lines);
+        let count = (lines > 0).then(|| match lines {
+            1 => t!("1 linha", "1 line").to_owned(),
+            _ => tf!("{} linhas", "{} lines", format_integer(lines)),
         });
-    });
-    action
-}
+        let mut spoken = item.name.clone();
+        if let Some(count) = &count {
+            spoken.push(' ');
+            spoken.push_str(count);
+        }
+        let count = count.map(|count| {
+            // Opaca, para continuar legível sobre a linha marcada.
+            let badge = k.c.warning;
+            let font = TextStyle {
+                size: 11.0,
+                ..k.ty.small
+            };
+            text(count)
+                .font(font)
+                .color(badge.fg)
+                .px(6.0)
+                .radius(8.0)
+                .fill(badge.bg)
+        });
+        let (glyph, color) = item_icon(k, item);
+        let name = row()
+            .h_full()
+            .gap(8.0)
+            .items_center()
+            .child(icon(glyph, 16.0).color(color).a11y_hidden())
+            .child(
+                text(item.name.replace(char::is_control, "?"))
+                    .font(k.ty.small_medium)
+                    .truncate()
+                    .shrink()
+                    .help_when_truncated(item.name.clone()),
+            )
+            .children(count);
+        let (cells, spoken) = self.item_cells(k, item, cols, name, spoken);
+        // As linhas de texto rolam para o lado; as colunas ficam embaixo dos títulos.
+        let columns = row()
+            .w(width)
+            .h_full()
+            .px(ROW_PAD)
+            .items_center()
+            .sticky_left(0.0)
+            .children(cells);
+        let [dragged, opened, target] = [(); 3].map(|()| item.full_path.clone());
+        let line = row()
+            .w_full()
+            .h(RESULT_ROW_H)
+            .role("option")
+            .label(spoken)
+            .a11y_selected(selected)
+            .child(columns)
+            .on_background_press(move |s: &mut GtApp, tx: &mut Tx| {
+                s.mark_result(at);
+                if tx.press_clicks() == 2 {
+                    s.open_path(opened.clone(), false);
+                }
+            })
+            .on_secondary_press(move |s: &mut GtApp, point: PointerPress, _| {
+                s.mark_result(at);
+                s.adv_search.menu = Some((target.clone(), point));
+            });
+        let line = self.drag_source(line, move |_| vec![dragged.clone()], |_| {});
+        if selected {
+            line.fill(kit_rune::theme::table_style(k).selected)
+        } else {
+            line.hover(k.c.hover)
+        }
+    }
 
-/// Caminho do arquivo encontrado, com a contagem de linhas e o menu de contexto.
-fn header_row(ui: &mut egui::Ui, item: &ExplorerItem, action: &mut Option<ResultAction>) {
-    let full_path = &item.full_path;
-    let match_lines = item
-        .content_matches
-        .as_ref()
-        .map_or(0, |s| s.matching_lines);
-    ui.label(icon_text(I::FILE_TEXT, ICON).color(accent().text));
-    let r = ui.add(
-        egui::Label::new(body_strong(full_path.to_string_lossy()))
-            .extend()
-            .selectable(false)
-            .sense(egui::Sense::click_and_drag()),
-    );
-    if match_lines > 0 {
-        tag(
-            ui,
-            &if match_lines == 1 {
-                t!("1 linha", "1 line").to_owned()
-            } else {
-                tf!("{} linhas", "{} lines", format_integer(match_lines))
-            },
-            pal().caution,
-        );
+    pub(super) fn mark_result(&mut self, row: usize) {
+        self.adv_search.current = Some((self.ctrl.state.load_version, row));
     }
-    if r.drag_started_by(egui::PointerButton::Primary) {
-        *action = Some(ResultAction::Drag(full_path.clone()));
+
+    /// A linha do arquivo marcado, se ela ainda é da pesquisa que está na tela.
+    pub(super) fn current_result(&self) -> Option<usize> {
+        let (version, row) = self.adv_search.current?;
+        (version == self.ctrl.state.load_version).then_some(row)
     }
-    if r.double_clicked() {
-        *action = Some(ResultAction::Open(full_path.clone()));
+
+    /// O arquivo vizinho do marcado, pulando as linhas de texto.
+    fn result_beside(&self, down: bool) -> Option<usize> {
+        let is_file = |row: &usize| matches!(self.result_at(*row), Some(ResultRow::Header(_)));
+        match self.current_result() {
+            None => Some(0),
+            Some(at) if down => (at + 1..self.ctrl.state.result_rows.len()).find(is_file),
+            Some(at) => (0..at).rev().find(is_file),
+        }
     }
-    context_menu(&r, |ui| {
-        let label = t!("Abrir arquivo", "Open file");
-        if menu_choice(ui, Some(icon::FILE), label, "") {
-            *action = Some(ResultAction::Open(full_path.clone()));
+
+    /// Setas passam de um arquivo ao outro e Enter abre o marcado.
+    fn result_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.mods != Mods::NONE {
+            return false;
         }
-        let label = t!("Abrir pasta do arquivo", "Open containing folder");
-        if menu_choice(ui, Some(icon::FOLDER_OPEN), label, "") {
-            *action = Some(ResultAction::OpenFolder(full_path.clone()));
+        match ev.key {
+            Key::Down | Key::Up => {
+                if let Some(row) = self.result_beside(ev.key == Key::Down) {
+                    self.mark_result(row);
+                    tx.scroll_into_view(row_key(row));
+                }
+            }
+            Key::Enter => {
+                let file = self.current_result().and_then(|row| self.result_at(row));
+                if let Some(ResultRow::Header(item)) = file {
+                    let path = item.full_path.clone();
+                    self.open_path(path, false);
+                }
+            }
+            _ => return false,
         }
-        let label = t!("Copiar arquivo", "Copy file");
-        if menu_choice(ui, Some(icon::COPY), label, "") {
-            *action = Some(ResultAction::Copy(full_path.clone()));
+        true
+    }
+
+    /// Abre a pasta já com o arquivo selecionado e visível.
+    fn show_in_folder(&mut self, file: PathBuf) {
+        let Some(folder) = file.parent().map(Path::to_path_buf) else {
+            return;
+        };
+        self.page = Page::Explorer;
+        if self.navigate(folder) {
+            self.reselect = vec![file];
         }
-        let label = t!("Copiar caminho", "Copy path");
-        if menu_choice(ui, Some(I::CLIPBOARD_TEXT), label, "") {
-            *action = Some(ResultAction::CopyPath(full_path.clone()));
-        }
-    });
+    }
 }
 
 /// Uma linha com ocorrências, com os trechos encontrados em destaque.
-fn match_line(ui: &mut egui::Ui, line: &ContentMatchLine) {
-    let p = pal();
-    let (hl_bg, hl_fg) = highlight_colors();
-    // A single output buffer per visible line. Never reserve for a
-    // whole source line or all hits in a multi-megabyte record.
-    let mut job = egui::text::LayoutJob {
-        text: String::with_capacity(line.text.len().min(MAX_DISPLAY_BYTES) + 40),
-        sections: Vec::with_capacity(2 + 2 * line.matches.len().min(8)),
-        ..Default::default()
-    };
+fn match_line(k: &Kit, line: &ContentMatchLine) -> El {
+    let (fill, ink) = highlight(k);
+    // Só o trecho que aparece é copiado: a linha do arquivo pode ter vários megabytes.
+    let mut shown = String::with_capacity(line.text.len().min(MAX_DISPLAY_BYTES) + 40);
+    let mut spans = Vec::with_capacity(line.matches.len().min(8));
     visit_ftf_line_segments(
         line.line_number,
         &line.text,
         &line.matches,
         |part, highlighted| {
-            let fmt = egui::TextFormat {
-                font_id: egui::FontId::monospace(CAPTION),
-                color: if highlighted { hl_fg } else { p.text_secondary },
-                background: if highlighted {
-                    hl_bg
-                } else {
-                    Color32::TRANSPARENT
-                },
-                ..Default::default()
-            };
-            job.append(part, 0., fmt);
+            let start = shown.len();
+            shown.push_str(part);
+            if highlighted {
+                let mut span = Span::new(start, shown.len()).color(ink);
+                span.bg = Some(fill);
+                spans.push(span);
+            }
         },
     );
-    ui.add(egui::Label::new(job).extend());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::search_query::{ContentEncoding, SearchRequest};
-
-    #[test]
-    #[ignore]
-    fn bench_list() {
-        use std::time::{Duration, Instant};
-        let mut ctrl = crate::app::controller::ExplorerController::new();
-        ctrl.state.active_tab_mut().current_path = std::env::var_os("GT_BENCH_SRC").unwrap().into();
-        ctrl.state.show_hidden = false;
-        ctrl.start_advanced_search(SearchRequest {
-            name_query: "*.*".into(),
-            contents_query: "no-undo".into(),
-            search_subfolders: true,
-            content_encoding: ContentEncoding::AutoUtf8OrLatin1,
-            ..Default::default()
-        })
-        .unwrap();
-        let start = Instant::now();
-        loop {
-            let (_, o) = ctrl.poll_events();
-            if o.search_finished {
-                break;
-            }
-            assert!(start.elapsed() < Duration::from_secs(45));
-            std::thread::sleep(Duration::from_millis(3));
-        }
-        let st = &ctrl.state;
-        let result = st.last_search_result.as_ref().unwrap();
-        println!(
-            "{} files {} lines {} examined, truncated {} errors {} rows {}",
-            st.all_items.len(),
-            result.matching_lines,
-            result.examined_files,
-            result.truncated,
-            result.errors,
-            st.result_rows.len()
-        );
-        assert!(!st.result_rows.is_empty());
-        let ctx = egui::Context::default();
-        crate::gui::install_theme(&ctx, crate::core::settings::ThemeMode::Dark);
-
-        let mut times = vec![];
-        #[cfg(target_os = "linux")]
-        let mut cpus = Vec::new();
-        for i in 0..12 {
-            let offset = match i % 4 {
-                0 => 0.,
-                1 => st.result_rows.len() as f32 * 12.,
-                2 => st.result_rows.len() as f32 * 24. - 500.,
-                _ => i as f32 * 432.,
-            };
-            let t = Instant::now();
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1500., 480.),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    crate::fluent::begin(ui);
-                    let _ = result_list(ui, st, Some(offset));
-                },
-            );
-            assert!(out.shapes.len() > 4);
-            std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
-            // O benchmark mede a CPU, sem um renderizador para aplicar as texturas.
-            out.textures_delta.clear();
-            if i >= 2 {
-                times.push(t.elapsed().as_secs_f64() * 1000.);
-                #[cfg(target_os = "linux")]
-                // SAFETY: sched_getcpu takes no arguments and accesses no caller memory.
-                cpus.push(unsafe { libc::sched_getcpu() });
-            }
-        }
-        #[cfg(target_os = "linux")]
-        println!("Logical CPU after each measured frame: {cpus:?}");
-        times.sort_by(f64::total_cmp);
-        println!("Panel CPU time (ms) {times:?}");
-    }
+    row()
+        .w_full()
+        .h(RESULT_ROW_H)
+        .px(16.0)
+        .items_center()
+        .child(
+            rich(shown, spans)
+                .font(k.ty.mono)
+                .color(k.c.text_muted)
+                .selectable(true),
+        )
 }

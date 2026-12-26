@@ -1,4 +1,4 @@
-//! Programas externos: 7-Zip, pdftotext e rclone.
+//! Programas externos: 7-Zip e pdftotext.
 use std::env;
 use std::io::{self, Read};
 #[cfg(unix)]
@@ -260,26 +260,6 @@ fn extraction_failed(reason: &str) -> PdfExtractError {
         tf!(
             "Não foi possível extrair texto do arquivo PDF: {reason}",
             "Could not extract text from the PDF file: {reason}"
-        )
-    })
-}
-
-/// Use apenas diretórios absolutos, nunca a pasta em que o usuário está navegando.
-pub fn find_rclone() -> io::Result<PathBuf> {
-    #[cfg(unix)]
-    let found = find_executable(&["rclone"]).or_else(|| {
-        let path = crate::platform::paths::home_dir().join(".local/bin/rclone");
-        executable_file(&path).then_some(path)
-    });
-    #[cfg(windows)]
-    let found = find_executable(&["rclone.exe"]);
-    found.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            t!(
-                "Instale o rclone e clique em Atualizar conexões.",
-                "Install rclone and click Refresh connections."
-            ),
         )
     })
 }

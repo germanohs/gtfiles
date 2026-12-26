@@ -1,5 +1,4 @@
 //! Resultados das threads de trabalho aplicados à interface.
-use eframe::egui;
 use std::path::PathBuf;
 
 use super::{GtApp, ToastKind};
@@ -42,20 +41,18 @@ impl GtApp {
     }
 
     /// Aplica o que chegou das threads de trabalho desde o quadro anterior.
-    pub(super) fn pump_events(&mut self, ctx: &egui::Context) {
-        if self.modal.is_none() {
-            self.poll_paste();
-        }
-        let (_, out) = self.ctrl.poll_events();
+    pub(super) fn pump_events(&mut self) -> bool {
+        let pasted = self.modal.is_none() && self.poll_paste();
+        let (count, out) = self.ctrl.poll_events();
         self.auto_close_ops_panel();
+        for (id, children) in out.tree_children_loaded {
+            self.on_tree_children(id, children);
+        }
         if out.directory_loaded {
             self.on_directory_loaded();
         }
         if out.search_finished {
             self.on_search_finished();
-        }
-        for (id, children) in out.tree_children_loaded {
-            self.on_tree_children(id, children);
         }
         let submitted = if out.directory_loaded {
             self.submitted_address
@@ -101,7 +98,7 @@ impl GtApp {
         if let Some(path) = out.navigate_to {
             self.navigate(path);
         }
-        self.poll_edit();
+        let edited = self.poll_edit();
         self.conflicts.extend(out.conflicts);
         if self.ctrl.state.close_after_cancel || self.close_after_edit {
             self.conflicts.clear();
@@ -110,33 +107,12 @@ impl GtApp {
         {
             self.modal = Some(Modal::CopyConflict(request));
         }
-        self.close_when_idle(ctx, out.should_close_window);
-    }
-
-    /// Fecha a janela quando termina a última tarefa que segurava o fechamento.
-    fn close_when_idle(&mut self, ctx: &egui::Context, requested: bool) {
-        if self.close_after_edit && !self.undo.busy() {
-            self.close_after_edit = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        if (requested || self.ctrl.state.close_after_cancel)
-            && !self.ctrl.state.has_running_operations()
-            && !self.drive.busy()
-            && !self.undo.busy()
-        {
-            self.quit_confirmed = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        count > 0 || edited || pasted
     }
 
     fn on_directory_loaded(&mut self) {
         self.clear_selection_cache();
-        self.cargo_dir_cache = None;
-        // A árvore reflete pastas novas/removidas da pasta recarregada; a lista antiga fica até a nova chegar.
-        let cur = self.ctrl.state.active_tab().current_path.clone();
-        if self.tree_children.contains_key(&cur) {
-            self.tree_refresh(&cur);
-        }
+        self.refresh_tree_node();
         // A lista mudou: índices antigos deixam de valer. Re-seleciona por caminho quando pedido.
         self.selected.clear();
         self.rename = None;
@@ -181,18 +157,6 @@ impl GtApp {
         }
     }
 
-    fn on_tree_children(&mut self, id: u64, children: Vec<(String, PathBuf)>) {
-        if let Some(path) = self.tree_pending.remove(&id) {
-            // Limite de memória: árvores enormes guardam no máximo 4.000 nós lidos.
-            if self.tree_children.len() > 4_000 {
-                self.tree_children
-                    .retain(|k, _| self.tree_expanded.contains(k));
-            }
-            self.tree_children
-                .insert(path, std::sync::Arc::new(children));
-        }
-    }
-
     /// Pasta sem permissão/removida: avisa e volta para onde estava (não fica "preso" nela).
     /// `submitted`: endereço digitado que levou à falha, devolvido ao campo para correção.
     fn on_load_failed(&mut self, msg: String, submitted: Option<String>) {
@@ -214,8 +178,7 @@ impl GtApp {
             self.toast(msg, ToastKind::Error);
         }
         if let Some(text) = submitted {
-            self.address_edit = Some(text);
-            self.focus_address = true;
+            self.show_address_editor(&text);
         }
     }
 

@@ -2,11 +2,11 @@
 
 <h1 align="center">GT Files</h1>
 
-<p align="center"><strong>A Rust file manager for Windows, Linux and macOS</strong></p>
+<p align="center"><strong>A Rust file manager for Windows and Linux</strong></p>
 
 **English** · [Português](README.pt-BR.md) · [v0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
-GT Files runs on **Windows, Linux (Wayland and X11) and macOS**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
+GT Files runs on **Windows and Linux (Wayland)**. On macOS and X11, use the [earlier versions](#macos-and-x11). Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
 **Download GT Files 0.0.20** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon and Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
 
@@ -106,7 +106,7 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 - **Tabs.** Each tab is a folder. Open tabs are remembered when you close the app.
 - **Address bar** with the path in clickable parts. `Ctrl+L` edits the full path. The field also accepts `smb://`, `\\server\folder`, `sftp://`, `nfs://`, `ftp://` and `dav://`.
 - **Left pane** with the folder tree, favorites, the computer's drives and the network.
-- **File list** with the columns Name, Date modified, Type and Size. Click a heading to sort. Folders come before files.
+- **File list** with the columns Name, Date modified, Type and Size. Click a heading to sort, drag it to move the column, and drag the dividers to resize. Folders come before files.
 - **Details pane** on the right, with information about the selected item and a preview of text files.
 - **Status bar** with the item count, total size, the selection and the time taken to read the folder.
 - **History:** back, forward and up, also with the mouse side buttons.
@@ -116,16 +116,16 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 
 ### Copy, move and paste
 
-- **System clipboard.** What you copy in Finder, Windows File Explorer, Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way round.
+- **System clipboard.** What you copy in Windows File Explorer, Dolphin, Nautilus or Thunar can be pasted in GT Files, and the other way round.
 - **Copy to… and Move to…** open a folder picker. **Paste into this folder** pastes into a folder without opening it.
 - **Drag inside the window** onto a folder in the list, the left pane or the address bar. On the same drive a drag moves; between drives it copies. `Ctrl` forces a copy and `Shift` forces a move.
-- **Drag to another app.** Drag a file out of the window and drop it on an editor, a browser or another folder. It works on Windows, Wayland and X11, including from the search results.
+- **Drag to another app.** Drag a file out of the window and drop it on an editor, a browser or another folder. It works on Windows and Wayland, including from the search results.
 - **Receive files** dragged from another program.
 - **Name conflicts.** Before starting, the app asks: replace, keep both or cancel.
 - **Parallel copy.** First a full inventory of the source, then the copy with several files at once. A file only appears at the destination when it is complete.
 - **What is preserved:** dates, permissions, extended attributes and sparse files on Linux; dates, attributes and alternate data streams on Windows.
-- **Block cloning** can speed up copies on the same APFS volume on macOS and on supported Btrfs, XFS and bcachefs volumes on Linux.
-- **Continuous writing on Linux** is optional in 0.0.17. In [Settings → Performance](docs/MANUAL.md#9-operations-and-performance), you can start disk writes early and wait for data to sync for local files of 32 MiB or more.
+- **Block cloning** can speed up copies on supported Btrfs, XFS and bcachefs volumes on Linux.
+- **Continuous writing on Linux** is optional. In [Settings → Performance](docs/MANUAL.md#9-operations-and-performance), you can start disk writes early and wait for data to sync for local files of 32 MiB or more.
 - **Large files on Windows:** from 1 GiB up, the copy skips the system cache.
 - **Move between drives:** the source is only deleted after everything was copied without error.
 - **Administrator access.** On Windows and Linux you can request permission to copy or delete in protected folders. Linux also supports moving files as administrator.
@@ -162,22 +162,13 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 
 ![Performance settings with the thread profiles](docs/images/08_desempenho_threads.png)
 
-### [Google Drive backup](docs/MANUAL.md#18-google-drive-backup)
-
-Open **Google Drive** in the sidebar and choose how to save your files.
-
-- **Upload on the website** opens Drive in your browser. Click **New → Folder upload** to upload without setting up rclone.
-- **Automatic backup** supports scheduling, verification and recovery with rclone. Click **Set up your own connection** and follow the guide to download and import the Google JSON file. This option is independent of rclone’s shared sign-in quota.
-
-Integrated backups require a separate installation of rclone.
-
 ### Drives, network and sharing
 
 - **This computer:** disks, partitions and USB drives, with used and free space.
-- **Safely eject** a removable drive. On macOS, use Finder.
+- **Safely eject** a removable drive.
 - **Mount and unmount** (Linux), including LUKS encrypted volumes. The password is never written to disk. On Windows the system mounts drives itself.
 - **Network:** computers found on the local network and saved shortcuts.
-- **Connect to a server** over SMB on all three platforms and, on Linux, also SFTP, NFS, FTP and WebDAV. Passwords are not saved.
+- **Connect to a server** over SMB on both systems and, on Linux, also SFTP, NFS, FTP and WebDAV. Passwords are not saved.
 - **Share a folder** on the local network through Samba (Linux), with guest access and per-user permission.
 
 ### Compress and extract
@@ -198,11 +189,11 @@ Integrated backups require a separate installation of rclone.
 
 ### Appearance and settings
 
-- **Theme:** light, dark or the system's.
+- **Theme:** light, dark or the system's, with the accent color of your choice.
 - **Language:** English, Portuguese or the system's.
 - **Adaptive window:** the navigation collapses in medium and narrow windows.
 - **Columns, row height and details pane** are configurable.
-- **Window position and size** are remembered.
+- **Window size** is remembered. So is the position, on Windows and, with a window rule, on KDE Plasma.
 - **No Save button:** every option applies immediately.
 
 | Light theme | Narrow window |
@@ -210,8 +201,6 @@ Integrated backups require a separate installation of rclone.
 | ![File browser in the light theme](docs/images/02_explorador_claro.png) | ![Narrow window with the navigation collapsed](docs/images/05_janela_estreita_claro.png) |
 
 ## Keyboard shortcuts
-
-On Mac, use `⌘L` for the address bar, `⌘T` for a new tab, `⌘⇧F` for advanced search and `⌘⇧.` for hidden files. The table below lists Windows and Linux shortcuts.
 
 | Shortcut | Action |
 |---|---|
@@ -236,21 +225,23 @@ The [manual](docs/MANUAL.md) explains each feature in detail, the optional tools
 
 ## Platform support
 
-| Feature | Windows | Linux | macOS |
-|---|---|---|---|
-| Browse, copy, move, delete, search | yes | yes | yes |
-| Compress and extract | 7-Zip | 7-Zip | 7-Zip (`7zz`) |
-| Drag to another app | yes | yes (Wayland and X11) | use copy and paste |
-| Large-file copy without the system cache | 1 GiB and up | — | 1 GiB and up across volumes when supported |
-| Block cloning | no | Btrfs, XFS, bcachefs | APFS |
-| Mount drives | automatic | yes, including LUKS | Finder |
-| Connect to a server | SMB | SMB, SFTP, NFS, FTP and WebDAV | SMB via macOS |
-| Share a folder through Samba | no | yes | no |
-| Local search index | no | yes | no |
+| Feature | Windows | Linux |
+|---|---|---|
+| Browse, copy, move, delete, search | yes | yes |
+| Compress and extract | 7-Zip | 7-Zip |
+| Drag to another app | yes | yes |
+| Large-file copy without the system cache | 1 GiB and up | — |
+| Block cloning | no | Btrfs, XFS, bcachefs |
+| Mount drives | automatic | yes, including LUKS |
+| Connect to a server | SMB | SMB, SFTP, NFS, FTP and WebDAV |
+| Share a folder through Samba | no | yes |
+| Local search index | no | yes |
 
 On Linux, some features use optional tools: `udisks2` to mount drives, `avahi` and `smbclient` for the network, `samba` to share, `7zip` to compress and `poppler` to search in PDF files. The [full list](docs/MANUAL.md#1-install-and-run) is in the manual.
 
-### GT Files on macOS
+### macOS and X11
+
+Version 2 has no macOS package and does not open in X11 sessions. On macOS, use [GT Files 0.0.17](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17). On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20), which also has the Google Drive backup.
 
 ![GT Files 0.0.15 on macOS with the icons folder selected and the details pane open](docs/images/09_macos.png)
 
@@ -260,7 +251,7 @@ Version 0.0.15 passed [105 tests on each architecture](https://github.com/german
 
 For macOS, check out `v0.0.17` and follow the [universal build instructions](docs/macOS.md#english).
 
-On Linux, install stable Rust, Clang, LLD and OpenGL development libraries. The following commands preserve the release number.
+On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
 ```bash
 git clone --branch v0.0.20 https://github.com/germanohs/gtfiles.git

@@ -3,15 +3,16 @@ mod compress;
 mod files;
 mod open_with;
 
-use eframe::egui;
 use std::path::{Path, PathBuf};
 
-use self::compress::Compress;
-use self::open_with::OpenWith;
+use kit_rune::prelude::*;
+
+pub(super) use self::compress::Compress;
+use self::files::confirm_delete_dialog;
+pub(super) use self::open_with::OpenWith;
 use super::app::GtApp;
 use super::desktop::DialogPurpose;
 use crate::app::state::TransferConflict;
-use crate::fluent::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PromptKind {
@@ -30,229 +31,234 @@ pub enum Modal {
         undo_position: Option<usize>,
         as_root: bool,
     },
+    /// O nome digitado fica em `GtApp::modal_text`.
     Prompt {
         kind: PromptKind,
-        value: String,
         error: Option<String>,
-        focus: bool,
     },
     CopyConflict(TransferConflict),
     OpenWith(OpenWith),
     Compress(Compress),
+    /// A senha digitada fica em `GtApp::modal_text`.
     LuksPassword {
         device: PathBuf,
         label: String,
-        pass: String,
     },
+    /// O caminho digitado fica em `GtApp::modal_text`.
     PathInput {
         purpose: DialogPurpose,
-        value: String,
     },
     ConfirmQuit,
 }
 
-impl Modal {
-    pub fn open_with(ctx: &egui::Context, path: PathBuf) -> Self {
-        Self::OpenWith(OpenWith::new(ctx, path))
-    }
+/// Botões de um diálogo, com o de sair primeiro.
+fn footer(buttons: impl IntoIterator<Item = El>) -> El {
+    row().gap(8.0).flex_wrap().justify_end().children(buttons)
+}
 
-    pub fn new_folder() -> Self {
-        Modal::Prompt {
-            kind: PromptKind::NewFolder,
-            value: t!("Nova pasta", "New folder").into(),
-            error: None,
-            focus: true,
-        }
-    }
-
-    pub fn new_file() -> Self {
-        Modal::Prompt {
-            kind: PromptKind::NewFile,
-            value: t!("Novo arquivo.txt", "New file.txt").into(),
-            error: None,
-            focus: true,
-        }
-    }
-
-    pub fn compress(paths: Vec<PathBuf>) -> Self {
-        Self::Compress(Compress::new(paths))
-    }
+/// Botão que fecha o diálogo sem fazer nada.
+fn dismiss(k: &Kit, label: &str) -> El {
+    Button::new(label)
+        .on_press(|s: &mut GtApp| s.close_modal())
+        .build(k)
+        .key("dismiss")
 }
 
 impl GtApp {
-    /// Diálogos no padrão ContentDialog do WinUI 3 (kit `fluent`): ação que confirma à esquerda,
-    /// saída segura à direita; em ação destrutiva o botão padrão é a saída segura.
-    pub fn show_modal(&mut self, ctx: &egui::Context) {
-        let Some(mut modal) = self.modal.take() else {
+    /// Abre um diálogo com um campo já preenchido e selecionado até o byte `select`.
+    fn open_text_modal(&mut self, modal: Modal, value: &str, select: usize) {
+        self.modal_text = TextEdit::new(value);
+        self.modal_text.set_selection(0, select);
+        self.modal = Some(modal);
+        self.focus = Some("modal-text");
+    }
+
+    pub(super) fn open_prompt(&mut self, kind: PromptKind) {
+        let value = match kind {
+            PromptKind::NewFolder => t!("Nova pasta", "New folder"),
+            PromptKind::NewFile => t!("Novo arquivo.txt", "New file.txt"),
+        };
+        self.open_text_modal(Modal::Prompt { kind, error: None }, value, value.len());
+    }
+
+    /// O nome não foi aceito: o diálogo volta com ele e o motivo.
+    pub(super) fn reopen_prompt(&mut self, kind: PromptKind, name: &str, error: String) {
+        let error = Some(error);
+        self.open_text_modal(Modal::Prompt { kind, error }, name, name.len());
+    }
+
+    pub(super) fn open_path_input(&mut self, purpose: DialogPurpose, start: &Path) {
+        let value = start.to_string_lossy();
+        self.open_text_modal(Modal::PathInput { purpose }, &value, value.len());
+    }
+
+    pub(super) fn open_luks_password(&mut self, device: PathBuf, label: String) {
+        self.open_text_modal(Modal::LuksPassword { device, label }, "", 0);
+        self.modal_text.set_secure(true);
+    }
+
+    /// Fecha o diálogo pela saída segura. Uma cópia que ia ser desfeita volta para a pilha.
+    pub(super) fn close_modal(&mut self) {
+        if let Some(Modal::ConfirmDelete {
+            paths,
+            undo_position: Some(position),
+            ..
+        }) = self.modal.take()
+        {
+            self.undo.restore_copy(position, paths);
+        }
+        // A senha digitada não fica na memória do app.
+        self.modal_text = TextEdit::default();
+        self.focus = Some("list");
+    }
+
+    pub(super) fn show_modal(&self, k: &Kit, layer: &mut Vec<El>) {
+        let Some(modal) = &self.modal else {
             return;
         };
-        let keep = match &mut modal {
-            Modal::Message { title, body, error } => message(ctx, title, body, *error),
-            Modal::ConfirmDelete {
-                paths,
-                as_root,
-                undo_position,
-            } => self.confirm_delete(ctx, paths, *as_root, undo_position),
-            Modal::Prompt {
-                kind,
-                value,
-                error,
-                focus,
-            } => self.name_prompt(ctx, *kind, value, error, focus),
-            Modal::CopyConflict(conflict) => self.copy_conflict(ctx, conflict),
-            Modal::OpenWith(dialog) => self.show_open_with(ctx, dialog),
-            Modal::Compress(form) => self.show_compress(ctx, form),
-            Modal::LuksPassword {
-                device,
-                label,
-                pass,
-            } => self.luks_password(ctx, device, label, pass),
-            Modal::PathInput { purpose, value } => self.path_input(ctx, purpose, value),
-            Modal::ConfirmQuit => self.confirm_quit(ctx),
+        let shown = match modal {
+            Modal::Message { title, body, error } => message(k, title, body, *error),
+            Modal::ConfirmDelete { paths, as_root, .. } => {
+                confirm_delete_dialog(k, paths, *as_root)
+            }
+            Modal::Prompt { kind, error } => self.name_prompt(k, *kind, error.as_deref()),
+            Modal::CopyConflict(conflict) => files::copy_conflict(k, conflict),
+            Modal::OpenWith(form) => self.open_with_modal(k, form, layer),
+            Modal::Compress(form) => self.compress_modal(k, form, layer),
+            Modal::LuksPassword { label, .. } => self.luks_password(k, label),
+            Modal::PathInput { .. } => self.path_input(k),
+            Modal::ConfirmQuit => self.confirm_quit(k),
         };
-        if keep && self.modal.is_none() {
-            self.modal = Some(modal);
+        // O segundo clique de um clique duplo que abriu o diálogo cai fora dele.
+        let shown = shown
+            .open(true)
+            .click_outside(false)
+            .on_close(|s: &mut GtApp| s.close_modal());
+        dialog(shown, k, layer);
+    }
+
+    fn luks_password(&self, k: &Kit, label: &str) -> Dialog {
+        let password = TextInput::new(&self.modal_text)
+            .label(t!("Senha", "Password"))
+            .secure()
+            .width(None)
+            .on_edit(|s: &mut GtApp| &mut s.modal_text)
+            .on_submit(|s: &mut GtApp, _: &mut Tx| s.unlock_luks())
+            .build(k)
+            .key("modal-text");
+        Dialog::new("modal", tf!("Desbloquear {label}", "Unlock {label}"))
+            .description(t!(
+                "Volume criptografado (LUKS). A senha vai direto para o udisks e nunca é gravada em disco.",
+                "Encrypted volume (LUKS). The password goes straight to udisks and is never written to disk."
+            ))
+            .width(440.0)
+            .fit()
+            .body_padded(true)
+            .child(
+                Field::new()
+                    .label(t!("Senha", "Password"))
+                    .control(password)
+                    .build(k),
+            )
+            .footer(footer([
+                dismiss(k, t!("Cancelar", "Cancel")),
+                primary(k, t!("Desbloquear", "Unlock"))
+                    .disabled(self.modal_text.text.is_empty())
+                    .on_press(|s: &mut GtApp| s.unlock_luks())
+                    .build(k)
+                    .key("confirm"),
+            ]))
+    }
+
+    fn unlock_luks(&mut self) {
+        if self.modal_text.text.is_empty() {
+            return;
+        }
+        if let Some(Modal::LuksPassword { device, label }) = self.modal.take() {
+            let password = self.modal_text.text.to_string();
+            self.close_modal();
+            self.ctrl.unlock_and_mount_luks(device, label, password);
         }
     }
 
-    // Cada diálogo devolve `true` enquanto deve continuar aberto.
+    fn path_input(&self, k: &Kit) -> Dialog {
+        let label = t!("Caminho", "Path");
+        let input = TextInput::new(&self.modal_text)
+            .label(label)
+            .placeholder(t!("/caminho/para/pasta", "/path/to/folder"))
+            .width(None)
+            .on_edit(|s: &mut GtApp| &mut s.modal_text)
+            .on_submit(|s: &mut GtApp, _: &mut Tx| s.use_typed_path())
+            .build(k)
+            .key("modal-text");
+        Dialog::new("modal", t!("Informe o caminho", "Enter the path"))
+            .description(t!(
+                "Seletor de arquivos indisponível. Digite o caminho.",
+                "File picker unavailable. Enter the path."
+            ))
+            .width(520.0)
+            .fit()
+            .body_padded(true)
+            .child(Field::new().label(label).control(input).build(k))
+            .footer(footer([
+                dismiss(k, t!("Cancelar", "Cancel")),
+                primary(k, t!("Usar este caminho", "Use this path"))
+                    .disabled(self.modal_text.text.trim().is_empty())
+                    .on_press(|s: &mut GtApp| s.use_typed_path())
+                    .build(k)
+                    .key("confirm"),
+            ]))
+    }
 
-    fn luks_password(
-        &mut self,
-        ctx: &egui::Context,
-        device: &Path,
-        label: &str,
-        pass: &mut String,
-    ) -> bool {
-        let title = tf!("Desbloquear {label}", "Unlock {label}");
-        let r = content_dialog(
-            ctx,
-            &title,
-            Some(t!("Desbloquear", "Unlock")),
-            None,
-            t!("Cancelar", "Cancel"),
-            DialogResult::Primary,
-            |ui| {
-                ui.label(body(t!("Volume criptografado (LUKS). A senha vai direto para o udisks e nunca é gravada em disco.", "Encrypted volume (LUKS). The password goes straight to udisks and is never written to disk.")));
-                let resp = text_field(
-                    ui,
-                    egui::TextEdit::singleline(pass)
-                        .password(true)
-                        .hint_text(t!("Senha", "Password"))
-                        .desired_width(f32::INFINITY),
-                );
-                if !resp.has_focus() && pass.is_empty() {
-                    resp.request_focus();
-                }
-            },
-        );
-        match r {
-            Some(DialogResult::Primary) if !pass.is_empty() => {
-                let pw = std::mem::take(pass);
-                self.ctrl
-                    .unlock_and_mount_luks(device.to_path_buf(), label.to_string(), pw);
-                false
-            }
-            Some(DialogResult::Primary) | None => true,
-            Some(_) => false,
+    fn use_typed_path(&mut self) {
+        let typed = self.modal_text.text.to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        if let Some(Modal::PathInput { purpose }) = self.modal.take() {
+            self.close_modal();
+            let home = crate::platform::paths::home_dir();
+            let path = crate::core::paths::expand_user_path_with_home(&typed, &home);
+            self.apply_dialog(purpose, path);
         }
     }
 
-    fn path_input(
-        &mut self,
-        ctx: &egui::Context,
-        purpose: &DialogPurpose,
-        value: &mut String,
-    ) -> bool {
-        let r = content_dialog(
-            ctx,
-            t!("Informe o caminho", "Enter the path"),
-            Some(t!("Usar este caminho", "Use this path")),
-            None,
-            t!("Cancelar", "Cancel"),
-            DialogResult::Primary,
-            |ui| {
-                let hint = if matches!(purpose, DialogPurpose::DriveCredentials) {
-                    ui.label(body(t!("Digite o caminho do arquivo JSON do Google. Não cole o conteúdo do arquivo.", "Enter the path to your Google JSON file. Do not paste the file contents.")));
-                    t!("/caminho/para/cliente.json", "/path/to/client.json")
-                } else {
-                    ui.label(body(t!(
-                        "Seletor de arquivos indisponível. Digite o caminho.",
-                        "File picker unavailable. Enter the path."
-                    )));
-                    t!("/caminho/para/pasta", "/path/to/folder")
-                };
-                text_box(ui, value, hint, f32::INFINITY);
-            },
-        );
-        match r {
-            Some(DialogResult::Primary) if !value.trim().is_empty() => {
-                let path = crate::core::paths::expand_user_path_with_home(
-                    value,
-                    &crate::platform::paths::home_dir(),
-                );
-                let purpose = purpose.clone();
-                self.apply_dialog(purpose, path);
-                false
-            }
-            Some(DialogResult::Primary) | None => true,
-            Some(_) => false,
-        }
-    }
-
-    fn confirm_quit(&mut self, ctx: &egui::Context) -> bool {
-        let n = self.ctrl.state.active_operation_count() + usize::from(self.drive.busy());
-        let r = content_dialog(
-            ctx,
+    fn confirm_quit(&self, k: &Kit) -> Dialog {
+        let n = self.ctrl.state.active_operation_count();
+        Dialog::alert(
+            "modal",
             t!(
                 "Há operações em andamento",
                 "There are operations in progress"
             ),
-            Some(t!("Cancelar e sair", "Cancel and quit")),
-            None,
-            t!("Continuar trabalhando", "Keep working"),
-            DialogResult::Close,
-            |ui| {
-                ui.label(body(tf!("{n} operação(ões) ainda em execução. Ao sair, elas serão canceladas e os arquivos temporários removidos.", "{n} operation(s) still running. If you quit, they will be canceled and the temporary files removed.")));
-            },
-        );
-        match r {
-            Some(DialogResult::Primary) => {
-                self.ctrl.state.close_after_cancel = true;
-                self.ctrl.state.cancel_all_operations();
-                self.drive.cancel();
-                false
-            }
-            Some(_) => false,
-            None => true,
-        }
+        )
+        .description(tf!(
+            "{n} operação(ões) ainda em execução. Ao sair, elas serão canceladas e os arquivos temporários removidos.",
+            "{n} operation(s) still running. If you quit, they will be canceled and the temporary files removed."
+        ))
+        .width(460.0)
+        .fit()
+        .footer(footer([
+            dismiss(k, t!("Continuar trabalhando", "Keep working")),
+            destructive(k, t!("Cancelar e sair", "Cancel and quit"))
+                .on_press(|s: &mut GtApp| {
+                    s.close_modal();
+                    s.ctrl.state.close_after_cancel = true;
+                    s.ctrl.state.cancel_all_operations();
+                })
+                .build(k)
+                .key("confirm"),
+        ]))
     }
 }
 
-fn message(ctx: &egui::Context, title: &str, text: &str, error: bool) -> bool {
-    let r = content_dialog(
-        ctx,
-        title,
-        None,
-        None,
-        t!("Fechar", "Close"),
-        DialogResult::Close,
-        |ui| {
-            if error {
-                info_bar(
-                    ui,
-                    Severity::Error,
-                    t!("Ocorreu um problema", "Something went wrong"),
-                    "",
-                    false,
-                );
-            }
-            egui::ScrollArea::vertical()
-                .max_height(360.0)
-                .show(ui, |ui| {
-                    ui.label(body(text));
-                });
-        },
-    );
-    r.is_none()
+fn message(k: &Kit, title: &str, body: &str, error: bool) -> Dialog {
+    let ink = if error { k.c.danger.fg } else { k.c.text_base };
+    Dialog::alert("modal", title)
+        .width(520.0)
+        .fit()
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(text(body).font(k.ty.body).color(ink).wrap())
+        .footer(footer([dismiss(k, t!("Fechar", "Close"))]))
 }

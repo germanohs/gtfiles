@@ -1,311 +1,239 @@
 //! Grupos de favoritos, unidades e rede.
-use eframe::egui::{self, RichText};
 use std::path::Path;
 
-use super::Action;
+use kit_rune::prelude::*;
+
+use super::{Line, SidebarTarget, line, lines, with_menu};
 use crate::core::models::{IconKind, format_size};
-use crate::fluent::{self, icon as I};
+use crate::core::network_models::{NetworkBookmark, mounted_share_matches_bookmark};
 use crate::gui::app::GtApp;
-use crate::gui::controls::{menu_choice, volume_icon};
+use crate::gui::controls::{tool, volume_icon};
+use crate::gui::filelist::kind_color;
+use crate::gui::icons;
 use crate::gui::network_dialog::NetworkForm;
 use crate::platform::StorageVolume;
+use crate::platform::paths::fallback_root;
 
 impl GtApp {
-    pub(super) fn favorites_group(
-        &mut self,
-        ui: &mut egui::Ui,
-        current: &Path,
-        action: &mut Option<Action>,
-    ) {
-        let open = self.section_header(ui, "favoritos", t!("Favoritos", "Favorites"), |app, ui| {
-            let fav = app.ctrl.state.is_favorite();
-            if fluent::icon_button_small(
-                ui,
-                if fav { I::X } else { I::PLUS },
-                if fav {
-                    t!(
-                        "Remover a pasta atual dos favoritos",
-                        "Remove the current folder from favorites"
-                    )
-                } else {
-                    t!(
-                        "Favoritar a pasta atual",
-                        "Add the current folder to favorites"
-                    )
-                },
-                22.0,
+    fn current_folder(&self) -> &Path {
+        &self.ctrl.state.active_tab().current_path
+    }
+
+    pub(super) fn favorites_group(&self, k: &Kit) -> El {
+        let label = t!("Favoritos", "Favorites");
+        let pin = if self.ctrl.state.is_favorite() {
+            tool(
+                &icon::X,
+                t!(
+                    "Remover a pasta atual dos favoritos",
+                    "Remove the current folder from favorites"
+                ),
             )
-            .clicked()
-            {
-                app.ctrl.toggle_favorite();
-            }
-        });
-        if !open {
-            return;
-        }
-        let favorites = &self.ctrl.state.favorites;
-        if favorites.is_empty() {
-            ui.label(
-                RichText::new(t!(
-                    "   Use + para fixar a pasta atual",
-                    "   Use + to pin the current folder"
+        } else {
+            tool(
+                &icon::PLUS,
+                t!(
+                    "Favoritar a pasta atual",
+                    "Add the current folder to favorites"
+                ),
+            )
+        };
+        let pin = pin.on_press(|s: &mut GtApp| s.ctrl.toggle_favorite());
+        self.section(k, "favoritos", label, pin, || {
+            let favorites = &self.ctrl.state.favorites;
+            if favorites.is_empty() {
+                return text(t!(
+                    "Use + para fixar a pasta atual",
+                    "Use + to pin the current folder"
                 ))
-                .size(11.5)
-                .color(fluent::pal().text_tertiary),
-            );
-        }
-        let star = fluent::kind_color(IconKind::Folder);
-        for f in favorites {
-            let r = Self::sidebar_row(ui, I::STAR, star, &f.name, None, current == f.path);
-            if r.clicked() {
-                *action = Some(Action::Open(f.path.clone()));
+                .font(kit_rune::theme::TINY)
+                .color(k.c.text_muted)
+                .wrap()
+                .pl(32.0)
+                .pr(8.0)
+                .py(4.0);
             }
-            Self::drop_target(&mut self.drag, ui, r.rect, &f.path);
-            fluent::context_menu(&r, |ui| {
-                if menu_choice(
-                    ui,
-                    Some(I::PLUS),
-                    t!("Abrir em nova aba", "Open in new tab"),
-                    "",
-                ) {
-                    *action = Some(Action::NewTab(f.path.clone()));
-                }
-                if menu_choice(
-                    ui,
-                    Some(I::X),
-                    t!("Remover dos favoritos", "Remove from favorites"),
-                    "",
-                ) {
-                    *action = Some(Action::RemoveFavorite(f.path.clone()));
-                }
-            });
-        }
-    }
-
-    pub(super) fn volumes_group(
-        &mut self,
-        ui: &mut egui::Ui,
-        current: &Path,
-        action: &mut Option<Action>,
-    ) {
-        let open = self.section_header(
-            ui,
-            "unidades",
-            t!("Este computador", "This computer"),
-            |app, ui| {
-                if fluent::icon_button_small(
-                    ui,
-                    I::ARROWS_CLOCKWISE,
-                    t!(
-                        "Atualizar discos e partições",
-                        "Refresh disks and partitions"
-                    ),
-                    22.0,
+            let current = self.current_folder();
+            let rows = favorites.iter().enumerate().map(|(i, favorite)| {
+                let path = favorite.path.clone();
+                let row = line(
+                    k,
+                    Line {
+                        lead: None,
+                        glyph: &icon::STAR,
+                        color: kind_color(k, IconKind::Folder),
+                        name: &favorite.name,
+                        note: None,
+                        tip: None,
+                        active: current == favorite.path,
+                    },
                 )
-                .clicked()
-                {
-                    app.ctrl.refresh_sidebar_data();
-                }
+                .key(format!("favorite-{i}"))
+                .on_press(move |s: &mut GtApp| s.open_place(&path));
+                let row = self.drop_zone(row, k, &favorite.path);
+                with_menu(row, SidebarTarget::Favorite(favorite.path.clone()))
+            });
+            lines(label, rows)
+        })
+    }
+
+    pub(super) fn volumes_group(&self, k: &Kit) -> El {
+        let label = t!("Este computador", "This computer");
+        let refresh = tool(
+            &icon::ARROWS_CLOCKWISE,
+            t!(
+                "Atualizar discos e partições",
+                "Refresh disks and partitions"
+            ),
+        )
+        .on_press(|s: &mut GtApp| s.ctrl.refresh_sidebar_data());
+        self.section(k, "unidades", label, refresh, || {
+            let volumes = self.ctrl.state.storage_volumes.iter().enumerate();
+            lines(label, volumes.map(|(i, v)| self.volume_row(k, i, v)))
+        })
+    }
+
+    fn volume_row(&self, k: &Kit, i: usize, volume: &StorageVolume) -> El {
+        let current = self.current_folder();
+        let root = fallback_root();
+        let active = volume
+            .mount_point
+            .as_ref()
+            .is_some_and(|m| current.starts_with(m) && *m != root)
+            || (volume.is_system_root && current == root);
+        let size = (volume.size_bytes > 0).then(|| format_size(volume.size_bytes));
+        // O nome do volume já traz o tamanho ("vmWin · 341,80 GB"): não repete à direita.
+        let size = size.filter(|size| !volume.display_name.contains(size.as_str()));
+        let mounted = volume.is_mounted();
+        // O estado não fica só na cor do ícone: a unidade não montada leva um plugue solto, e a
+        // dica diz por extenso.
+        let unplugged = || {
+            icon(&icons::PLUGS, 14.0)
+                .color(k.c.text_muted)
+                .a11y_hidden()
+        };
+        let pressed = volume.clone();
+        let row = line(
+            k,
+            Line {
+                lead: None,
+                glyph: volume_icon(volume),
+                color: if mounted {
+                    k.c.success.icon
+                } else {
+                    k.c.text_muted
+                },
+                name: &volume.display_name,
+                note: size.as_deref(),
+                tip: Some(volume.tooltip.clone()),
+                active,
             },
-        );
-        if !open {
-            return;
-        }
-        let p = fluent::pal();
-        let root = crate::platform::paths::fallback_root();
-        for (i, v) in self.ctrl.state.storage_volumes.iter().enumerate() {
-            let color = if v.is_mounted() {
-                p.success
-            } else {
-                p.text_tertiary
-            };
-            let active = v
-                .mount_point
-                .as_ref()
-                .is_some_and(|m| current.starts_with(m) && *m != root)
-                || (v.is_system_root && current == root);
-            let size = (v.size_bytes > 0).then(|| format_size(v.size_bytes));
-            // O nome do volume já traz o tamanho ("vmWin · 341,80 GB"): não repete à direita.
-            let size = size.filter(|sz| !v.display_name.contains(sz.as_str()));
-            let r = Self::sidebar_row(
-                ui,
-                volume_icon(v),
-                color,
-                &v.display_name,
-                size.as_deref(),
-                active,
-            );
-            let r = r.on_hover_text(&v.tooltip);
-            if let Some(mp) = &v.mount_point {
-                Self::drop_target(&mut self.drag, ui, r.rect, mp);
-            }
-            if r.clicked() {
-                *action = Some(match &v.mount_point {
-                    Some(mount_point) => Action::Open(mount_point.clone()),
-                    None => Action::Mount(i),
-                });
-            }
-            fluent::context_menu(&r, |ui| volume_menu(ui, i, v, action));
-        }
-    }
-
-    pub(super) fn network_group(
-        &mut self,
-        ui: &mut egui::Ui,
-        current: &Path,
-        action: &mut Option<Action>,
-    ) {
-        let open = self.section_header(ui, "rede", t!("Rede", "Network"), |app, ui| {
-            if fluent::icon_button_small(
-                ui,
-                I::PLUS,
-                t!("Conectar a servidor…", "Connect to server…"),
-                22.0,
-            )
-            .clicked()
-            {
-                app.network = Some(NetworkForm::default());
-            }
+        )
+        .children((!mounted).then(unplugged))
+        .key(format!("volume-{i}"))
+        .on_press(move |s: &mut GtApp| match &pressed.mount_point {
+            Some(mount_point) => s.open_place(mount_point),
+            None => s.mount(&pressed),
         });
-        if !open {
+        let row = match &volume.mount_point {
+            Some(mount_point) => self.drop_zone(row, k, mount_point),
+            None => row,
+        };
+        with_menu(row, SidebarTarget::Volume(volume.clone()))
+    }
+
+    /// Monta a unidade. A criptografada pede a senha antes.
+    pub(super) fn mount(&mut self, volume: &StorageVolume) {
+        let Some(device) = volume.device_path.clone() else {
             return;
-        }
-        self.mounted_shares(ui, current, action);
-        self.saved_servers(ui, action);
-        let r = Self::sidebar_row(
-            ui,
-            I::GLOBE,
-            fluent::accent().fill,
-            t!("Conectar a servidor…", "Connect to server…"),
-            None,
-            false,
-        );
-        if r.clicked() {
-            self.network = Some(NetworkForm::default());
+        };
+        let label = volume.display_name.clone();
+        if volume.is_encrypted {
+            self.open_luks_password(device, label);
+        } else {
+            self.ctrl.mount_volume(device, label);
         }
     }
 
-    fn mounted_shares(&mut self, ui: &mut egui::Ui, current: &Path, action: &mut Option<Action>) {
-        let shares = &self.ctrl.state.mounted_network_shares;
-        for (i, s) in shares.iter().enumerate() {
-            let active = current.starts_with(&s.mount_point);
-            let r = Self::sidebar_row(
-                ui,
-                I::SHARE_NETWORK,
-                fluent::pal().success,
-                &s.display_name,
-                Some(&s.protocol_label),
-                active,
-            );
-            let r = r.on_hover_ui(|ui| {
-                ui.label(format!("{}\n{}", s.source, s.mount_point.display()));
-            });
-            if r.clicked() {
-                *action = Some(Action::Open(s.mount_point.clone()));
-            }
-            Self::drop_target(&mut self.drag, ui, r.rect, &s.mount_point);
-            fluent::context_menu(&r, |ui| {
-                if menu_choice(ui, Some(I::FOLDER_OPEN), t!("Abrir", "Open"), "") {
-                    *action = Some(Action::Navigate(s.mount_point.clone()));
-                }
-                if menu_choice(ui, Some(I::PLUGS), t!("Desconectar", "Disconnect"), "") {
-                    *action = Some(Action::Disconnect(i));
-                }
-            });
-        }
+    pub(super) fn network_group(&self, k: &Kit) -> El {
+        let label = t!("Rede", "Network");
+        let connect = t!("Conectar a servidor…", "Connect to server…");
+        let add = tool(&icon::PLUS, connect)
+            .on_press(|s: &mut GtApp| s.network = Some(Default::default()));
+        self.section(k, "rede", label, add, || {
+            let row = line(
+                k,
+                Line {
+                    lead: None,
+                    glyph: &icon::GLOBE,
+                    color: k.c.text_accent,
+                    name: connect,
+                    note: None,
+                    tip: None,
+                    active: false,
+                },
+            )
+            .key("connect")
+            .role("button")
+            .on_press(|s: &mut GtApp| s.network = Some(Default::default()));
+            let rows = self.mounted_shares(k).chain(self.saved_servers(k));
+            lines(label, rows.chain([row]))
+        })
+    }
+
+    fn mounted_shares<'a>(&'a self, k: &'a Kit) -> impl Iterator<Item = El> + 'a {
+        let current = self.current_folder();
+        let shares = self.ctrl.state.mounted_network_shares.iter().enumerate();
+        shares.map(move |(i, share)| {
+            let path = share.mount_point.clone();
+            let row = line(
+                k,
+                Line {
+                    lead: None,
+                    glyph: &icons::SHARE_NETWORK,
+                    color: k.c.success.icon,
+                    name: &share.display_name,
+                    note: Some(&share.protocol_label),
+                    tip: Some(format!("{}\n{}", share.source, share.mount_point.display())),
+                    active: current.starts_with(&share.mount_point),
+                },
+            )
+            .key(format!("share-{i}"))
+            .on_press(move |s: &mut GtApp| s.open_place(&path));
+            let row = self.drop_zone(row, k, &share.mount_point);
+            with_menu(row, SidebarTarget::Share(share.clone()))
+        })
     }
 
     /// Atalhos de servidores que não estão conectados.
-    fn saved_servers(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
-        let bookmarks = &self.ctrl.state.settings.network_bookmarks;
-        for (i, bm) in bookmarks.iter().enumerate() {
-            let mounted = self
-                .ctrl
-                .state
-                .mounted_network_shares
-                .iter()
-                .any(|s| crate::core::network_models::mounted_share_matches_bookmark(s, bm));
-            if mounted {
-                continue;
-            }
-            let r = Self::sidebar_row(
-                ui,
-                I::COMPUTER_TOWER,
-                fluent::pal().text_tertiary,
-                &bm.name,
-                Some(bm.protocol.short_badge()),
-                false,
-            );
-            let r = r.on_hover_ui(|ui| {
-                ui.label(bm.display_uri());
-            });
-            if r.clicked() {
-                self.network = Some(NetworkForm::from_bookmark(bm));
-            }
-            fluent::context_menu(&r, |ui| {
-                if menu_choice(
-                    ui,
-                    Some(I::PLUGS_CONNECTED),
-                    t!("Conectar…", "Connect…"),
-                    "",
-                ) {
-                    self.network = Some(NetworkForm::from_bookmark(bm));
-                }
-                if menu_choice(
-                    ui,
-                    Some(I::TRASH),
-                    t!("Remover atalho", "Remove shortcut"),
-                    "",
-                ) {
-                    *action = Some(Action::RemoveBookmark(i));
-                }
-            });
-        }
-    }
-}
-
-fn volume_menu(ui: &mut egui::Ui, i: usize, v: &StorageVolume, action: &mut Option<Action>) {
-    if let Some(mp) = &v.mount_point {
-        if menu_choice(ui, Some(I::FOLDER_OPEN), t!("Abrir", "Open"), "") {
-            *action = Some(Action::Navigate(mp.clone()));
-        }
-        if menu_choice(
-            ui,
-            Some(I::PLUS),
-            t!("Abrir em nova aba", "Open in new tab"),
-            "",
-        ) {
-            *action = Some(Action::NewTab(mp.clone()));
-        }
-    } else if v.device_path.is_some() {
-        let label = if v.is_encrypted {
-            t!("Desbloquear e montar…", "Unlock and mount…")
-        } else {
-            t!("Montar", "Mount")
+    fn saved_servers<'a>(&'a self, k: &'a Kit) -> impl Iterator<Item = El> + 'a {
+        let st = &self.ctrl.state;
+        let mounted = |server: &NetworkBookmark| {
+            let mut shares = st.mounted_network_shares.iter();
+            shares.any(|share| mounted_share_matches_bookmark(share, server))
         };
-        if menu_choice(ui, Some(I::LOCK_OPEN), label, "") {
-            *action = Some(Action::Mount(i));
-        }
-    }
-    if (v.is_mounted() || v.device_path.is_some())
-        && menu_choice(ui, Some(I::INFO), t!("Propriedades", "Properties"), "")
-    {
-        *action = Some(Action::Properties(i));
-    }
-    if v.is_mounted() && !v.is_system_root && v.device_path.is_some() {
-        fluent::divider(ui);
-        if menu_choice(ui, Some(I::EJECT), t!("Desmontar", "Unmount"), "") {
-            *action = Some(Action::Unmount(i, false));
-        }
-        if v.is_removable
-            && menu_choice(
-                ui,
-                Some(I::EJECT),
-                t!("Ejetar com segurança", "Safely eject"),
-                "",
-            )
-        {
-            *action = Some(Action::Unmount(i, true));
-        }
+        let servers = st.settings.network_bookmarks.iter().enumerate();
+        servers
+            .filter(move |(_, server)| !mounted(server))
+            .map(move |(i, server)| {
+                let pressed = server.clone();
+                let row = line(
+                    k,
+                    Line {
+                        lead: None,
+                        glyph: &icons::COMPUTER_TOWER,
+                        color: k.c.text_muted,
+                        name: &server.name,
+                        note: Some(server.protocol.short_badge()),
+                        tip: Some(server.display_uri()),
+                        active: false,
+                    },
+                )
+                .key(format!("server-{i}"))
+                .on_press(move |s: &mut GtApp| {
+                    s.network = Some(NetworkForm::from_bookmark(&pressed));
+                });
+                with_menu(row, SidebarTarget::Server(server.clone()))
+            })
     }
 }

@@ -1,6 +1,5 @@
 //! Histórico de alterações confirmadas. O motor informa os destinos publicados.
 //! Nenhuma pasta precisa ser listada para descobrir o que uma operação criou.
-use eframe::egui;
 use std::path::PathBuf;
 
 use super::app::{GtApp, ToastKind};
@@ -76,11 +75,7 @@ impl UndoStack {
 }
 
 impl GtApp {
-    pub(super) fn begin_edit(
-        &mut self,
-        ctx: &egui::Context,
-        edit: EntryEdit,
-    ) -> Result<(), String> {
+    pub(super) fn begin_edit(&mut self, edit: EntryEdit) -> Result<(), String> {
         if self.undo.busy() {
             return Err(t!(
                 "Aguarde a edição em andamento.",
@@ -89,17 +84,17 @@ impl GtApp {
             .into());
         }
         if !edit.unchanged() {
-            self.run_edit(ctx, edit, None);
+            self.run_edit(edit, None);
         }
         Ok(())
     }
 
-    fn run_edit(&mut self, ctx: &egui::Context, edit: EntryEdit, undo_position: Option<usize>) {
+    fn run_edit(&mut self, edit: EntryEdit, undo_position: Option<usize>) {
         let action = edit.clone();
         let tab = self.ctrl.state.active_tab();
         self.undo.pending = Some(PendingEdit {
             edit,
-            result: Request::start(ctx, move || {
+            result: Request::start(&self.waker, move || {
                 if undo_position.is_some() {
                     action.revert()
                 } else {
@@ -110,24 +105,26 @@ impl GtApp {
             tab: tab.id,
             folder: tab.current_path.clone(),
         });
-        ctx.request_repaint();
     }
 
-    pub(super) fn poll_edit(&mut self) {
+    /// Aplica o fim da edição em andamento. Devolve `true` se ela terminou.
+    pub(super) fn poll_edit(&mut self) -> bool {
         let Some(task) = &mut self.undo.pending else {
-            return;
+            return false;
         };
         let Some(result) = task.result.take_result() else {
-            return;
+            return false;
         };
         let task = self.undo.pending.take().unwrap();
         let tab = self.ctrl.state.active_tab();
         let same_view = tab.id == task.tab && tab.current_path == task.folder;
         if let Some(position) = task.undo_position {
-            return self.finish_undo(task, position, result, same_view);
+            self.finish_undo(task, position, result, same_view);
+            return true;
         }
         if let Err(err) = result {
-            return self.edit_failed(&task.edit, err, same_view);
+            self.edit_failed(&task.edit, err, same_view);
+            return true;
         }
         let status = task.edit.status();
         if matches!(task.edit, EntryEdit::Rename { .. }) {
@@ -148,6 +145,7 @@ impl GtApp {
         }
         self.undo
             .insert(self.undo.actions.len(), UndoAction::Edit(task.edit));
+        true
     }
 
     fn finish_undo(
@@ -184,27 +182,19 @@ impl GtApp {
     /// Reabre o diálogo com o nome digitado, se ainda estiver na mesma pasta.
     fn edit_failed(&mut self, edit: &EntryEdit, err: String, same_view: bool) {
         if same_view && self.modal.is_none() && !matches!(edit, EntryEdit::Rename { .. }) {
-            self.modal = Some(Modal::Prompt {
-                kind: if matches!(edit, EntryEdit::Folder(_)) {
-                    PromptKind::NewFolder
-                } else {
-                    PromptKind::NewFile
-                },
-                value: edit
-                    .target()
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                error: Some(err),
-                focus: true,
-            });
+            let kind = if matches!(edit, EntryEdit::Folder(_)) {
+                PromptKind::NewFolder
+            } else {
+                PromptKind::NewFile
+            };
+            let name = edit.target().file_name().unwrap_or_default();
+            self.reopen_prompt(kind, &name.to_string_lossy(), err);
         } else {
             self.toast(err, ToastKind::Error);
         }
     }
 
-    pub(super) fn undo_last(&mut self, ctx: &egui::Context) {
+    pub(super) fn undo_last(&mut self) {
         if self.undo.busy() {
             self.toast(
                 t!(
@@ -224,7 +214,7 @@ impl GtApp {
         };
         let position = self.undo.actions.len();
         match action {
-            UndoAction::Edit(edit) => self.run_edit(ctx, edit, Some(position)),
+            UndoAction::Edit(edit) => self.run_edit(edit, Some(position)),
             UndoAction::Transfer(TransferChange::Copied(paths)) => {
                 self.modal = Some(Modal::ConfirmDelete {
                     paths,

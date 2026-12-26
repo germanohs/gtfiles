@@ -26,7 +26,7 @@ impl DateRange {
             && a > b
         {
             return Err(SearchQueryError(tf!(
-                "O período de {label} é inválido: Depois de deve ser anterior ou igual a Antes de.",
+                "O período de {label} é inválido: a data inicial deve ser anterior ou igual à final.",
                 "The {label} date range is invalid: the start date must be earlier than or equal to the end date."
             )));
         }

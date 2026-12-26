@@ -21,7 +21,7 @@ use crate::app::state::{AppState, UiEvent};
 
 type Notifier = Arc<dyn Fn() + Send + Sync>;
 
-/// Canal de eventos que também "acorda" a interface (ex.: `egui::Context::request_repaint`)
+/// Canal de eventos que também "acorda" a interface (o `Waker` do Rune)
 /// a cada mensagem — a UI fica 100% ociosa (0% CPU) quando nada acontece.
 #[derive(Clone)]
 pub struct EventSender {

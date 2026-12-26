@@ -1,7 +1,9 @@
 //! Linhas do painel de resultados e recorte dos trechos encontrados.
-use crate::core::models::{ContentMatchLine, ExplorerItem, compare_ci, push_grouped_u64};
+use crate::core::models::{
+    ContentMatchLine, ExplorerItem, SortColumn, push_grouped_u64, sort_indices,
+};
 
-/// Logical rows in path order, independent of the Explorer's current sort.
+/// Logical rows in their own order, independent of the Explorer's current sort.
 /// One offset per file, even when a file has hundreds of preview lines.
 #[derive(Default)]
 pub struct ResultRows {
@@ -16,20 +18,14 @@ pub enum ResultRow<'a> {
 }
 
 impl ResultRows {
-    pub fn build(items: &[ExplorerItem], visible: &[usize]) -> Self {
-        use rayon::prelude::*;
-        let mut groups: Vec<_> = visible.iter().map(|&item| (0, item)).collect();
-        let by_path = |&(_, a): &(usize, usize), &(_, b): &(usize, usize)| {
-            compare_ci(
-                &items[a].full_path.to_string_lossy(),
-                &items[b].full_path.to_string_lossy(),
-            )
-        };
-        if groups.len() > 4096 {
-            groups.par_sort_by(by_path);
-        } else {
-            groups.sort_by(by_path);
-        }
+    pub fn build(
+        items: &[ExplorerItem],
+        visible: &[usize],
+        (column, ascending): (SortColumn, bool),
+    ) -> Self {
+        let mut files = visible.to_vec();
+        sort_indices(items, &mut files, column, ascending);
+        let mut groups: Vec<_> = files.into_iter().map(|item| (0, item)).collect();
         let mut len = 0;
         for (start, item) in &mut groups {
             *start = len;
@@ -50,6 +46,22 @@ impl ResultRows {
     }
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// Os arquivos, como índices em `all_items`, na ordem da lista.
+    pub fn files(&self) -> impl Iterator<Item = usize> + '_ {
+        self.groups.iter().map(|&(_, item)| item)
+    }
+
+    /// O arquivo do cabeçalho em `row`; `None` nas linhas de texto e nos espaços.
+    pub fn file_at(&self, row: usize) -> Option<usize> {
+        let at = self.groups.binary_search_by_key(&row, |&(start, _)| start);
+        at.ok().map(|at| self.groups[at].1)
+    }
+
+    pub fn row_of(&self, file: usize) -> Option<usize> {
+        let found = self.groups.iter().find(|&&(_, item)| item == file);
+        found.map(|&(row, _)| row)
     }
 
     /// One binary search per viewport. Subsequent rows just advance the cursor.
@@ -183,6 +195,25 @@ mod virtual_rows {
         assert!(shown.ends_with('…'));
     }
 
+    const BY_PATH: (SortColumn, bool) = (SortColumn::Location, true);
+
+    #[test]
+    fn the_order_moves_each_file_with_its_lines() {
+        let mut items = [item("a.p", 1), item("b.p", 0), item("c.p", 2)];
+        for (item, size) in items.iter_mut().zip([20, 30, 10]) {
+            item.size = size;
+        }
+        let rows = ResultRows::build(&items, &[0, 1, 2], (SortColumn::Size, false));
+        assert_eq!(rows.files().collect::<Vec<_>>(), [1, 0, 2]);
+        // b.p e espaço, a.p com uma linha e espaço, c.p.
+        assert_eq!(
+            [0, 1, 2].map(|file| rows.row_of(file)),
+            [Some(2), Some(0), Some(5)]
+        );
+        assert_eq!(rows.file_at(2), Some(0));
+        assert_eq!((rows.file_at(1), rows.file_at(3)), (None, None));
+    }
+
     fn item(path: &str, shown: usize) -> ExplorerItem {
         ExplorerItem {
             name: path.into(),
@@ -217,8 +248,8 @@ mod virtual_rows {
             item("hidden.p", 7),
         ];
         let visible = [0, 2, 1];
-        let rows = ResultRows::build(&items, &visible);
-        // Expected order (case-insensitive by path): a.p (1 line), Blank, Alpha.p (2 lines), Blank, z.p (0 lines)
+        let rows = ResultRows::build(&items, &visible, BY_PATH);
+        // Expected order (case-insensitive by folder, then name): a.p (1 line), Blank, Alpha.p (2 lines), Blank, z.p (0 lines)
         let expected: Vec<&str> =
             vec!["H:a.p", "L:1", "B", "H:Alpha.p", "L:1", "L:2", "B", "H:z.p"];
         assert_eq!(rows.len(), expected.len());
@@ -238,13 +269,13 @@ mod virtual_rows {
 
     #[test]
     fn empty_search_and_last_page() {
-        let empty = ResultRows::build(&[], &[]);
+        let empty = ResultRows::build(&[], &[], BY_PATH);
         assert_eq!(empty.window(&[], 0..10).count(), 0);
         let items: Vec<_> = (0..5000)
             .rev()
             .map(|i| item(&format!("{i:05}.p"), 2))
             .collect();
-        let rows = ResultRows::build(&items, &(0..items.len()).collect::<Vec<_>>());
+        let rows = ResultRows::build(&items, &(0..items.len()).collect::<Vec<_>>(), BY_PATH);
         assert_eq!(rows.len(), 19999);
         let mut end = rows.window(&items, 19996..20005);
         assert!(matches!(end.next(),Some(ResultRow::Header(f)) if f.name=="04999.p"));

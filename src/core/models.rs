@@ -159,6 +159,13 @@ impl ExplorerItem {
             .unwrap_or_default()
     }
 
+    /// O local a partir do nome da pasta pesquisada `root`. Fora dela, o caminho inteiro.
+    pub fn location_from(&self, root: &Path) -> String {
+        let above = root.parent();
+        let short = above.and_then(|above| self.full_path.parent()?.strip_prefix(above).ok());
+        short.map_or_else(|| self.location(), |path| path.to_string_lossy().into())
+    }
+
     pub fn modified_short(&self) -> String {
         format_datetime_short(self.modified)
     }
@@ -181,12 +188,17 @@ pub enum SortColumn {
     Location,
 }
 
-pub fn sort_items(items: &mut [ExplorerItem], column: SortColumn, ascending: bool) {
-    items.sort_by(|a, b| compare_items(a, b, column, ascending));
+impl SortColumn {
+    /// O sentido do primeiro clique na coluna: textos de A a Z, os maiores e os mais recentes
+    /// primeiro.
+    pub fn starts_ascending(self) -> bool {
+        !matches!(self, Self::Size | Self::Modified)
+    }
 }
 
-/// Comparador canônico do explorador: pastas sempre no topo, coluna escolhida, desempate por nome.
-pub fn compare_items(
+/// Comparador canônico do explorador: pastas sempre no topo e a coluna escolhida. Os empates saem
+/// pelo nome e pelo local, para a ordem não depender de qual arquivo foi achado primeiro.
+fn compare_items(
     a: &ExplorerItem,
     b: &ExplorerItem,
     column: SortColumn,
@@ -201,30 +213,30 @@ pub fn compare_items(
         SortColumn::Modified => a.modified.cmp(&b.modified),
         SortColumn::Extension => compare_ci(&a.extension, &b.extension),
         SortColumn::Size => a.size.cmp(&b.size),
-        SortColumn::Location => {
-            let left = a.full_path.parent().unwrap_or(Path::new(""));
-            let right = b.full_path.parent().unwrap_or(Path::new(""));
-            if left.as_os_str() == right.as_os_str() {
-                Ordering::Equal
-            } else {
-                compare_ci(&left.to_string_lossy(), &right.to_string_lossy())
-            }
-        }
+        SortColumn::Location => compare_locations(a, b),
     };
     let ordered = if ascending {
         primary
     } else {
         primary.reverse()
     };
-    if column == SortColumn::Name {
-        ordered
+    ordered
+        .then_with(|| compare_ci(&a.name, &b.name))
+        .then_with(|| compare_locations(a, b))
+        .then_with(|| a.full_path.as_os_str().cmp(b.full_path.as_os_str()))
+}
+
+fn compare_locations(a: &ExplorerItem, b: &ExplorerItem) -> Ordering {
+    let left = a.full_path.parent().unwrap_or(Path::new(""));
+    let right = b.full_path.parent().unwrap_or(Path::new(""));
+    if left.as_os_str() == right.as_os_str() {
+        Ordering::Equal
     } else {
-        ordered.then_with(|| compare_ci(&a.name, &b.name))
+        compare_ci(&left.to_string_lossy(), &right.to_string_lossy())
     }
 }
 
-/// Ordena um vetor de índices sobre `items` (sem mover/clonar os itens).
-/// Acima de 20 mil itens usa ordenação paralela (rayon, todos os núcleos).
+/// Ordena índices sobre `items`, sem mover os itens. Acima de 20 mil, em todos os núcleos.
 pub fn sort_indices(
     items: &[ExplorerItem],
     indices: &mut [usize],

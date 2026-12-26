@@ -1,7 +1,6 @@
 //! Integração com o desktop Windows: os diálogos do próprio sistema para escolher pasta e salvar
 //! arquivo e o atalho no Menu Iniciar.
 mod clipboard;
-mod drag;
 
 use ::windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use ::windows::Win32::System::Com::{
@@ -9,9 +8,8 @@ use ::windows::Win32::System::Com::{
     CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
 };
 use ::windows::Win32::UI::Shell::{
-    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
-    IFileDialog, IShellItem, IShellLinkW, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
-    ShellLink,
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem,
+    IShellLinkW, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, ShellLink,
 };
 use ::windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use ::windows::core::{HSTRING, Interface, Result as ComResult};
@@ -22,7 +20,6 @@ use std::ptr::null_mut;
 use std::sync::mpsc;
 
 pub use self::clipboard::{clipboard_copy_paths, clipboard_read_files};
-pub use self::drag::drag_out_of_window;
 use super::{DialogKind, DialogOutcome, DialogPurpose};
 
 const DROPEFFECT_COPY: u32 = 1;
@@ -48,7 +45,7 @@ impl Drop for Com {
     }
 }
 
-/// Diálogo do Explorador para escolher uma pasta, abrir ou salvar um arquivo.
+/// Diálogo do Explorador para escolher uma pasta ou salvar um arquivo.
 fn build_dialog(title: &str, start: &Path, kind: DialogKind) -> ComResult<IFileDialog> {
     // SAFETY: quem chama já iniciou o COM nesta thread, e cada texto vive até o fim da sua chamada.
     unsafe {
@@ -63,7 +60,6 @@ fn build_dialog(title: &str, start: &Path, kind: DialogKind) -> ComResult<IFileD
         let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
         match kind {
             DialogKind::Folder => options |= FOS_PICKFOLDERS,
-            DialogKind::OpenFile => options |= FOS_FILEMUSTEXIST,
             DialogKind::SaveFile => {}
         }
         dialog.SetOptions(options)?;
@@ -119,7 +115,7 @@ fn show_dialog(title: &str, start: &Path, kind: DialogKind) -> ComResult<Option<
 /// sistema não entregar o diálogo, a interface pede o caminho em um campo próprio.
 pub(super) fn run_dialog(
     tx: mpsc::Sender<DialogOutcome>,
-    ctx: eframe::egui::Context,
+    waker: kit_rune::rune::Waker,
     title: String,
     start: PathBuf,
     purpose: DialogPurpose,
@@ -133,7 +129,7 @@ pub(super) fn run_dialog(
             None => DialogOutcome::Unavailable(purpose, start),
         };
         let _ = tx.send(outcome);
-        ctx.request_repaint();
+        waker();
     });
 }
 
@@ -162,13 +158,6 @@ fn write_shortcut(link: &Path, exe: &Path) -> ComResult<()> {
         }
         file.Save(&HSTRING::from(link), true)
     }
-}
-
-/// A Segoe UI tem hebraico e árabe (só é pedida quando a fonte principal não tem).
-pub fn script_font(_lang: &str) -> Option<PathBuf> {
-    let windir =
-        std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    Some(windir.join("Fonts").join("segoeui.ttf"))
 }
 
 /// Atalho "GT Files" no Menu Iniciar de quem abriu o programa (só para o binário release). Roda
@@ -212,7 +201,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         run_dialog(
             tx,
-            eframe::egui::Context::default(),
+            std::sync::Arc::new(|| {}),
             title.clone(),
             std::env::temp_dir(),
             DialogPurpose::CopyTo(Vec::new()),
@@ -262,10 +251,6 @@ mod tests {
                 std::fs::canonicalize(&temp).unwrap()
             );
             CoTaskMemFree(Some(folder.0 as *const c_void));
-
-            let open = build_dialog("Abrir", &temp, DialogKind::OpenFile).unwrap();
-            assert!(open.GetOptions().unwrap().contains(FOS_FILEMUSTEXIST));
-            assert!(!open.GetOptions().unwrap().contains(FOS_PICKFOLDERS));
 
             let save =
                 build_dialog("Salvar", &temp.join("lista.txt"), DialogKind::SaveFile).unwrap();

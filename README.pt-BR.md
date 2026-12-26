@@ -2,11 +2,11 @@
 
 <h1 align="center">GT Files</h1>
 
-<p align="center"><strong>Gerenciador de arquivos em Rust para Windows, Linux e macOS</strong></p>
+<p align="center"><strong>Gerenciador de arquivos em Rust para Windows e Linux</strong></p>
 
 [English](README.md) · **Português** · [v0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
-O GT Files roda no **Windows, no Linux (Wayland e X11) e no macOS**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
+O GT Files roda no **Windows e no Linux (Wayland)**. No macOS e no X11, use as [versões anteriores](#macos-e-x11). Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
 **Baixar GT Files 0.0.20** · [Windows x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-windows-x86_64.zip) · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v0.0.20/GTFiles-0.0.20-linux-x86_64.tar.gz) · [macOS 12+ · Apple Silicon e Intel · 0.0.17](https://github.com/germanohs/gtfiles/releases/download/v0.0.17/GTFiles-0.0.17-macos-universal.zip)
 
@@ -106,7 +106,7 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 - **Abas.** Cada aba é uma pasta. As abas abertas são lembradas ao fechar o programa.
 - **Barra de endereço** com o caminho em partes clicáveis. `Ctrl+L` edita o caminho inteiro. O campo aceita também `smb://`, `\\servidor\pasta`, `sftp://`, `nfs://`, `ftp://` e `dav://`.
 - **Painel esquerdo** com a árvore de pastas, os favoritos, os discos do computador e a rede.
-- **Lista de arquivos** com as colunas Nome, Modificado em, Tipo e Tamanho. Clique no título para ordenar. As pastas ficam antes dos arquivos.
+- **Lista de arquivos** com as colunas Nome, Modificado em, Tipo e Tamanho. Clique no título para ordenar, arraste-o para mudar a coluna de lugar e arraste as divisórias para mudar a largura. As pastas ficam antes dos arquivos.
 - **Painel de detalhes** à direita, com as informações do item selecionado e uma prévia de arquivos de texto.
 - **Barra de status** com a quantidade de itens, o tamanho total, a seleção e o tempo de leitura da pasta.
 - **Histórico:** voltar, avançar e pasta acima, também pelos botões laterais do mouse.
@@ -116,16 +116,16 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 
 ### Copiar, mover e colar
 
-- **Área de transferência do sistema.** O que você copia no Finder, no Explorador do Windows, no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
+- **Área de transferência do sistema.** O que você copia no Explorador do Windows, no Dolphin, no Nautilus ou no Thunar pode ser colado no GT Files, e o contrário também.
 - **Copiar para… e Mover para…** abrem um seletor de pasta. **Colar dentro desta pasta** cola numa pasta sem abri-la.
 - **Arrastar dentro da janela** para uma pasta da lista, do painel esquerdo ou da barra de endereço. No mesmo disco o arrasto move; entre discos ele copia. `Ctrl` força copiar e `Shift` força mover.
-- **Arrastar para outro aplicativo.** Arraste um arquivo para fora da janela e solte no editor, no navegador ou em outra pasta. Funciona no Windows, no Wayland e no X11, inclusive a partir dos resultados da pesquisa.
+- **Arrastar para outro aplicativo.** Arraste um arquivo para fora da janela e solte no editor, no navegador ou em outra pasta. Funciona no Windows e no Wayland, inclusive a partir dos resultados da pesquisa.
 - **Receber arquivos** arrastados de outro programa.
 - **Nomes repetidos.** Antes de começar, o programa pergunta: substituir, manter os dois ou cancelar.
 - **Cópia em paralelo.** Primeiro o inventário completo da origem, depois a execução com vários arquivos ao mesmo tempo. Um arquivo só aparece no destino quando está completo.
 - **O que é preservado:** datas, permissões, atributos estendidos e arquivos esparsos no Linux; datas, atributos e fluxos alternativos de dados no Windows.
-- **Clonagem de blocos** pode acelerar as cópias dentro do mesmo volume APFS no macOS e em volumes compatíveis com Btrfs, XFS e bcachefs no Linux.
-- **Gravação contínua no Linux** é opcional na versão 0.0.17. Em [Configurações → Desempenho](docs/MANUAL.pt-BR.md#9-operações-e-desempenho), você pode antecipar a gravação e esperar pela sincronização dos dados em arquivos locais a partir de 32 MiB.
+- **Clonagem de blocos** pode acelerar as cópias em volumes compatíveis com Btrfs, XFS e bcachefs no Linux.
+- **Gravação contínua no Linux** é opcional. Em [Configurações → Desempenho](docs/MANUAL.pt-BR.md#9-operações-e-desempenho), você pode antecipar a gravação e esperar pela sincronização dos dados em arquivos locais a partir de 32 MiB.
 - **Arquivos grandes no Windows:** a partir de 1 GiB, a cópia não passa pelo cache do sistema.
 - **Mover entre discos:** a origem só é apagada depois que tudo foi copiado sem erro.
 - **Acesso de administrador.** No Windows e no Linux, é possível solicitar permissão para copiar e excluir em pastas protegidas. O Linux também permite mover como administrador.
@@ -162,22 +162,13 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 
 ![Ajustes de desempenho com os perfis de threads](docs/images/08_desempenho_threads.png)
 
-### [Backup no Google Drive](docs/MANUAL.pt-BR.md#18-backup-no-google-drive)
-
-Abra **Google Drive** na barra lateral e escolha como salvar seus arquivos.
-
-- **Enviar pelo site** abre o Drive no navegador. Clique em **Novo → Upload de pasta** para enviar sem configurar o rclone.
-- **Backup automático** oferece agendamento, verificação e restauração com o rclone. Em **Configurar conexão própria**, siga o guia para baixar e importar o JSON do Google. Essa opção independe da cota de login compartilhado do rclone.
-
-O backup integrado requer o rclone instalado separadamente.
-
 ### Unidades, rede e compartilhamento
 
 - **Este computador:** discos, partições e unidades USB, com espaço usado e livre.
-- **Ejetar com segurança** uma unidade removível. No macOS, use o Finder.
+- **Ejetar com segurança** uma unidade removível.
 - **Montar e desmontar** (Linux), inclusive volumes criptografados com LUKS. A senha nunca é gravada em disco. No Windows o próprio sistema monta as unidades.
 - **Rede:** computadores encontrados na rede local e atalhos salvos.
-- **Conectar a servidor** por SMB nos três sistemas e, no Linux, também por SFTP, NFS, FTP e WebDAV. As senhas não são gravadas.
+- **Conectar a servidor** por SMB nos dois sistemas e, no Linux, também por SFTP, NFS, FTP e WebDAV. As senhas não são gravadas.
 - **Compartilhar uma pasta** na rede local pelo Samba (Linux), com acesso de convidados e permissão por usuário.
 
 ### Compactar e extrair
@@ -198,11 +189,11 @@ O backup integrado requer o rclone instalado separadamente.
 
 ### Aparência e configurações
 
-- **Tema** claro, escuro ou o do sistema.
+- **Tema** claro, escuro ou o do sistema, com a cor de destaque à sua escolha.
 - **Idioma** português, inglês ou o do sistema.
 - **Janela adaptável:** a navegação se recolhe em janelas médias e estreitas.
 - **Colunas, altura das linhas e painel de detalhes** configuráveis.
-- **Posição e tamanho da janela** lembrados.
+- **Tamanho da janela** lembrado. A posição também, no Windows e, com uma regra de janela, no KDE Plasma.
 - **Sem botão Salvar:** toda opção vale na hora.
 
 | Tema claro | Janela estreita |
@@ -210,8 +201,6 @@ O backup integrado requer o rclone instalado separadamente.
 | ![Explorador no tema claro](docs/images/02_explorador_claro.png) | ![Janela estreita com a navegação recolhida](docs/images/05_janela_estreita_claro.png) |
 
 ## Atalhos de teclado
-
-No Mac, use `⌘L` para editar o endereço, `⌘T` para abrir uma aba, `⌘⇧F` para a pesquisa avançada e `⌘⇧.` para mostrar arquivos ocultos. A tabela abaixo lista os atalhos de Windows e Linux.
 
 | Atalho | Ação |
 |---|---|
@@ -236,21 +225,23 @@ O [manual](docs/MANUAL.pt-BR.md) explica cada função em detalhe, os programas 
 
 ## Recursos por plataforma
 
-| Recurso | Windows | Linux | macOS |
-|---|---|---|---|
-| Navegar, copiar, mover, excluir, pesquisar | sim | sim | sim |
-| Compactar e extrair | 7-Zip | 7-Zip | 7-Zip (`7zz`) |
-| Arrastar para outro aplicativo | sim | sim (Wayland e X11) | use copiar e colar |
-| Cópia de arquivos grandes sem o cache do sistema | a partir de 1 GiB | — | a partir de 1 GiB entre volumes compatíveis |
-| Clonagem de blocos | não | Btrfs, XFS, bcachefs | APFS |
-| Montar unidades | automático | sim, inclusive LUKS | Finder |
-| Conectar a servidor | SMB | SMB, SFTP, NFS, FTP e WebDAV | SMB pelo macOS |
-| Compartilhar pasta pelo Samba | não | sim | não |
-| Índice local de pesquisa | não | sim | não |
+| Recurso | Windows | Linux |
+|---|---|---|
+| Navegar, copiar, mover, excluir, pesquisar | sim | sim |
+| Compactar e extrair | 7-Zip | 7-Zip |
+| Arrastar para outro aplicativo | sim | sim |
+| Cópia de arquivos grandes sem o cache do sistema | a partir de 1 GiB | — |
+| Clonagem de blocos | não | Btrfs, XFS, bcachefs |
+| Montar unidades | automático | sim, inclusive LUKS |
+| Conectar a servidor | SMB | SMB, SFTP, NFS, FTP e WebDAV |
+| Compartilhar pasta pelo Samba | não | sim |
+| Índice local de pesquisa | não | sim |
 
 No Linux, alguns recursos usam programas opcionais: `udisks2` para montar unidades, `avahi` e `smbclient` para a rede, `samba` para compartilhar, `7zip` para compactar e `poppler` para pesquisar em PDF. A [lista completa](docs/MANUAL.pt-BR.md#1-instalar-e-abrir) está no manual.
 
-### GT Files no macOS
+### macOS e X11
+
+A versão 2 não tem pacote para macOS e não abre em sessões X11. No macOS, use o [GT Files 0.0.17](https://github.com/germanohs/gtfiles/releases/tag/v0.0.17). No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20), que também tem o backup no Google Drive.
 
 ![GT Files 0.0.15 no macOS, com a pasta de ícones selecionada e o painel de detalhes aberto](docs/images/09_macos.png)
 
@@ -260,7 +251,7 @@ A versão 0.0.15 passou em [105 testes por arquitetura](https://github.com/germa
 
 Para macOS, use a tag `v0.0.17` e siga as [instruções de compilação universal](docs/macOS.md#compilar-no-mac).
 
-No Linux, instale Rust estável, Clang, LLD e as bibliotecas de desenvolvimento OpenGL. Os comandos abaixo preservam o número da versão.
+No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
 ```bash
 git clone --branch v0.0.20 https://github.com/germanohs/gtfiles.git

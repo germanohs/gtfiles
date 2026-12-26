@@ -1,52 +1,49 @@
-//! Arrastar e soltar interno, como no Windows Explorer: arrasta os itens selecionados da lista
-//! para uma pasta (na lista, na árvore/locais laterais ou na barra de caminho). Move quando a
-//! origem e o destino estão no mesmo sistema de arquivos e copia quando não estão; Ctrl força
-//! copiar e Shift força mover. A operação em si é a mesma de colar (`GtApp::transfer`).
-use eframe::egui::{self, Align2, Pos2, Rect, Stroke, StrokeKind, Vec2};
+//! Arrastar e soltar, como no Windows Explorer: arrasta os itens selecionados da lista para uma
+//! pasta (na lista, na árvore/locais laterais ou na barra de caminho) ou para outro programa. Move
+//! quando a origem e o destino estão no mesmo sistema de arquivos e copia quando não estão; Ctrl
+//! força copiar e Shift força mover. A operação em si é a mesma de colar (`GtApp::transfer`).
+//!
+//! O arrasto é o do sistema desde o começo, também dentro da janela. O arrasto interno do Rune não
+//! serve: no Wayland ele oferece um formato só dele, e nenhum outro programa aceita os arquivos.
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::app::{GtApp, ToastKind, Transfer};
-use super::pages::Page;
-use crate::fluent;
+use kit_rune::prelude::*;
+use kit_rune::rune::{
+    DragItem, DragOperation, DragOperations, DragOutcome, DropDescription, DropFeedback, Mods,
+    PointerEvent, WakeKey,
+};
+
+use super::app::{GtApp, Transfer};
+use crate::core::models::folder_display_name;
 use crate::platform::fs_ops::same_filesystem;
 
-/// Distância da etiqueta flutuante até o cursor.
-const LABEL_OFFSET: Vec2 = Vec2::new(fluent::SP_L, fluent::SP_XL);
+/// Faixa junto às bordas da lista que rola a lista durante um arrasto, em pontos.
+const SCROLL_EDGE: f32 = 32.0;
+/// De quanto em quanto tempo a lista anda com o ponteiro parado na borda.
+const SCROLL_TICK: Duration = Duration::from_millis(16);
 
-/// Arrasto de itens em andamento.
+/// Arrasto de itens que começou aqui.
 pub struct ItemDrag {
     paths: Vec<PathBuf>,
-    /// Destino válido sob o cursor neste frame (registrado por `drop_target`).
-    hover: Option<PathBuf>,
-    /// O cursor está sobre uma pasta que não pode receber os itens.
-    blocked: bool,
-    /// Último destino consultado e se ele fica no mesmo sistema de arquivos da origem.
-    same_fs: Option<(PathBuf, bool)>,
+    /// Pasta sob o ponteiro.
+    target: Option<Target>,
 }
 
-impl ItemDrag {
-    /// A pasta pode receber os itens? Não, se for um deles ou estiver dentro de um deles, nem
-    /// se todos já estiverem nela.
-    fn accepts(&self, target: &Path) -> bool {
-        !self.paths.iter().any(|p| target.starts_with(p))
-            && !self.paths.iter().all(|p| p.parent() == Some(target))
-    }
+struct Target {
+    folder: Arc<Path>,
+    /// Ela fica no mesmo sistema de arquivos da origem.
+    same_fs: bool,
+    /// O que acontece se soltar ali.
+    kind: Transfer,
+}
 
-    fn default_kind(&mut self, target: &Path) -> Transfer {
-        let same = match &self.same_fs {
-            Some((t, same)) if t == target => *same,
-            _ => {
-                let same = self
-                    .paths
-                    .first()
-                    .is_none_or(|src| same_filesystem(src, target));
-                self.same_fs = Some((target.to_path_buf(), same));
-                same
-            }
-        };
-        if same { Transfer::Move } else { Transfer::Copy }
-    }
+/// A pasta pode receber os itens? Não, se for um deles ou estiver dentro de um deles, nem se todos
+/// já estiverem nela.
+fn accepts(paths: &[PathBuf], target: &Path) -> bool {
+    !paths.iter().any(|p| target.starts_with(p))
+        && !paths.iter().all(|p| p.parent() == Some(target))
 }
 
 fn display_name(path: &Path) -> String {
@@ -57,256 +54,285 @@ fn display_name(path: &Path) -> String {
 }
 
 impl GtApp {
-    pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect()
-        });
-        if !dropped.is_empty() {
-            if self.page == Page::Drive {
-                // Um arquivo de conexão nunca deve entrar na seleção de backup
-                // quando o usuário o solta sobre o assistente do Google.
-                if self.drive.busy() {
-                    self.toast(
-                        t!(
-                            "Aguarde a operação e solte os arquivos novamente.",
-                            "Wait for the operation to finish and drop the files again."
-                        ),
-                        ToastKind::Info,
-                    );
-                } else {
-                    self.drive.drop_files(dropped);
-                }
-            } else {
-                let target = &self.ctrl.state.active_tab().current_path;
-                if !dropped.iter().all(|p| p.parent() == Some(target.as_path())) {
-                    self.import_paths(dropped, target.clone(), false);
-                }
+    /// O pedaço da linha `at` que arrasta o item. Se ele faz parte da seleção, vai a seleção
+    /// inteira; se não faz, a seleção passa a ser só ele.
+    pub(super) fn drag_handle(&self, handle: El, at: usize) -> El {
+        let handle = handle.on_background_press(move |s: &mut GtApp, tx: &mut Tx| {
+            if s.list_blocked() {
+                return;
             }
-        }
-        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
-            self.paint_drop_hint(ctx);
+            let mods = tx.mods();
+            tx.focus("list", false);
+            s.click_row(at, tx.press_clicks(), mods.shift, mods.cmd);
+        });
+        self.drag_source(
+            handle,
+            move |s| s.paths_dragged_from(at),
+            move |s| {
+                if let Some(idx) = s.ctrl.state.visible.get(at)
+                    && !s.selected.contains(idx)
+                {
+                    s.select_row(at, false, false);
+                }
+            },
+        )
+    }
+
+    /// Faz `el` arrastar os caminhos de `paths`. `started` roda quando o arrasto começa.
+    pub(super) fn drag_source(
+        &self,
+        el: El,
+        paths: impl Fn(&GtApp) -> Vec<PathBuf> + 'static,
+        started: impl Fn(&mut GtApp) + 'static,
+    ) -> El {
+        let paths = std::rc::Rc::new(paths);
+        let dragged = std::rc::Rc::clone(&paths);
+        el.drag_out(move |s: &GtApp| {
+            let paths = paths(s);
+            (!paths.is_empty()).then(|| {
+                let item = paths.iter().fold(DragItem::new(), DragItem::file);
+                item.allow_move()
+                    .within_app()
+                    .opaque(s.ui.kit().c.surface_raised)
+            })
+        })
+        .on_drag_start(move |s: &mut GtApp, _| {
+            s.rename = None;
+            s.band = None;
+            s.drag = Some(ItemDrag {
+                paths: dragged(s),
+                target: None,
+            });
+            started(s);
+        })
+        .on_drag_end(|s: &mut GtApp, outcome: DragOutcome, _| {
+            // Sem `drag`, os itens foram soltos aqui, e a operação já cuida da lista.
+            let elsewhere = s.drag.take().is_some();
+            if elsewhere && matches!(outcome, DragOutcome::Copied | DragOutcome::Moved) {
+                s.watch_folder();
+                s.reload_keep_selection();
+            }
+        })
+    }
+
+    fn paths_dragged_from(&self, at: usize) -> Vec<PathBuf> {
+        let st = &self.ctrl.state;
+        match st.visible.get(at) {
+            Some(_) if st.is_loading => Vec::new(),
+            Some(idx) if self.selected.contains(idx) => self.selected_paths(),
+            Some(&idx) => vec![st.all_items[idx].full_path.clone()],
+            None => Vec::new(),
         }
     }
 
-    /// Aviso sobre a janela enquanto arquivos de outro programa estão sendo arrastados.
-    fn paint_drop_hint(&self, ctx: &egui::Context) {
-        let drive = self.page == Page::Drive;
-        let text = if drive && self.drive.busy() {
-            t!(
-                "Aguarde a operação terminar",
-                "Wait for the operation to finish"
-            )
-            .to_string()
-        } else if drive && self.drive.configuring() {
-            t!(
-                "Solte o JSON para conectar ao Google",
-                "Drop the JSON file to connect to Google"
-            )
-            .to_string()
-        } else if drive {
-            t!("Solte para adicionar ao backup", "Drop to add to backup").to_string()
+    /// Faz de `zone` a área de uma pasta que recebe os itens arrastados, com destaque enquanto o
+    /// ponteiro está sobre ela. O que vem de outro programa passa direto e entra na pasta atual.
+    pub(super) fn drop_zone(&self, zone: El, k: &Kit, folder: &Path) -> El {
+        let over = self
+            .drop_target()
+            .is_some_and(|target| *target.folder == *folder);
+        let zone = if over {
+            zone.fill(k.c.hover).border(1.0, k.c.bg_accent)
         } else {
-            tf!(
-                "Solte para copiar para {}",
-                "Drop to copy to {}",
-                crate::core::models::folder_display_name(
-                    &self.ctrl.state.active_tab().current_path
-                )
-            )
+            zone
         };
-        let p = fluent::pal();
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::unique("gt-drop"),
-        ));
-        let r = ctx.content_rect().shrink(10.0);
-        painter.rect(
-            r,
-            fluent::cr(fluent::RADIUS_OVERLAY),
-            fluent::fade(fluent::accent().fill, 0.10),
-            Stroke::new(2.0, fluent::accent().fill),
-            StrokeKind::Inside,
-        );
-        painter.text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            text,
-            egui::FontId::proportional(20.0),
-            p.text,
-        );
+        let folder: Arc<Path> = folder.into();
+        let (wanted, offered) = (Arc::clone(&folder), Arc::clone(&folder));
+        let (left, moved) = (Arc::clone(&folder), Arc::clone(&folder));
+        zone.accepts_drag(move |s: &GtApp, paths| s.drag.is_some() && accepts(paths, &wanted))
+            .drop_feedback(move |s: &GtApp, info| {
+                let known = s.drop_target().filter(|t| t.folder == offered);
+                let kind = drop_kind(info.mods(), known.is_none_or(|t| t.same_fs));
+                let name = display_name(&offered);
+                let (operation, description) = match kind {
+                    Transfer::Move => (DragOperation::Move, DropDescription::move_to(name)),
+                    Transfer::Copy => (DragOperation::Copy, DropDescription::copy_to(name)),
+                };
+                // Aceitar as duas deixa o Wayland trocar uma pela outra com Ctrl e Shift.
+                DropFeedback::from(operation)
+                    .accepts(DragOperations::COPY | DragOperations::MOVE)
+                    .description(description)
+            })
+            .on_drop_hover(move |s: &mut GtApp, over, _| {
+                // Ao passar direto de uma pasta para outra, a saída pode chegar depois da entrada.
+                if !over && s.drop_target().is_some_and(|t| t.folder == left) {
+                    s.set_drop_target(None);
+                }
+            })
+            .on_drop_move(move |s: &mut GtApp, _, tx| s.hover_drop(&moved, tx))
+            .on_drop_files(move |s: &mut GtApp, files, tx| {
+                let same_fs = s.drop_target().is_none_or(|t| t.same_fs);
+                let kind = chosen_kind(tx, same_fs);
+                s.drag = None;
+                s.nav_focus = None;
+                s.transfer(files.to_vec(), folder.to_path_buf(), kind, false);
+            })
     }
 
-    /// Começa a arrastar a linha `row` da lista. Se ela faz parte da seleção, vai a seleção
-    /// inteira; se não faz, a seleção passa a ser só ela.
-    pub fn begin_item_drag(&mut self, row: usize) {
-        let Some(&idx) = self.ctrl.state.visible.get(row) else {
-            return;
-        };
-        if !self.selected.contains(&idx) {
-            self.select_row(row, false, false);
+    fn drop_target(&self) -> Option<&Target> {
+        self.drag.as_ref()?.target.as_ref()
+    }
+
+    fn set_drop_target(&mut self, target: Option<Target>) {
+        if let Some(drag) = &mut self.drag {
+            drag.target = target;
         }
-        self.begin_path_drag(self.selected_paths());
     }
 
-    pub fn begin_path_drag(&mut self, paths: Vec<PathBuf>) {
-        if paths.is_empty() {
-            return;
-        }
-        self.rename = None;
-        self.band = None;
-        self.drag = Some(ItemDrag {
-            paths,
-            hover: None,
-            blocked: false,
-            same_fs: None,
-        });
+    fn hover_drop(&mut self, folder: &Arc<Path>, tx: &Tx) {
+        let known = self
+            .drop_target()
+            .filter(|t| t.folder == *folder)
+            .map(|t| t.same_fs);
+        let source = self.drag.as_ref().and_then(|drag| drag.paths.first());
+        // Consulta o disco só ao entrar na pasta.
+        let same_fs =
+            known.unwrap_or_else(|| source.is_none_or(|source| same_filesystem(source, folder)));
+        self.set_drop_target(Some(Target {
+            folder: Arc::clone(folder),
+            same_fs,
+            kind: chosen_kind(tx, same_fs),
+        }));
     }
 
-    pub fn item_drag_active(&self) -> bool {
-        self.drag.is_some()
+    /// Durante um arrasto, o que vai acontecer se soltar agora. Aparece na barra de status.
+    pub(super) fn drag_message(&self) -> Option<String> {
+        let drag = self.drag.as_ref()?;
+        let target = drag.target.as_ref();
+        Some(drag_label(
+            &drag.paths,
+            target.map(|t| (t.kind, &*t.folder)),
+        ))
     }
 
-    pub fn cancel_item_drag(&mut self) -> bool {
-        self.drag.take().is_some()
+    /// Recebe na pasta atual os arquivos de outro programa, em qualquer página, dizendo onde eles vão
+    /// cair. Os itens daqui só entram em pastas.
+    pub(super) fn current_folder_zone(&self, page: El, k: &Kit) -> El {
+        page.children(self.drop_hint.then(|| self.drop_hint_box(k)))
+            .accepts_drag(|s: &GtApp, _| s.drag.is_none())
+            .on_drop_hover(|s: &mut GtApp, over, _| s.drop_hint = over)
+            .on_drop_files(|s: &mut GtApp, files, _| {
+                let target = s.ctrl.state.active_tab().current_path.clone();
+                if !files.iter().all(|p| p.parent() == Some(target.as_path())) {
+                    s.import_paths(files.to_vec(), target, false);
+                }
+            })
     }
 
-    /// Declara `rect` como a área de uma pasta que pode receber os itens arrastados. Chame em
-    /// todo frame, para cada pasta desenhada. Devolve `true` (e pinta o destaque) quando o
-    /// cursor está sobre ela e o destino é válido.
-    pub(super) fn drop_target(
-        drag: &mut Option<ItemDrag>,
-        ui: &egui::Ui,
-        rect: Rect,
-        path: &Path,
-    ) -> bool {
-        let Some(drag) = drag.as_mut() else {
-            return false;
-        };
-        let Some(pos) = ui.ctx().pointer_latest_pos() else {
-            return false;
-        };
-        if !rect.contains(pos) || !ui.clip_rect().contains(pos) {
-            return false;
-        }
-        if !drag.accepts(path) {
-            drag.blocked = true;
-            return false;
-        }
-        drag.hover = Some(path.to_path_buf());
-        ui.painter().rect(
-            rect,
-            fluent::cr(fluent::RADIUS_CONTROL),
-            fluent::pal().subtle,
-            Stroke::new(1.0, fluent::accent().fill),
-            StrokeKind::Inside,
-        );
-        true
-    }
-
-    /// Fim do frame: cursor e etiqueta do arrasto e, ao soltar o botão, a cópia ou movimentação.
-    pub fn finish_item_drag(&mut self, ctx: &egui::Context) {
-        #[cfg(target_os = "linux")]
-        self.native_drag.pump(ctx);
-        self.watch_drag_out(ctx);
-        let Some(drag) = self.drag.as_mut() else {
-            return;
-        };
-        let (down, mods, pos) = ctx.input(|i| {
-            (
-                i.pointer.primary_down(),
-                i.modifiers,
-                i.pointer.latest_pos(),
-            )
-        });
-        let hover = drag.hover.take();
-        let blocked = std::mem::take(&mut drag.blocked);
-        let kind = hover.as_deref().map(|target| {
-            if mods.command || (cfg!(target_os = "macos") && mods.alt) {
-                Transfer::Copy
-            } else if mods.shift {
-                Transfer::Move
-            } else {
-                drag.default_kind(target)
-            }
-        });
-        // Saiu da janela com o botão apertado: onde o sistema sabe continuar o arrasto até outro
-        // programa, ele assume e o arrasto interno acaba aqui.
-        if down && pos.is_none_or(|p| !ctx.content_rect().contains(p)) {
-            #[cfg(windows)]
-            let started = super::desktop::drag_out_of_window(&drag.paths);
-            #[cfg(target_os = "linux")]
-            let started = self.native_drag.start(&drag.paths, ctx);
-            #[cfg(not(any(windows, target_os = "linux")))]
-            let started = false;
-            self.drag = None;
-            if started {
-                self.dragged_out = true;
-            } else {
-                self.toast(
-                    tf!(
-                        "Arraste indisponível. Use {} e {}.",
-                        "Drag unavailable. Use {} and {}.",
-                        shortcut!("C"),
-                        shortcut!("V")
+    fn drop_hint_box(&self, k: &Kit) -> El {
+        let folder = folder_display_name(&self.ctrl.state.active_tab().current_path);
+        let message = text(tf!(
+            "Solte para copiar para {folder}",
+            "Drop to copy to {folder}"
+        ))
+        .font(kit_rune::theme::HEADING)
+        .truncate();
+        el().key("drop-hint")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .padding(8.0)
+            .child(
+                col()
+                    .w_full()
+                    .h_full()
+                    .center()
+                    .padding(16.0)
+                    .radius(8.0)
+                    .fill(k.c.bg_accent.alpha(0.1))
+                    .border(2.0, k.c.bg_accent)
+                    .child(
+                        row()
+                            .max_w_full()
+                            .padding(16.0)
+                            .radius(8.0)
+                            .fill(k.c.surface_raised)
+                            .border(1.0, k.c.border_base)
+                            .child(message),
                     ),
-                    ToastKind::Warning,
-                );
-            }
-            return;
-        }
-        if !down {
-            let paths = self.drag.take().map(|d| d.paths).unwrap_or_default();
-            if let (Some(target), Some(kind)) = (hover, kind) {
-                self.nav_focus = None;
-                self.transfer(paths, target, kind, false);
-            }
-            return;
-        }
-
-        ctx.set_cursor_icon(match kind {
-            Some(Transfer::Copy) => egui::CursorIcon::Copy,
-            Some(Transfer::Move) => egui::CursorIcon::Move,
-            None if blocked => egui::CursorIcon::NoDrop,
-            None => egui::CursorIcon::Grabbing,
-        });
-        let Some(pos) = pos else { return };
-        let destination = kind.zip(hover.as_deref());
-        paint_drag_label(ctx, pos, drag_label(&drag.paths, destination));
+            )
     }
 
-    /// Relê a pasta depois de um arrasto entregue ao sistema.
-    fn watch_drag_out(&mut self, ctx: &egui::Context) {
-        // O arrasto entregue ao sistema terminou (o botão foi solto): o outro programa pode ter
-        // movido os itens, então a lista é lida de novo.
-        let folder_time = |app: &Self| {
-            std::fs::metadata(&app.ctrl.state.active_tab().current_path)
-                .and_then(|m| m.modified())
-                .ok()
-        };
-        if self.dragged_out && !ctx.input(|i| i.pointer.primary_down()) {
-            self.dragged_out = false;
-            self.reload_keep_selection();
-            self.drag_out_watch =
-                Some((Instant::now() + Duration::from_secs(10), folder_time(self)));
-        }
-        // O Explorador, por exemplo, move os itens em segundo plano depois de recebê-los: a pasta
-        // é lida de novo quando a data dela muda, por alguns segundos.
-        if let Some((until, seen)) = self.drag_out_watch {
-            let now = folder_time(self);
-            if now != seen {
-                self.reload_keep_selection();
+    /// Faz a lista andar enquanto um arrasto está junto à borda de cima ou de baixo.
+    pub(super) fn scrolls_while_dragging(&self, list: El) -> El {
+        list.on_drop_move_within(|s: &mut GtApp, at: PointerEvent, _| {
+            s.scroll_at_edge(at.y, SCROLL_EDGE);
+        })
+        .on_drop_hover_within(|s: &mut GtApp, over, _| {
+            if !over {
+                s.list.drag_scroll = 0.0;
             }
-            self.drag_out_watch = (Instant::now() < until).then_some((until, now));
-            ctx.request_repaint_after(Duration::from_millis(250));
+        })
+    }
+
+    /// Quanto a lista anda por vez com o ponteiro na altura `y` dela: nada, fora da faixa de `edge`
+    /// pontos junto às bordas.
+    pub(super) fn scroll_at_edge(&mut self, y: f32, edge: f32) {
+        let past = y - self.list.height + edge;
+        self.list.drag_scroll = if y < edge {
+            (y - edge) / 4.0
+        } else {
+            past.max(0.0) / 4.0
+        };
+    }
+
+    pub(super) fn scroll_dragged_list(&mut self, tx: &mut Tx) {
+        let rows = self.ctrl.state.visible.len() as f32 * self.row_height();
+        let end = (rows - self.list.height).max(0.0);
+        let to = (self.list.offset + self.list.drag_scroll).clamp(0.0, end);
+        if to != self.list.offset {
+            tx.scroll_to_instant("list-scroll", 0.0, to);
+            tx.wake_after_key(WakeKey::new(5), SCROLL_TICK);
         }
+    }
+
+    fn folder_time(&self) -> Option<std::time::SystemTime> {
+        std::fs::metadata(&self.ctrl.state.active_tab().current_path)
+            .and_then(|m| m.modified())
+            .ok()
+    }
+
+    fn watch_folder(&mut self) {
+        self.drag_out_watch = Some((Instant::now() + Duration::from_secs(10), self.folder_time()));
+    }
+
+    /// Relê a pasta quando a data dela muda, por alguns segundos depois de um arrasto entregue a
+    /// outro programa: o Explorador, por exemplo, move os itens em segundo plano.
+    pub(super) fn watch_drag_out(&mut self, tx: &mut Tx) -> bool {
+        let Some((until, seen)) = self.drag_out_watch else {
+            return false;
+        };
+        let now = self.folder_time();
+        self.drag_out_watch = (Instant::now() < until).then_some((until, now));
+        if self.drag_out_watch.is_some() {
+            tx.wake_after_key(WakeKey::new(2), Duration::from_millis(250));
+        }
+        if now != seen {
+            self.reload_keep_selection();
+        }
+        now != seen
     }
 }
 
-/// Texto da etiqueta: o que está sendo arrastado e, sobre um destino, o que vai acontecer.
+/// Ctrl copia, Shift move; sem eles, move dentro do mesmo sistema de arquivos.
+fn drop_kind(mods: Mods, same_fs: bool) -> Transfer {
+    if !mods.cmd && (mods.shift || same_fs) {
+        Transfer::Move
+    } else {
+        Transfer::Copy
+    }
+}
+
+/// A ação combinada com o sistema, que no Wayland é quem vê as teclas durante o arrasto.
+fn chosen_kind(tx: &Tx, same_fs: bool) -> Transfer {
+    match tx.drop_operation() {
+        Some(DragOperation::Move) => Transfer::Move,
+        Some(DragOperation::Copy) => Transfer::Copy,
+        _ => drop_kind(tx.drag_mods(), same_fs),
+    }
+}
+
+/// Texto do arrasto: o que está sendo arrastado e, sobre um destino, o que vai acontecer.
 fn drag_label(paths: &[PathBuf], destination: Option<(Transfer, &Path)>) -> String {
     let count = paths.len();
     let subject = if count == 1 {
@@ -332,59 +358,27 @@ fn drag_label(paths: &[PathBuf], destination: Option<(Transfer, &Path)>) -> Stri
     }
 }
 
-fn paint_drag_label(ctx: &egui::Context, pos: Pos2, text: String) {
-    let p = fluent::pal();
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Tooltip,
-        egui::Id::unique("gt-item-drag"),
-    ));
-    let galley = painter.layout_no_wrap(text, fluent::font(fluent::BODY), p.text);
-    let pad = Vec2::new(fluent::SP_S, fluent::SP_XS);
-    let mut rect = Rect::from_min_size(pos + LABEL_OFFSET, galley.size() + 2.0 * pad);
-    // Mantém a etiqueta dentro da janela.
-    let screen = ctx.content_rect();
-    rect = rect.translate(Vec2::new(
-        (screen.right() - rect.right()).min(0.0),
-        (screen.bottom() - rect.bottom()).min(0.0),
-    ));
-    painter.rect(
-        rect,
-        fluent::cr(fluent::RADIUS_CONTROL),
-        p.bg_flyout,
-        Stroke::new(1.0, p.stroke_flyout),
-        StrokeKind::Inside,
-    );
-    painter.galley(rect.min + pad, galley, p.text);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn drag(paths: &[&str]) -> ItemDrag {
-        ItemDrag {
-            paths: paths.iter().map(PathBuf::from).collect(),
-            hover: None,
-            blocked: false,
-            same_fs: None,
-        }
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
     }
 
     #[test]
     fn recusa_o_proprio_item_e_descendentes() {
-        let d = drag(&["/a/pasta", "/a/arquivo.txt"]);
-        assert!(!d.accepts(Path::new("/a/pasta")));
-        assert!(!d.accepts(Path::new("/a/pasta/sub/outra")));
-        assert!(d.accepts(Path::new("/a/pasta2")));
-        assert!(d.accepts(Path::new("/b")));
+        let d = paths(&["/a/pasta", "/a/arquivo.txt"]);
+        assert!(!accepts(&d, Path::new("/a/pasta")));
+        assert!(!accepts(&d, Path::new("/a/pasta/sub/outra")));
+        assert!(accepts(&d, Path::new("/a/pasta2")));
+        assert!(accepts(&d, Path::new("/b")));
     }
 
     #[test]
     fn recusa_a_pasta_onde_os_itens_ja_estao() {
-        let d = drag(&["/a/x", "/a/y"]);
-        assert!(!d.accepts(Path::new("/a")));
+        assert!(!accepts(&paths(&["/a/x", "/a/y"]), Path::new("/a")));
         // Itens de pastas diferentes (resultado de pesquisa): a pasta de um deles ainda serve.
-        let d = drag(&["/a/x", "/b/y"]);
-        assert!(d.accepts(Path::new("/a")));
+        assert!(accepts(&paths(&["/a/x", "/b/y"]), Path::new("/a")));
     }
 }
