@@ -4,38 +4,44 @@
 
 <p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.1](https://github.com/germanohs/gtfiles/releases/tag/v2.0.1) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 2.0.0 (pre-release)** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz)
+**Download GT Files 2.0.1** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-linux-x86_64.tar.gz)
 
-**New in 2.0.0** · A new interface with columns you can move and resize. [See changes](#what-changed-in-200)
+**New in 2.0.1** · Duplicate files and folders with a right-click or limit parallel copies with the Maquina DEV preset. [See changes](#what-changed-in-201)
 
-![GT Files 2.0.0 with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
+![GT Files with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-200) · [What changed](#what-changed-in-200) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
+**On this page** · [Download](#download-201) · [What changed](#what-changed-in-201) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 2.0.0
+## Download 2.0.1
 
-Version 2.0.0 is a pre-release. The latest stable version is [0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20).
+To verify the download, put `SHA256SUMS` next to the archive and run `sha256sum --check --ignore-missing SHA256SUMS`. Then extract the package into a new folder.
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.1) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-source.zip)
 
 The Linux package includes English and Portuguese manuals.
 
-## What changed in 2.0.0
+## What changed in 2.0.1
+
+- **Duplicate** creates a copy beside each original in Explorer, the folder tree and search results. It leaves your clipboard intact. Use `Ctrl+Z` in Explorer to undo the batch.
+- **[Maquina DEV](docs/MANUAL.md#maquina-dev)** limits concurrent copy and delete operations to leave resources available for builds.
+- **Lists and search.** GT Files draws the first frame of large lists faster, responds sooner to the mouse wheel and sorts search results more efficiently. [Development benchmarks in Portuguese](docs/benchmark/estudos/usabilidade-desempenho-2026-12-26.md)
+- **Platform.** Version 2.0.1 runs exclusively on Linux with Wayland. For X11, see the [earlier version](#x11).
+
+### Upgrading from 0.0.20
 
 - **New interface.** The windows, menus and dialogs were rebuilt with [Rune](https://github.com/anomalyco/rune). Settings still has the light and dark themes, the accent color and the language, and your preferences file keeps working.
 - **Columns.** Drag a heading to move its column and a divider to change its width, in the file list and in the search results. From the keyboard, press `Tab` to reach the headings, use the arrows to choose one, `Enter` to sort and `Shift+F10` for the other options.
 - **Sorting.** The first click puts the largest files, the most recent dates or the names from A to Z first.
 - **Search results.** The location starts at the searched folder, and files with the same name keep the same order.
-- **Platform.** This revision runs exclusively on Linux with Wayland. For X11, see the [earlier version](#x11).
-- **CPU and memory.** When opening a folder with 100,000 files on Linux, GT Files used 600 ms of CPU time in the first three seconds, up from 350 ms in 0.0.20. Resident memory rose from 185 to 253 MiB. [Test details](docs/benchmark/README.md#startup-on-wayland)
+- **CPU and memory.** When opening a folder with 100,000 files on Linux, GT Files 2.0.0 used 600 ms of CPU time in the first three seconds, up from 350 ms in 0.0.20. Resident memory rose from 185 to 253 MiB. [Test details](docs/benchmark/README.md#startup-on-wayland)
 
 ## Performance
 
@@ -104,7 +110,7 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 ### Create, rename, delete and undo
 
 - **New folder** (`Ctrl+Shift+N`) and **new empty file**.
-- **Duplicate** in the right-click menu copies each file or folder next to the original. GT Files picks an unused name and leaves the clipboard intact. Available in the development build.
+- **Duplicate** in the right-click menu copies each file or folder next to the original. GT Files picks an unused name and leaves the clipboard intact.
 - **Rename** with `F2`.
 - **Delete** with `Delete`. Deleting is permanent, with no recycle bin, and always asks for confirmation.
 - **Undo** with `Ctrl+Z`: rename, create, move and copy. Deletions cannot be undone.
@@ -131,8 +137,6 @@ The [benchmarks page](docs/benchmark/README.md) also has search times, the effec
 - **Several operations at once**, each with its own cancel button.
 - **Issue list** with the files that could not be copied or deleted.
 - **Adjustable threads** from 1 to 64 for scanning and processing. Choose Default, HD/USB, [Maquina DEV](docs/MANUAL.md#maquina-dev) or NVMe max.
-
-The **Maquina DEV** preset is available in the development source tree. The published 2.0.0 package still contains the three earlier presets.
 
 ![Performance settings with the thread profiles](docs/images/08_desempenho_threads.png)
 
@@ -211,7 +215,7 @@ On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/
 
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-To build this revision, open a terminal in the extracted source directory. The `v2.0.0` tag linked above refers to the original distribution.
+Open a terminal in the root of the extracted [2.0.1 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-source.zip).
 
 ```bash
 cargo test --locked

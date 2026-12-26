@@ -4,38 +4,44 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Linux</strong></p>
 
-[English](README.md) · **Português** · [v2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v2.0.1](https://github.com/germanohs/gtfiles/releases/tag/v2.0.1) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Linux (Wayland)**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 2.0.0 (pré-lançamento)** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz)
+**Baixar GT Files 2.0.1** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-linux-x86_64.tar.gz)
 
-**Novidades da 2.0.0** · Interface nova, com colunas que mudam de lugar e de largura. [Ver mudanças](#novidades-da-200)
+**Novidades da 2.0.1** · Duplique arquivos e pastas pelo botão direito ou limite as cópias em paralelo com o perfil Maquina DEV. [Ver mudanças](#novidades-da-201)
 
-![GT Files 2.0.0 em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
+![GT Files em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-200) · [Novidades](#novidades-da-200) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-201) · [Novidades](#novidades-da-201) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 2.0.0
+## Baixar 2.0.1
 
-A versão 2.0.0 é um pré-lançamento. A versão estável mais recente é a [0.0.20](https://github.com/germanohs/gtfiles/releases/tag/v0.0.20).
+Para conferir o download, coloque o arquivo `SHA256SUMS` na mesma pasta do pacote e execute `sha256sum --check --ignore-missing SHA256SUMS`. Em seguida, extraia o pacote em uma pasta nova.
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.0/GTFiles-2.0.0-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.1) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-source.zip)
 
 O pacote Linux inclui os manuais em português e inglês.
 
-## Novidades da 2.0.0
+## Novidades da 2.0.1
+
+- **Duplicar** cria uma cópia ao lado de cada original no Explorador, na árvore de pastas e nos resultados da pesquisa. O comando preserva a área de transferência. Use `Ctrl+Z` no Explorador para desfazer o lote.
+- **[Maquina DEV](docs/MANUAL.pt-BR.md#maquina-dev)** limita as tarefas simultâneas de cópia e exclusão para deixar recursos livres durante compilações.
+- **Listas e pesquisa.** O GT Files exibe o primeiro quadro de listas grandes mais rápido, responde mais cedo à roda do mouse e ordena resultados com menos trabalho. [Medições durante o desenvolvimento](docs/benchmark/estudos/usabilidade-desempenho-2026-12-26.md)
+- **Plataforma.** A versão 2.0.1 é exclusiva para Linux com Wayland. Para X11, consulte a [versão anterior](#x11).
+
+### Para quem vem da 0.0.20
 
 - **Interface nova.** As janelas, os menus e os diálogos foram refeitos com o [Rune](https://github.com/anomalyco/rune). As Configurações continuam com os temas claro e escuro, a cor de destaque e o idioma, e o seu arquivo de preferências continua valendo.
 - **Colunas.** Arraste um título para mudar a coluna de lugar e uma divisória para mudar a largura, na lista de arquivos e nos resultados da pesquisa. Pelo teclado, chegue aos títulos com `Tab`, escolha um com as setas, ordene com `Enter` e veja as outras opções com `Shift+F10`.
 - **Ordenação.** No primeiro clique, a lista mostra os arquivos maiores primeiro, as datas mais recentes primeiro ou os nomes de A a Z.
 - **Resultados da pesquisa.** O local começa na pasta pesquisada, e os arquivos de mesmo nome ficam sempre na mesma ordem.
-- **Plataforma.** Esta revisão é exclusiva para Linux com Wayland. Para X11, consulte a [versão anterior](#x11).
-- **CPU e memória.** Ao abrir uma pasta com 100 mil arquivos no Linux, o GT Files usou 600 ms de CPU nos três primeiros segundos, ante 350 ms na 0.0.20. A memória residente passou de 185 para 253 MiB. [Detalhes do teste](docs/benchmark/README.pt-BR.md#abertura-no-wayland)
+- **CPU e memória.** Ao abrir uma pasta com 100 mil arquivos no Linux, o GT Files 2.0.0 usou 600 ms de CPU nos três primeiros segundos, ante 350 ms na 0.0.20. A memória residente passou de 185 para 253 MiB. [Detalhes do teste](docs/benchmark/README.pt-BR.md#abertura-no-wayland)
 
 ## Desempenho
 
@@ -104,7 +110,7 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 ### Criar, renomear, excluir e desfazer
 
 - **Nova pasta** (`Ctrl+Shift+N`) e **novo arquivo vazio**.
-- **Duplicar** no menu do botão direito cria uma cópia de cada arquivo ou pasta ao lado do original. O GT Files escolhe um nome livre e preserva a área de transferência. Disponível na versão em desenvolvimento.
+- **Duplicar** no menu do botão direito cria uma cópia de cada arquivo ou pasta ao lado do original. O GT Files escolhe um nome livre e preserva a área de transferência.
 - **Renomear** com `F2`.
 - **Excluir** com `Delete`. A exclusão é permanente, sem lixeira, e sempre pede confirmação.
 - **Desfazer** com `Ctrl+Z`: renomear, criar, mover e copiar. Exclusões não podem ser desfeitas.
@@ -131,8 +137,6 @@ A [página de desempenho](docs/benchmark/README.pt-BR.md) traz também os tempos
 - **Várias operações ao mesmo tempo**, cada uma com o próprio botão de cancelar.
 - **Lista de ocorrências** com os arquivos que não puderam ser copiados ou excluídos.
 - **Threads ajustáveis** de 1 a 64 para o inventário e a execução. Escolha Padrão, HD/USB, [Maquina DEV](docs/MANUAL.pt-BR.md#maquina-dev) ou NVMe máximo.
-
-O perfil **Maquina DEV** está no código em desenvolvimento. O pacote publicado da versão 2.0.0 ainda traz os três perfis anteriores.
 
 ![Ajustes de desempenho com os perfis de threads](docs/images/08_desempenho_threads_pt-BR.png)
 
@@ -211,7 +215,7 @@ No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/ta
 
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
-Para compilar esta revisão, abra um terminal na raiz dos fontes extraídos. A tag `v2.0.0` nos links acima corresponde à distribuição original.
+Abra um terminal na raiz do [código-fonte da 2.0.1](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-source.zip) extraído.
 
 ```bash
 cargo test --locked

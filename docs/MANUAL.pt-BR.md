@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 2.0.0** no Linux com Wayland.
+Este manual cobre o **GT Files 2.0.1** no Linux com Wayland.
 
 ## Sumário
 
@@ -26,7 +26,7 @@ Este manual cobre o **GT Files 2.0.0** no Linux com Wayland.
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 2.0.0](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.1](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang e LLD. Na raiz do código-fonte, execute os comandos abaixo.
 
@@ -203,7 +203,7 @@ Em **Perfis prontos**, o botão destacado indica qual perfil corresponde aos qua
 
 ### Maquina DEV
 
-Este perfil está disponível nas compilações de desenvolvimento posteriores ao pacote 2.0.0. Em janelas largas, a barra de status mostra o perfil correspondente aos quatro limites ou **Personalizado**.
+Em janelas largas, a barra de status mostra o perfil correspondente aos quatro limites ou **Personalizado**.
 
 Abra **Configurações → Desempenho → Perfis prontos** e clique em **Maquina DEV**. O GT Files calcula os limites ao clicar. Para a cópia e a exclusão, usa metade das threads lógicas para o inventário e um quarto para a execução, com limites de 8 scanners e 4 workers. Arredonda para uma opção disponível, com o mínimo de 1. Em uma máquina com 8 threads são 4 e 2. Com 16 ou mais, como no Core i9-14900HX, são 8 e 4.
 

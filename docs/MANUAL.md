@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 2.0.0** on Linux with Wayland.
+This manual covers **GT Files 2.0.1** on Linux with Wayland.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -28,7 +28,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [2.0.0 package](https://github.com/germanohs/gtfiles/releases/tag/v2.0.0). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [2.0.1 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.1/GTFiles-2.0.1-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 To build from source on Linux, install stable Rust, Clang and LLD. Run these commands in the source directory.
 
@@ -205,7 +205,7 @@ Under **Presets**, the highlighted button matches the four current limits. If yo
 
 ### Maquina DEV
 
-This preset is available in development builds after the 2.0.0 package. In wide windows, the status bar shows the preset matching all four limits or **Custom**.
+In wide windows, the status bar shows the preset matching all four limits or **Custom**.
 
 Open **Settings → Performance → Presets** and click **Maquina DEV**. GT Files calculates the limits when you click the button. For both copying and deleting, it uses half the logical threads for scanning and a quarter for processing, up to 8 scanners and 4 workers. It rounds to an available value with a minimum of 1. A machine with 8 threads gets 4 scanners and 2 workers. With 16 or more logical threads, as on a Core i9-14900HX, the limits are 8 and 4.
 
