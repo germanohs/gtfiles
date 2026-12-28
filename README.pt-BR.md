@@ -4,33 +4,34 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Linux</strong></p>
 
-[English](README.md) · **Português** · [v2.0.7](https://github.com/germanohs/gtfiles/releases/tag/v2.0.7) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v2.0.8](https://github.com/germanohs/gtfiles/releases/tag/v2.0.8) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Linux (Wayland)**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 2.0.7** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/GTFiles-2.0.7-linux-x86_64.tar.gz)
+**Baixar GT Files 2.0.8** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-linux-x86_64.tar.gz)
 
-**Novidades da 2.0.7** · Correção do aviso de leitura ao fechar Permissões. [Ver mudanças](#novidades-da-207)
+**Novidades da 2.0.8** · Motor de cópia orientado à topologia do disco e acompanhamento de tarefas em tempo real. [Ver mudanças](#novidades-da-208)
 
 ![GT Files em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-207) · [Novidades](#novidades-da-207) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-208) · [Novidades](#novidades-da-208) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 2.0.7
+## Baixar 2.0.8
 
 Para conferir o download, coloque o arquivo `SHA256SUMS` na mesma pasta do pacote e execute `sha256sum --check --ignore-missing SHA256SUMS`. Em seguida, extraia o pacote em uma pasta nova.
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/GTFiles-2.0.7-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.7) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/GTFiles-2.0.7-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.8) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-source.zip)
 
 O pacote Linux inclui os manuais em português e inglês.
 
-## Novidades da 2.0.7
+## Novidades da 2.0.8
 
-- Quando uma pasta volta a abrir, o GT Files retira o aviso de falha de leitura daquele caminho. Assim, o erro antigo não reaparece ao fechar Permissões pelo X ou por Esc. Os avisos de outras pastas e operações permanecem visíveis.
+- **Motor de cópia orientado à topologia.** O GT Files detecta os sistemas de arquivos e discos físicos de origem e destino e separa os itens em pistas de Banda (`>= 16 MiB`), Equilibrados e IOPS (`<= 128 KiB`). Arquivos grandes sem *reflink* usam faixas paralelas ou fluxo de 3×2 MiB; lotes de pequenos usam blocos coerentes por pasta ordenados por `ino` com fronteira `POSIX_FADV_WILLNEED` entre pastas (ou slabs L2 desacoplados no Btrfs); em HDD e USB a fila permanece ordenada para evitar *seeks*.
+- **Acompanhamento de tarefas ao vivo.** O painel atualiza a cada 200 ms com janela deslizante de 1–2 s para a velocidade, preserva o percentual real em tarefas canceladas ou com ocorrências, mantém o cronômetro contínuo com etapa de sincronização ao mover entre discos, mostra a taxa média nos cards concluídos e atualiza a barra de status em tempo real.
 
 ### Para quem vem da 0.0.20
 
@@ -193,7 +194,7 @@ No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/ta
 
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
-Abra um terminal na raiz do [código-fonte da 2.0.7](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/GTFiles-2.0.7-source.zip) extraído.
+Abra um terminal na raiz do [código-fonte da 2.0.8](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-source.zip) extraído.
 
 ```bash
 cargo test --locked
