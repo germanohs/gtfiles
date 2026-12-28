@@ -4,35 +4,35 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Linux</strong></p>
 
-[English](README.md) · **Português** · [v2.0.4](https://github.com/germanohs/gtfiles/releases/tag/v2.0.4) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v2.0.5](https://github.com/germanohs/gtfiles/releases/tag/v2.0.5) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Linux (Wayland)**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 2.0.4** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-linux-x86_64.tar.gz)
+**Baixar GT Files 2.0.5** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/GTFiles-2.0.5-linux-x86_64.tar.gz)
 
-**Novidades da 2.0.4** · Busca por conteúdo sem limite fixo de resultados e texto selecionável em Propriedades. [Ver mudanças](#novidades-da-204)
+**Novidades da 2.0.5** · Edição de permissões do Linux, reorganização de abas e liberação de memória após as buscas. [Ver mudanças](#novidades-da-205)
 
 ![GT Files em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-204) · [Novidades](#novidades-da-204) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-205) · [Novidades](#novidades-da-205) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 2.0.4
+## Baixar 2.0.5
 
 Para conferir o download, coloque o arquivo `SHA256SUMS` na mesma pasta do pacote e execute `sha256sum --check --ignore-missing SHA256SUMS`. Em seguida, extraia o pacote em uma pasta nova.
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/GTFiles-2.0.5-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.4) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.5) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/GTFiles-2.0.5-source.zip)
 
 O pacote Linux inclui os manuais em português e inglês.
 
-## Novidades da 2.0.4
+## Novidades da 2.0.5
 
-- A busca por conteúdo mantém todos os arquivos encontrados. Clique em **Parar** para conservar os resultados obtidos até aquele momento. Buscas amplas podem usar mais memória.
-- O programa libera a memória de listas grandes em segundo plano. As prévias continuam mostrando até 200 linhas por arquivo.
-- Selecione e copie textos em Propriedades e nos detalhes de compartilhamento com **Ctrl+C**.
+- Abra **Permissões…** no menu do botão direito ou em **Propriedades** para editar o acesso de usuário, grupo e outros. Revise as regras de arquivos e pastas separadamente antes de aplicá-las em paralelo. Incluir subpastas é opcional.
+- Reordene as abas arrastando, usando as setas na tela ou pressionando **Ctrl+Shift+PageUp** ou **Ctrl+Shift+PageDown**. A pasta e os resultados de busca da aba ativa são mantidos.
+- O GT Files libera resultados e prévias em desuso ao limpar a busca ou sair da página de pesquisa. Fechar uma aba em segundo plano mantém a pesquisa ativa.
 
 ### Para quem vem da 0.0.20
 
@@ -191,7 +191,7 @@ No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/ta
 
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
-Abra um terminal na raiz do [código-fonte da 2.0.4](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-source.zip) extraído.
+Abra um terminal na raiz do [código-fonte da 2.0.5](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/GTFiles-2.0.5-source.zip) extraído.
 
 ```bash
 cargo test --locked

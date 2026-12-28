@@ -4,35 +4,35 @@
 
 <p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v2.0.4](https://github.com/germanohs/gtfiles/releases/tag/v2.0.4) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.5](https://github.com/germanohs/gtfiles/releases/tag/v2.0.5) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 2.0.4** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-linux-x86_64.tar.gz)
+**Download GT Files 2.0.5** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/GTFiles-2.0.5-linux-x86_64.tar.gz)
 
-**New in 2.0.4** · Content search without a fixed result limit and selectable text in Properties. [See changes](#what-changed-in-204)
+**New in 2.0.5** · Edit Linux permissions, reorder tabs and free memory after searches. [See changes](#what-changed-in-205)
 
 ![GT Files with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-204) · [What changed](#what-changed-in-204) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
+**On this page** · [Download](#download-205) · [What changed](#what-changed-in-205) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 2.0.4
+## Download 2.0.5
 
 To verify the download, put `SHA256SUMS` next to the archive and run `sha256sum --check --ignore-missing SHA256SUMS`. Then extract the package into a new folder.
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/GTFiles-2.0.5-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.4) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.5) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/GTFiles-2.0.5-source.zip)
 
 The Linux package includes English and Portuguese manuals.
 
-## What changed in 2.0.4
+## What changed in 2.0.5
 
-- Content searches now keep all matching files. Use **Stop** to keep the results found so far. Broad searches can use more memory.
-- Large result sets release memory in the background. Previews still show up to 200 lines per file.
-- Select and copy text in Properties and sharing details with **Ctrl+C**.
+- Open **Permissions…** from the context menu or **Properties** to change access for the owner, group and others. Review file and folder rules separately before applying them in parallel. Including subfolders is optional.
+- Reorder tabs by dragging, using the arrow buttons or pressing **Ctrl+Shift+PageUp** or **Ctrl+Shift+PageDown**. The selected folder and its search results stay active.
+- GT Files releases unused results and previews when you clear a search or leave the search page. Closing a background tab keeps the active search running.
 
 ### Upgrading from 0.0.20
 
@@ -191,7 +191,7 @@ On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/
 
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-Open a terminal in the root of the extracted [2.0.4 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-source.zip).
+Open a terminal in the root of the extracted [2.0.5 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.5/GTFiles-2.0.5-source.zip).
 
 ```bash
 cargo test --locked
