@@ -1,6 +1,8 @@
 //! Resultados das threads de trabalho aplicados à interface.
 use std::path::PathBuf;
 
+use kit_rune::prelude::{Notice, Tx};
+
 use super::{GtApp, ToastKind};
 use crate::app::state::OperationKind;
 use crate::core::models::format_integer;
@@ -42,7 +44,7 @@ impl GtApp {
     }
 
     /// Aplica o que chegou das threads de trabalho desde o quadro anterior.
-    pub(super) fn pump_events(&mut self) -> bool {
+    pub(super) fn pump_events(&mut self, tx: &mut Tx) -> bool {
         let pasted = self.modal.is_none() && self.poll_paste();
         let (count, out) = self.ctrl.poll_events();
         self.auto_close_ops_panel();
@@ -63,7 +65,12 @@ impl GtApp {
             None
         };
         if let Some(msg) = out.load_failed {
-            self.on_load_failed(msg, submitted.map(|(_, text)| text));
+            self.on_load_failed(msg, submitted.map(|(_, text)| text), tx);
+        } else if out.directory_loaded && !out.search_finished {
+            // Um erro persistente oculto pelo diálogo não deve reaparecer depois
+            // que a mesma pasta voltou a abrir. A volta à pasta anterior não o resolve.
+            let path = &self.ctrl.state.active_tab().current_path;
+            self.ui.set_notice(&format!("folder:{path:?}"), None, tx);
         }
         if out.hotplug_refreshed {
             self.toast(
@@ -174,23 +181,24 @@ impl GtApp {
 
     /// Pasta sem permissão/removida: avisa e volta para onde estava (não fica "preso" nela).
     /// `submitted`: endereço digitado que levou à falha, devolvido ao campo para correção.
-    fn on_load_failed(&mut self, msg: String, submitted: Option<String>) {
+    fn on_load_failed(&mut self, msg: String, submitted: Option<String>, tx: &mut Tx) {
         let failed = self.ctrl.state.active_tab().current_path.clone();
-        if self.ctrl.state.active_tab().active_search_request.is_none()
-            && self.ctrl.revert_failed_navigation()
-        {
-            self.after_navigation();
-            self.reselect_after_nav(failed.clone());
-            self.toast(
-                format!(
+        if self.ctrl.state.active_tab().active_search_request.is_some() {
+            self.toast(msg, ToastKind::Error);
+        } else {
+            let notice = if self.ctrl.revert_failed_navigation() {
+                self.after_navigation();
+                self.reselect_after_nav(failed.clone());
+                Notice::error(format!(
                     "{} — {}",
                     crate::core::models::folder_display_name(&failed),
                     msg
-                ),
-                ToastKind::Error,
-            );
-        } else {
-            self.toast(msg, ToastKind::Error);
+                ))
+            } else {
+                Notice::error(msg)
+            };
+            self.ui
+                .set_notice(&format!("folder:{failed:?}"), Some(notice), tx);
         }
         if let Some(text) = submitted {
             self.show_address_editor(&text);

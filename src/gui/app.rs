@@ -292,7 +292,7 @@ impl View for GtApp {
 
     /// Roda depois de cada evento, quando uma thread acorda a janela e nos prazos marcados aqui.
     fn poll(&mut self, _clock: f64, tx: &mut Tx) -> bool {
-        let mut changed = self.pump_events();
+        let mut changed = self.pump_events(tx);
         changed |= self.handle_dialog_outcomes();
         changed |= self.poll_status(tx);
         changed |= self.poll_properties(tx);

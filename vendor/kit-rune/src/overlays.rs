@@ -126,6 +126,17 @@ impl Toasts {
             notice.title,
             notice.detail.as_deref().unwrap_or_default()
         );
+        self.show_keyed(key, notice, tx);
+    }
+
+    pub(crate) fn dismiss(&mut self, key: &str, tx: &mut Tx) {
+        if let Some(entry) = self.stack.entries().iter().find(|entry| entry.key == key) {
+            let id = entry.id;
+            self.step(tx, |now| ToastEvent::Dismissed { id: Some(id), now });
+        }
+    }
+
+    pub(crate) fn show_keyed(&mut self, key: String, notice: Notice, tx: &mut Tx) {
         let secs = (notice.kind != Kind::Error).then_some(SECONDS);
         self.step(tx, |now| ToastEvent::Shown {
             key,

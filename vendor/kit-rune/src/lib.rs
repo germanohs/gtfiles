@@ -289,6 +289,15 @@ impl Ui {
     pub fn notify(&mut self, notice: overlays::Notice, tx: &mut Tx) {
         self.toasts.show(notice, tx);
     }
+
+    /// Mostra ou retira o aviso associado a uma condição da aplicação.
+    pub fn set_notice(&mut self, key: &str, notice: Option<overlays::Notice>, tx: &mut Tx) {
+        let key = format!("\0{key}");
+        match notice {
+            Some(notice) => self.toasts.show_keyed(key, notice, tx),
+            None => self.toasts.dismiss(&key, tx),
+        }
+    }
 }
 
 /// A opção gravada com o nome dela em `key`.

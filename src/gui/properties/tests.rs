@@ -611,3 +611,47 @@ fn permissoes_ao_ativar_recursao_respeitam_caixas_restauradas_e_modo_incompleto(
     assert_eq!(mode(&sub), 0o775);
     assert_eq!(mode(&file), 0o705);
 }
+
+#[test]
+fn fechar_permissoes_nao_navega_nem_altera_a_pasta() {
+    let dir = Folder::new("fechar-permissoes");
+    let pasta = dir.0.join("GTProcess");
+    let mut rt = open(&dir.0, (1200.0, 800.0), true);
+    let alerta = |rt: &Runtime<GtApp>| rt.elements().iter().any(|e| e.role == "alert");
+    rt.update(|s, _| assert!(s.navigate(pasta.clone())));
+    settle(&mut rt);
+    assert!(alerta(&rt));
+    let outra = dir.0.join("outra/GTProcess");
+    fs::create_dir_all(&outra).unwrap();
+    rt.update(|s, _| assert!(s.navigate(outra)));
+    settle(&mut rt);
+    assert!(alerta(&rt), "uma pasta homônima não resolve a falha");
+    fs::create_dir(&pasta).unwrap();
+    fs::create_dir(pasta.join("licencas")).unwrap();
+    for nome in ["gt-process", "gt-process.conf", "icone.png"] {
+        fs::write(pasta.join(nome), b"teste").unwrap();
+    }
+    rt.update(|s, _| assert!(s.navigate(pasta.clone())));
+    settle(&mut rt);
+    let versao = rt.state.ctrl.state.load_version;
+    for caminhos in [vec![pasta.join("gt-process")], vec![]] {
+        for esc in [false, true] {
+            rt.update(|s, _| s.open_permissions(caminhos.clone()));
+            wait(&mut rt);
+            if caminhos.is_empty() {
+                rt.click("mode-user-execute");
+            }
+            if esc {
+                press(&mut rt, Key::Escape, Mods::NONE);
+            } else {
+                rt.click("close");
+            }
+            settle(&mut rt);
+            assert!(ids(&rt).is_empty());
+            assert_eq!(rt.state.ctrl.state.active_tab().current_path, pasta);
+            assert_eq!(rt.state.ctrl.state.load_version, versao);
+            assert!(!alerta(&rt), "voltou o erro de leitura já resolvido");
+            assert!(rt.state.ctrl.state.operations.is_empty());
+        }
+    }
+}
