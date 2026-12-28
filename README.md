@@ -4,33 +4,33 @@
 
 <p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v2.0.6](https://github.com/germanohs/gtfiles/releases/tag/v2.0.6) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.7](https://github.com/germanohs/gtfiles/releases/tag/v2.0.7) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 2.0.6** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.6/GTFiles-2.0.6-linux-x86_64.tar.gz)
+**Download GT Files 2.0.7** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/GTFiles-2.0.7-linux-x86_64.tar.gz)
 
-**New in 2.0.6** · Lower memory use after Vulkan startup. [See changes](#what-changed-in-206)
+**New in 2.0.7** · Fixed stale folder errors when closing Permissions. [See changes](#what-changed-in-207)
 
 ![GT Files with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-206) · [What changed](#what-changed-in-206) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
+**On this page** · [Download](#download-207) · [What changed](#what-changed-in-207) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 2.0.6
+## Download 2.0.7
 
 To verify the download, put `SHA256SUMS` next to the archive and run `sha256sum --check --ignore-missing SHA256SUMS`. Then extract the package into a new folder.
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.6/GTFiles-2.0.6-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/GTFiles-2.0.7-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.6/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.6) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.6/GTFiles-2.0.6-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.7) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/GTFiles-2.0.7-source.zip)
 
 The Linux package includes English and Portuguese manuals.
 
-## What changed in 2.0.6
+## What changed in 2.0.7
 
-- Rune returns unused memory pages from C libraries to Linux after shader compilation and at idle. By default the window can still open on the CPU while Vulkan starts.
+- When a folder opens successfully, GT Files clears the previous read error for that path. Closing Permissions with the X button or Escape no longer brings back the resolved error. Unrelated alerts remain available.
 
 ### Upgrading from 0.0.20
 
@@ -193,7 +193,7 @@ On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/
 
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-Open a terminal in the root of the extracted [2.0.6 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.6/GTFiles-2.0.6-source.zip).
+Open a terminal in the root of the extracted [2.0.7 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.7/GTFiles-2.0.7-source.zip).
 
 ```bash
 cargo test --locked
