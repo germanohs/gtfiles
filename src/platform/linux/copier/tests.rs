@@ -92,6 +92,7 @@ fn extent_resets_cursors_and_writes_only_the_requested_bytes() {
             &mut dst,
             start..end,
             true,
+            None,
             &CancelToken::new(),
             &mut |n| {
                 written += n;
@@ -117,13 +118,21 @@ fn extent_stops_on_cancellation_or_a_truncated_source() {
         let token = CancelToken::new();
         let mut written = 0;
         let err = LinuxNativeCopier::new()
-            .copy_extent(&mut src, &mut dst, 0..len + 1, true, &token, &mut |n| {
-                written += n;
-                if cancel {
-                    token.cancel();
-                }
-                Ok(())
-            })
+            .copy_extent(
+                &mut src,
+                &mut dst,
+                0..len + 1,
+                true,
+                None,
+                &token,
+                &mut |n| {
+                    written += n;
+                    if cancel {
+                        token.cancel();
+                    }
+                    Ok(())
+                },
+            )
             .unwrap_err();
         if cancel {
             assert_eq!(err.kind(), io::ErrorKind::Interrupted);
@@ -163,6 +172,7 @@ fn sparse_copy_preserves_offsets_and_counts_holes_once() {
             &mut File::create(&output).unwrap(),
             len,
             true,
+            None,
             &CancelToken::new(),
             &mut |n| {
                 written += n;

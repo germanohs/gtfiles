@@ -231,3 +231,61 @@ fn move_merge_keeps_file_created_during_copy() {
     }
     assert_eq!(fs::read_to_string(&late).unwrap(), "novo");
 }
+
+#[test]
+fn move_copy_then_delete_emits_syncing_keeps_monotonic_elapsed_and_single_completed() {
+    use std::sync::{Arc, Mutex};
+
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("origem/pacote");
+    let dst = tmp.path().join("destino");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(dst.join("pacote")).unwrap();
+    for i in 0..8 {
+        fs::write(src.join(format!("a{i}.bin")), vec![i as u8; 4096]).unwrap();
+    }
+    let seen = Arc::new(Mutex::new(Vec::<OperationProgress>::new()));
+    let seen_c = Arc::clone(&seen);
+    let res = FileOperationService::move_items(
+        std::slice::from_ref(&src),
+        &dst,
+        2,
+        2,
+        CancelToken::new(),
+        1,
+        CopyConflictMode::Replace,
+        Some(move |p: OperationProgress| seen_c.lock().unwrap().push(p)),
+    );
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    let events = seen.lock().unwrap();
+    let completed_count = events
+        .iter()
+        .filter(|p| p.phase == OperationPhase::Completed)
+        .count();
+    assert_eq!(
+        completed_count, 1,
+        "Completed só pode ser emitido no fim real da movimentação"
+    );
+    let syncing_pos = events
+        .iter()
+        .position(|p| p.phase == OperationPhase::Syncing)
+        .expect("Syncing deve aparecer entre a cópia e a remoção das origens");
+    let deleting_pos = events
+        .iter()
+        .position(|p| p.phase == OperationPhase::Deleting)
+        .expect("Deleting deve aparecer após Syncing");
+    let completed_pos = events
+        .iter()
+        .position(|p| p.phase == OperationPhase::Completed)
+        .unwrap();
+    assert!(syncing_pos < deleting_pos && deleting_pos < completed_pos);
+    // O cronômetro não pode reiniciar ao passar para a exclusão das origens.
+    for pair in events.windows(2) {
+        assert!(
+            pair[1].elapsed >= pair[0].elapsed,
+            "elapsed regrediu: {:?} -> {:?}",
+            pair[0].elapsed,
+            pair[1].elapsed
+        );
+    }
+}

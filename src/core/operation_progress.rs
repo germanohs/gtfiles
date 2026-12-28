@@ -1,9 +1,17 @@
 //! Progresso, cancelamento e resultado das operações de arquivo.
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+/// Cadência de publicação visual para o painel de operações: mantém barra, contagem, arquivo
+/// atual e cronômetro vivos mesmo em cópias rápidas em NVMe (200 ms = 5 atualizações/s), enquanto
+/// a janela configurável de 1 s / 2 s suaviza a velocidade (MB/s, arq/s) e o ETA.
+const UI_PROGRESS_TICK: Duration = Duration::from_millis(200);
+/// Intervalo mínimo entre duas amostras registradas na janela deslizante de velocidade.
+const MIN_RATE_SAMPLE_GAP: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OperationPhase {
@@ -11,6 +19,7 @@ pub enum OperationPhase {
     Scanning,
     Preparing,
     Copying,
+    Syncing,
     Deleting,
     ChangingPermissions,
     Completed,
@@ -44,7 +53,10 @@ impl OperationProgress {
     }
 
     pub fn is_indeterminate(&self) -> bool {
-        self.phase == OperationPhase::Scanning
+        matches!(
+            self.phase,
+            OperationPhase::Scanning | OperationPhase::Preparing
+        )
     }
 
     /// O último bloco foi entregue, mas ainda há arquivos a sincronizar ou publicar.
@@ -66,6 +78,9 @@ impl OperationProgress {
             && self.completed_directories == self.total_directories;
         if self.phase == OperationPhase::Completed && all_done && self.errors == 0 {
             return 100.0;
+        }
+        if self.phase == OperationPhase::Syncing {
+            return 99.9;
         }
         let raw = if self.total_bytes > 0 {
             self.progress_bytes() as f64 * 100.0 / self.total_bytes as f64
@@ -97,9 +112,11 @@ struct SamplingState {
     copy_workers: Option<usize>,
     executing: bool,
     execution_at: Instant,
-    sample_at: Instant,
-    sample_bytes: u64,
-    sample_files: u64,
+    execution_start_bytes: u64,
+    execution_start_files: u64,
+    rate_window: Duration,
+    /// Amostras `(instante, io_bytes, completed_files)` na janela deslizante de velocidade.
+    samples: VecDeque<(Instant, u64, u64)>,
 }
 
 /// Lock-free atomic counters avoid cross-thread mutex contention under 32 workers.
@@ -121,9 +138,13 @@ pub struct OperationMetrics {
 
 impl OperationMetrics {
     pub fn new() -> Self {
+        Self::with_started(Instant::now())
+    }
+
+    pub fn with_started(started: Instant) -> Self {
         let now = Instant::now();
         Self {
-            started: now,
+            started,
             files: AtomicU64::new(0),
             directories: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
@@ -140,11 +161,16 @@ impl OperationMetrics {
                 copy_workers: None,
                 executing: false,
                 execution_at: now,
-                sample_at: now,
-                sample_bytes: 0,
-                sample_files: 0,
+                execution_start_bytes: 0,
+                execution_start_files: 0,
+                rate_window: Duration::from_secs(1),
+                samples: VecDeque::with_capacity(16),
             }),
         }
+    }
+
+    pub fn set_rate_window(&self, window: Duration) {
+        self.sampling.lock().unwrap().rate_window = window.max(Duration::from_millis(250));
     }
 
     pub fn found_file(&self, bytes: u64, path: impl AsRef<Path>) {
@@ -237,11 +263,14 @@ impl OperationMetrics {
                 | OperationPhase::ChangingPermissions
         ) {
             let now = Instant::now();
+            let io_bytes = self.io_bytes.load(Ordering::Relaxed);
+            let completed_files = self.completed_files.load(Ordering::Relaxed);
             st.executing = true;
             st.execution_at = now;
-            st.sample_at = now;
-            st.sample_bytes = self.io_bytes.load(Ordering::Relaxed);
-            st.sample_files = self.completed_files.load(Ordering::Relaxed);
+            st.execution_start_bytes = io_bytes;
+            st.execution_start_files = completed_files;
+            st.samples.clear();
+            st.samples.push_back((now, io_bytes, completed_files));
         }
     }
 
@@ -261,30 +290,44 @@ impl OperationMetrics {
             st.phase,
             OperationPhase::Completed | OperationPhase::Cancelled
         );
-        let ref_time = if finished && st.executing {
-            st.execution_at
-        } else {
-            st.sample_at
-        };
-        let seconds = now.saturating_duration_since(ref_time).as_secs_f64();
-        let (byte_rate, file_rate) = if st.executing && seconds > 0.0 {
-            let delta_bytes = if finished {
-                io_bytes
-            } else {
-                io_bytes.saturating_sub(st.sample_bytes)
-            };
-            let delta_files = if finished {
-                completed_files
-            } else {
-                completed_files.saturating_sub(st.sample_files)
-            };
-            (delta_bytes as f64 / seconds, delta_files as f64 / seconds)
-        } else {
+        let (byte_rate, file_rate) = if !st.executing || st.phase == OperationPhase::Syncing {
             (0.0, 0.0)
+        } else if finished {
+            let seconds = now.saturating_duration_since(st.execution_at).as_secs_f64();
+            if seconds > 0.0 {
+                let delta_bytes = io_bytes.saturating_sub(st.execution_start_bytes);
+                let delta_files = completed_files.saturating_sub(st.execution_start_files);
+                (delta_bytes as f64 / seconds, delta_files as f64 / seconds)
+            } else {
+                (0.0, 0.0)
+            }
+        } else {
+            // Mantém amostras da janela configurada (1 s ou 2 s) para suavizar a velocidade
+            // sem atrasar as atualizações visuais de 200 ms.
+            let should_push = st.samples.back().is_none_or(|(last, _, _)| {
+                now.saturating_duration_since(*last) >= MIN_RATE_SAMPLE_GAP
+            });
+            if should_push {
+                st.samples.push_back((now, io_bytes, completed_files));
+            }
+            while st.samples.len() > 2
+                && now.saturating_duration_since(st.samples[1].0) >= st.rate_window
+            {
+                st.samples.pop_front();
+            }
+            if let Some(&(base_at, base_bytes, base_files)) = st.samples.front() {
+                let seconds = now.saturating_duration_since(base_at).as_secs_f64();
+                if seconds > 0.0 {
+                    let delta_bytes = io_bytes.saturating_sub(base_bytes);
+                    let delta_files = completed_files.saturating_sub(base_files);
+                    (delta_bytes as f64 / seconds, delta_files as f64 / seconds)
+                } else {
+                    (0.0, 0.0)
+                }
+            } else {
+                (0.0, 0.0)
+            }
         };
-        st.sample_at = now;
-        st.sample_bytes = io_bytes;
-        st.sample_files = completed_files;
         let phase = st.phase;
         let copy_workers = st.copy_workers;
         drop(st);
@@ -333,7 +376,15 @@ pub(crate) struct PeriodicReporter {
 
 impl PeriodicReporter {
     pub(crate) fn start(name: &str, seconds: u64, publish: impl Fn() + Send + 'static) -> Self {
-        let interval = Duration::from_secs(seconds.clamp(1, 2));
+        Self::start_interval(name, Duration::from_secs(seconds.clamp(1, 2)), publish)
+    }
+
+    pub(crate) fn start_interval(
+        name: &str,
+        interval: Duration,
+        publish: impl Fn() + Send + 'static,
+    ) -> Self {
+        let interval = interval.max(Duration::from_millis(50));
         let (tx, rx) = mpsc::channel();
         let handle = thread::Builder::new()
             .name(name.to_owned())
@@ -372,6 +423,7 @@ impl OperationReporter {
         callback: Option<ProgressCallback>,
         interval_seconds: u64,
     ) -> Self {
+        metrics.set_rate_window(Duration::from_secs(interval_seconds.clamp(1, 2)));
         let mut reporter = Self {
             metrics: Arc::clone(&metrics),
             callback: callback.clone(),
@@ -381,9 +433,9 @@ impl OperationReporter {
         reporter.publish();
         if let Some(cb) = callback {
             let lock = Arc::clone(&reporter.publish_lock);
-            reporter.timer = Some(PeriodicReporter::start(
+            reporter.timer = Some(PeriodicReporter::start_interval(
                 "gt-op-reporter",
-                interval_seconds,
+                UI_PROGRESS_TICK,
                 move || {
                     let _guard = lock.lock().unwrap();
                     cb(metrics.snapshot());
@@ -442,5 +494,54 @@ mod tests {
         metrics.set_phase(OperationPhase::Copying);
         metrics.current_path(Path::new("copying"));
         assert_eq!(metrics.snapshot().current_file, "copying");
+    }
+
+    #[test]
+    fn sliding_window_smooths_rates_and_completed_uses_overall_average() {
+        let metrics = OperationMetrics::new();
+        metrics.set_rate_window(Duration::from_secs(1));
+        metrics.found_file(10_000, "a");
+        metrics.found_file(10_000, "b");
+        metrics.set_phase(OperationPhase::Copying);
+        let t0 = metrics.sampling.lock().unwrap().execution_at;
+
+        metrics.written(2_000);
+        let s1 = metrics.snapshot_at(t0 + Duration::from_millis(200));
+        assert!((s1.bytes_per_second - 10_000.0).abs() < 1.0);
+
+        // Uma pausa de 200 ms não zera a taxa porque a janela de 1 s ainda cobre o trecho anterior.
+        let s2 = metrics.snapshot_at(t0 + Duration::from_millis(400));
+        assert!((s2.bytes_per_second - 5_000.0).abs() < 1.0);
+
+        // Após avançar além da janela de 1 s, o cálculo passa a refletir a nova taxa.
+        metrics.written(18_000);
+        metrics.complete_file(10_000, false);
+        metrics.complete_file(10_000, false);
+        let s3 = metrics.snapshot_at(t0 + Duration::from_millis(1_600));
+        assert!(s3.bytes_per_second > 10_000.0);
+
+        metrics.set_phase(OperationPhase::Completed);
+        let done = metrics.snapshot_at(t0 + Duration::from_secs(2));
+        assert_eq!(done.percent(), 100.0);
+        assert!((done.bytes_per_second - 10_000.0).abs() < 1.0);
+        assert!((done.files_per_second - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn preparing_is_indeterminate_and_syncing_holds_just_below_100() {
+        let mut p = OperationProgress {
+            phase: OperationPhase::Preparing,
+            total_files: 10,
+            total_bytes: 1000,
+            ..Default::default()
+        };
+        assert!(p.is_indeterminate());
+        assert_eq!(p.percent(), 0.0);
+
+        p.phase = OperationPhase::Syncing;
+        p.completed_files = 10;
+        p.completed_bytes = 1000;
+        assert!(!p.is_indeterminate());
+        assert_eq!(p.percent(), 99.9);
     }
 }

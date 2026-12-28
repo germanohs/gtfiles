@@ -2,7 +2,7 @@
 use std::ffi::{CString, OsStr};
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -10,34 +10,28 @@ use std::path::Path;
 use crate::core::file_snapshot::FileSnapshot;
 pub use crate::platform::files::cancelled_error;
 
-/// Opens a source regular file without following symlinks and acquires a shared `flock`.
-/// `O_NONBLOCK`: a FIFO swapped in after the scan opens at once (and is then refused by type)
-/// instead of hanging the worker; it changes nothing for regular files.
-/// `_expected` (the scan's snapshot) is not compared here: the caller checks type, size and date
-/// on the descriptor, and inode numbers are not stable on every network mount.
-pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|err| match err.raw_os_error() {
-            Some(libc::ELOOP) => io::Error::new(
-                io::ErrorKind::InvalidInput,
-                t!(
-                    "Link ou junção ignorado; não é percorrido.",
-                    "Link or junction skipped; it is not traversed."
-                ),
+fn map_open_source_error(err: io::Error) -> io::Error {
+    match err.raw_os_error() {
+        Some(libc::ELOOP) => io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!(
+                "Link ou junção ignorado; não é percorrido.",
+                "Link or junction skipped; it is not traversed."
             ),
-            // With O_NONBLOCK a lease held by another process answers EWOULDBLOCK instead of waiting.
-            Some(libc::EWOULDBLOCK) => io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                t!(
-                    "O arquivo de origem está bloqueado por outro processo.",
-                    "The source file is locked by another process."
-                ),
+        ),
+        // With O_NONBLOCK a lease held by another process answers EWOULDBLOCK instead of waiting.
+        Some(libc::EWOULDBLOCK) => io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            t!(
+                "O arquivo de origem está bloqueado por outro processo.",
+                "The source file is locked by another process."
             ),
-            _ => err,
-        })?;
+        ),
+        _ => err,
+    }
+}
+
+fn lock_source_shared(file: &File) -> io::Result<()> {
     // Advisory shared lock prevents cooperative writers while allowing concurrent readers.
     // SAFETY: `file` está aberto durante a chamada.
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
@@ -54,6 +48,87 @@ pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<
         }
         // Ignore ENOSYS / EOPNOTSUPP on filesystems without flock support.
     }
+    Ok(())
+}
+
+/// Abre uma pasta de origem apenas para resolver filhos via `openat`, evitando caminhar
+/// todo o prefixo do caminho no VFS para cada arquivo de um lote na mesma pasta.
+pub(crate) fn open_source_dir(path: &Path) -> io::Result<File> {
+    let c = path_to_cstring(path)?;
+    // SAFETY: `c` termina em NUL; `O_PATH | O_DIRECTORY | O_CLOEXEC` não lê conteúdo.
+    let fd = unsafe {
+        libc::open(
+            c.as_ptr(),
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: descritor recém-aberto passa a pertencer a `File`.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Abre apenas para dica de leitura antecipada (`POSIX_FADV_WILLNEED`), sem trava `flock`,
+/// sem seguir links e sem bloquear em FIFOs.
+pub(crate) fn open_source_prefetch_at(dir: &File, name: &OsStr) -> io::Result<File> {
+    let c_name = entry_name(name)?;
+    // SAFETY: `dir` está aberto e `c_name` termina em NUL.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c_name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: descritor recém-aberto passa a pertencer a `File`.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Variante por caminho completo de [`open_source_prefetch_at`].
+pub(crate) fn open_source_prefetch(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+}
+
+/// Opens a source regular file inside an already-open `dir` (`openat`) without following
+/// symlinks on the leaf, and acquires a shared `flock`.
+pub(crate) fn open_source_at(dir: &File, name: &OsStr) -> io::Result<File> {
+    let c_name = entry_name(name)?;
+    // SAFETY: `dir` está aberto e `c_name` termina em NUL.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c_name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(map_open_source_error(io::Error::last_os_error()));
+    }
+    // SAFETY: descritor recém-aberto passa a pertencer a `File`.
+    let file = unsafe { File::from_raw_fd(fd) };
+    lock_source_shared(&file)?;
+    Ok(file)
+}
+
+/// Opens a source regular file without following symlinks and acquires a shared `flock`.
+/// `O_NONBLOCK`: a FIFO swapped in after the scan opens at once (and is then refused by type)
+/// instead of hanging the worker; it changes nothing for regular files.
+/// `_expected` (the scan's snapshot) is not compared here: the caller checks type, size and date
+/// on the descriptor, and inode numbers are not stable on every network mount.
+pub fn open_source_guarded(path: &Path, _expected: &FileSnapshot) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(map_open_source_error)?;
+    lock_source_shared(&file)?;
     Ok(file)
 }
 

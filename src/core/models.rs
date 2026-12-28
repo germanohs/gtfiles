@@ -428,9 +428,8 @@ pub(crate) fn push_grouped_u64(out: &mut String, mut value: u64) {
     out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[pos..]) });
 }
 
-#[cfg(feature = "gui")]
 pub(crate) fn fmt_rate(bps: f64) -> String {
-    if bps <= 0.0 {
+    if !bps.is_finite() || bps <= 0.0 {
         return "—".into();
     }
     let mut rate = format_size(bps as u64);
@@ -438,12 +437,18 @@ pub(crate) fn fmt_rate(bps: f64) -> String {
     rate
 }
 
-#[cfg(feature = "gui")]
 pub(crate) fn fmt_eta(remaining: u64, bps: f64) -> String {
-    if bps < 1.0 || remaining == 0 {
+    if !bps.is_finite() || bps <= 0.0 || remaining == 0 {
         return "—".into();
     }
-    let secs = (remaining as f64 / bps) as u64;
+    let raw = remaining as f64 / bps;
+    if !raw.is_finite() || raw <= 0.0 {
+        return "—".into();
+    }
+    if raw < 1.0 {
+        return "< 1s".into();
+    }
+    let secs = raw.ceil() as u64;
     if secs >= 3600 {
         format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60)
     } else if secs >= 60 {

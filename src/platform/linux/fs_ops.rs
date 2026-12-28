@@ -13,24 +13,6 @@ pub fn is_btrfs(path: &Path) -> bool {
     fs_type(path) == Some(libc::BTRFS_SUPER_MAGIC as u32)
 }
 
-/// Só ajustamos a fila ao número de CPUs em sistemas de arquivos locais conhecidos.
-pub(crate) fn is_local_fs(path: &Path) -> bool {
-    fs_type(path).is_some_and(|kind| kind == libc::TMPFS_MAGIC as u32 || disk_fs(kind))
-}
-
-/// A leitura antecipada só interessa quando é preciso transportar os dados.
-/// Subvolumes do mesmo Btrfs podem ter st_dev diferentes e aceitar reflink.
-pub(crate) fn between_local_volumes(src: &Path, dev: u64, dest: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let (Some(from), Some(to)) = (fs_type(src), fs_type(dest)) else {
-        return false;
-    };
-    disk_fs(from)
-        && disk_fs(to)
-        && !(from == to && from == libc::BTRFS_SUPER_MAGIC as u32)
-        && fs::metadata(dest).is_ok_and(|m| m.dev() != dev)
-}
-
 /// Indício de leitura em disco desde a criação deste executor.
 pub(crate) fn thread_read_from_disk() -> bool {
     thread_input_blocks().is_some_and(|n| n > 0)
@@ -46,8 +28,12 @@ pub(super) fn thread_input_blocks() -> Option<libc::c_long> {
     }
 }
 
+/// Dica de leitura antecipada para um descritor já aberto na janela deslizante de arquivos pequenos.
 pub(crate) fn hint_read_soon(file: &File, len: u64) {
-    // SAFETY: descritor aberto e comprimento limitado pelo lote de pequenos arquivos.
+    if len == 0 {
+        return;
+    }
+    // SAFETY: descritor aberto e comprimento limitado ao tamanho de um arquivo pequeno.
     unsafe {
         libc::posix_fadvise(file.as_raw_fd(), 0, len as _, libc::POSIX_FADV_WILLNEED);
     }
@@ -73,6 +59,38 @@ pub(super) fn is_local_disk(file: &File) -> bool {
 
 pub(super) fn is_btrfs_file(file: &File) -> bool {
     file_fs_type(file) == Some(libc::BTRFS_SUPER_MAGIC as u32)
+}
+
+/// Pré-alocação com `FALLOC_FL_KEEP_SIZE` apenas em sistemas locais onde não desativa compressão
+/// transparente (ext4, XFS, F2FS). No Btrfs, `fallocate` marca o trecho como sem compressão.
+pub(super) fn allows_fallocate_file(file: &File) -> bool {
+    file_fs_type(file).is_some_and(|kind| {
+        [
+            libc::EXT4_SUPER_MAGIC,
+            libc::XFS_SUPER_MAGIC,
+            libc::F2FS_SUPER_MAGIC,
+        ]
+        .iter()
+        .any(|&fs| fs as u32 == kind)
+    })
+}
+
+/// Reserva extensões contíguas sem alterar o tamanho lógico do arquivo (`FALLOC_FL_KEEP_SIZE`).
+/// Melhor esforço: erros de falta de suporte são ignorados sem afetar a cópia.
+pub(super) fn preallocate_keep_size(file: &File, len: u64) {
+    if len == 0 || len > libc::off_t::MAX as u64 {
+        return;
+    }
+    // SAFETY: o descritor está aberto e `len` cabe em `off_t`. `FALLOC_FL_KEEP_SIZE` preserva
+    // o tamanho lógico caso a cópia seja interrompida antes do fim.
+    unsafe {
+        libc::fallocate(
+            file.as_raw_fd(),
+            libc::FALLOC_FL_KEEP_SIZE,
+            0,
+            len as libc::off_t,
+        );
+    }
 }
 
 fn disk_fs(kind: u32) -> bool {

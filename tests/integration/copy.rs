@@ -293,3 +293,71 @@ fn reporter_delivers_the_progress() {
     reporter.stop();
     assert!(!reports.lock().unwrap().is_empty());
 }
+
+#[test]
+fn small_pool_and_mixed_batches_preserve_content_metadata_and_exact_totals() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("origem_lote");
+    let dst = tmp.path().join("destino_lote");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&dst).unwrap();
+
+    // 256 arquivos pequenos distribuídos em 8 pastas (aciona o pool de pequenos >= 128).
+    let mut expected_bytes = 0u64;
+    for d in 0..8 {
+        let dir = src.join(format!("sub_{d:02}"));
+        fs::create_dir(&dir).unwrap();
+        for f in 0..32 {
+            let p = dir.join(format!("item_{f:02}.bin"));
+            let data = vec![((d * 31 + f * 7) & 0xff) as u8; ((f + 1) * 256) as usize];
+            expected_bytes += data.len() as u64;
+            fs::write(&p, &data).unwrap();
+            if f == 0 {
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
+            }
+        }
+    }
+    // Um arquivo grande de 18 MiB junto dos pequenos (aciona modo misto Banda + IOPS).
+    let big_len: usize = 18 << 20;
+    let big_data: Vec<u8> = (0..big_len)
+        .map(|i| (i.wrapping_mul(13) & 0xff) as u8)
+        .collect();
+    fs::write(src.join("grande.bin"), &big_data).unwrap();
+    expected_bytes += big_len as u64;
+
+    let res = FileOperationService::copy::<fn(_)>(
+        std::slice::from_ref(&src),
+        &dst,
+        8,
+        8,
+        CancelToken::new(),
+        1,
+        CopyConflictMode::Rename,
+        None,
+    );
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    assert!(!res.cancelled);
+    assert_eq!(res.final_progress.total_files, 257);
+    assert_eq!(res.final_progress.completed_files, 257);
+    assert_eq!(res.final_progress.completed_bytes, expected_bytes);
+    assert_eq!(res.final_progress.percent(), 100.0);
+
+    let out_root = dst.join("origem_lote");
+    assert_eq!(fs::read(out_root.join("grande.bin")).unwrap(), big_data);
+    for d in 0..8 {
+        let dir = out_root.join(format!("sub_{d:02}"));
+        for f in 0..32 {
+            let p = dir.join(format!("item_{f:02}.bin"));
+            let expected = vec![((d * 31 + f * 7) & 0xff) as u8; ((f + 1) * 256) as usize];
+            assert_eq!(fs::read(&p).unwrap(), expected);
+            if f == 0 {
+                assert_eq!(
+                    fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+                    0o640
+                );
+            }
+        }
+    }
+}

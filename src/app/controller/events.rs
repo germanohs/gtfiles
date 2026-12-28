@@ -103,8 +103,18 @@ impl ExplorerController {
                 ..
             } => self.search_finished((visible, order), items, result_rows, result, literal, out),
             UiEvent::OperationProgress { version, progress } => {
+                let mut status_update = None;
                 if let Some(task) = self.state.operation_mut(version) {
+                    if task.is_running && !task.is_cancelling() {
+                        let line = operations::running_status(task.kind, &progress);
+                        if !line.is_empty() {
+                            status_update = Some(line);
+                        }
+                    }
                     task.progress = Some(progress);
+                }
+                if let Some(line) = status_update {
+                    self.state.status = line;
                 }
             }
             UiEvent::TransferBlocked { id, reason } => self.transfer_blocked(id, reason, out),

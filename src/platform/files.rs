@@ -13,29 +13,66 @@ use crate::core::{
     paths::{is_filesystem_root, normalize_lexical, validate_operation_paths},
 };
 
-/// Cada copiador guarda um único descritor para arquivos consecutivos da mesma pasta.
+/// Cache de 1 entrada por executor para descritores `O_PATH` de pastas de destino abertas sem
+/// seguir links. Manter no máximo 1 pasta aberta por thread evita ultrapassar o limite inicial
+/// de 64 descritores do kernel Linux (`NR_OPEN_DEFAULT`), cuja expansão (`expand_fdtable`) dispara
+/// `synchronize_rcu()` e pausa todas as threads de cópia por ~10–17 ms.
 #[derive(Default)]
-pub(super) struct DestinationDir {
+pub(crate) struct DirCache {
     path: PathBuf,
     file: Option<File>,
 }
 
-impl NativeCopier {
-    pub fn take_dest_dir(&mut self, parent: &Path) -> Option<File> {
-        let cache = &mut self.dest_dir;
-        if cache.path.as_os_str() == parent.as_os_str() {
-            cache.file.take()
+impl DirCache {
+    pub(crate) fn take(&mut self, parent: &Path) -> Option<File> {
+        if self.path.as_os_str() == parent.as_os_str() {
+            self.file.take()
         } else {
             None
         }
     }
 
-    pub fn keep_dest_dir(&mut self, parent: &Path, dir: File) {
-        let cache = &mut self.dest_dir;
-        if cache.path.as_os_str() != parent.as_os_str() {
-            parent.clone_into(&mut cache.path);
+    pub(crate) fn keep(&mut self, parent: &Path, dir: File) {
+        if self.path.as_os_str() != parent.as_os_str() {
+            parent.clone_into(&mut self.path);
         }
-        cache.file = Some(dir);
+        self.file = Some(dir);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.path.clear();
+        self.file = None;
+    }
+
+    pub(crate) fn get_or_open<F>(&mut self, parent: &Path, open: F) -> io::Result<Option<&File>>
+    where
+        F: FnOnce(&Path) -> io::Result<Option<File>>,
+    {
+        if self.path.as_os_str() == parent.as_os_str() && self.file.is_some() {
+            return Ok(self.file.as_ref());
+        }
+        // Fecha o descritor anterior antes de abrir o novo para manter o processo abaixo de 64 FDs.
+        self.file = None;
+        let Some(file) = open(parent)? else {
+            return Ok(None);
+        };
+        parent.clone_into(&mut self.path);
+        self.file = Some(file);
+        Ok(self.file.as_ref())
+    }
+}
+
+impl NativeCopier {
+    pub fn take_dest_dir(&mut self, parent: &Path) -> Option<File> {
+        self.dest_dir.take(parent)
+    }
+
+    pub fn keep_dest_dir(&mut self, parent: &Path, dir: File) {
+        self.dest_dir.keep(parent, dir);
+    }
+
+    pub fn clear_dest_dir(&mut self) {
+        self.dest_dir.clear();
     }
 }
 
@@ -362,6 +399,47 @@ mod tests {
             .collect();
         assert_eq!(names, ["Documento.txt"]);
         assert_eq!(fs::read(b).unwrap(), b"data");
+    }
+
+    #[test]
+    fn dir_cache_reuses_same_parent_and_replaces_on_miss() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        let mut cache = DirCache::default();
+        let mut opens = 0usize;
+        let open_dir = |p: &Path, count: &mut usize| -> io::Result<Option<File>> {
+            *count += 1;
+            Ok(Some(File::open(p)?))
+        };
+        assert!(
+            cache
+                .get_or_open(&a, |p| open_dir(p, &mut opens))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            cache
+                .get_or_open(&a, |p| open_dir(p, &mut opens))
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(opens, 1);
+        assert!(
+            cache
+                .get_or_open(&b, |p| open_dir(p, &mut opens))
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(opens, 2);
+        let taken = cache.take(&b).expect("b cached");
+        assert!(cache.take(&b).is_none());
+        cache.keep(&b, taken);
+        assert!(cache.take(&a).is_none());
+        cache.clear();
+        assert!(cache.take(&b).is_none());
     }
 
     #[test]

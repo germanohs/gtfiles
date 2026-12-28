@@ -156,8 +156,15 @@ impl FileOperationService {
         let mut cancelled = cancel.is_cancelled();
         if !slow.is_empty() && !cancelled {
             names.reserved = kept;
-            let result =
-                self.copy_then_delete(&slow, &dest, &cancel, conflict_mode, cb.clone(), names);
+            let result = self.copy_then_delete(
+                &slow,
+                &dest,
+                &cancel,
+                conflict_mode,
+                started,
+                cb.clone(),
+                names,
+            );
             cancelled = result.cancelled;
             created.extend(result.created);
             errors.extend(result.errors);
@@ -173,6 +180,13 @@ impl FileOperationService {
         };
         progress.elapsed = started.elapsed();
         progress.errors = progress.errors.max(errors.len() as u64);
+        if !slow.is_empty() {
+            let secs = progress.elapsed.as_secs_f64();
+            if secs > 0.0 {
+                progress.bytes_per_second = progress.completed_bytes as f64 / secs;
+                progress.files_per_second = progress.completed_files as f64 / secs;
+            }
+        }
         if let Some(notify) = &cb {
             notify(progress.clone());
         }
@@ -187,26 +201,39 @@ impl FileOperationService {
     }
 
     /// Copia e só então apaga as origens. Qualquer ocorrência na cópia mantém todas elas.
+    #[allow(clippy::too_many_arguments)]
     fn copy_then_delete(
         &self,
         paths: &[PathBuf],
         dest: &Path,
         cancel: &CancelToken,
         conflict_mode: CopyConflictMode,
+        started: Instant,
         cb: Option<ProgressCallback>,
         names: TransferNames,
     ) -> OperationResult {
+        // O fim da etapa de cópia não encerra a movimentação: oculta o `Completed` intermediário
+        // para a barra não saltar para 100% antes da sincronização e remoção das origens.
+        let copy_cb: Option<ProgressCallback> = cb.as_ref().map(|notify| {
+            let notify = Arc::clone(notify);
+            Arc::new(move |p: OperationProgress| {
+                if p.phase != OperationPhase::Completed {
+                    notify(p);
+                }
+            }) as ProgressCallback
+        });
         let (mut result, plan) = self.run(
             paths,
             Operation::Move(dest, names),
             cancel,
             conflict_mode,
-            cb.clone(),
+            copy_cb,
         );
         // Um item que manteve a origem não foi movido: só a exclusão devolve os pares ao resultado.
         let copied = std::mem::take(&mut result.created);
         // Nunca remova a origem se a fila não concluiu todo o inventário.
         let progress = &result.final_progress;
+        let copy_workers = progress.copy_workers;
         let complete = result.errors.is_empty()
             && progress.errors == 0
             && progress.completed_files == progress.total_files
@@ -215,11 +242,33 @@ impl FileOperationService {
             && !result.cancelled;
         // A origem só some depois que a cópia chegou ao disco: com ela ainda no cache, faltar
         // energia ou tirar o pendrive logo depois perderia os dois lados.
-        let flushed = complete
-            && flush_filesystem(dest)
+        let flushed = if complete {
+            if let Some(notify) = &cb {
+                let mut syncing = result.final_progress.clone();
+                syncing.phase = OperationPhase::Syncing;
+                syncing.in_flight_bytes = 0;
+                syncing.bytes_per_second = 0.0;
+                syncing.files_per_second = 0.0;
+                syncing.elapsed = started.elapsed();
+                syncing.current_file.clear();
+                notify(syncing);
+            }
+            flush_filesystem(dest)
                 .map_err(|err| result.errors.push(format!("{}: {err}", dest.display())))
-                .is_ok();
+                .is_ok()
+        } else {
+            false
+        };
         if flushed && let Some(plan) = plan {
+            let del_cb: Option<ProgressCallback> = cb.as_ref().map(|notify| {
+                let notify = Arc::clone(notify);
+                Arc::new(move |mut p: OperationProgress| {
+                    if p.phase != OperationPhase::Completed {
+                        p.copy_workers = copy_workers;
+                        notify(p);
+                    }
+                }) as ProgressCallback
+            });
             // Apaga só o que foi inventariado e copiado, conferindo cada arquivo com o inventário:
             // um arquivo criado ou alterado na origem durante a cópia fica (e a pasta dele também).
             let deleted = Self::delete_from_plan(
@@ -228,7 +277,8 @@ impl FileOperationService {
                 self.profile.workers,
                 cancel,
                 self.profile.refresh_interval_seconds,
-                cb,
+                started,
+                del_cb,
             );
             result.cancelled = deleted.cancelled;
             result.created = deleted.created;

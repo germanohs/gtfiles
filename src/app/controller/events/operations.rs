@@ -4,8 +4,94 @@ use jiff::Timestamp;
 use super::EventOutcome;
 use crate::app::controller::ExplorerController;
 use crate::app::state::{OperationKind, OperationTask, TransferChange, TransferConflict};
-use crate::core::models::{format_elapsed_precise, format_integer};
+use crate::core::models::{
+    fmt_eta, fmt_rate, format_decimal, format_elapsed_precise, format_integer, format_size,
+};
 use crate::core::operation_progress::{OperationPhase, OperationProgress, OperationResult};
+
+/// Resumo ao vivo exibido na barra de status enquanto a operação está ativa.
+pub(super) fn running_status(kind: OperationKind, progress: &OperationProgress) -> String {
+    match progress.phase {
+        OperationPhase::Scanning if kind == OperationKind::Permissions => {
+            t!("Lendo permissões…", "Reading permissions…").to_string()
+        }
+        OperationPhase::Scanning => tf!(
+            "Inventariando… {} arquivos · {}",
+            "Taking inventory… {} files · {}",
+            format_integer(progress.total_files),
+            format_size(progress.total_bytes)
+        ),
+        OperationPhase::Preparing => {
+            if progress.total_directories > 0 {
+                tf!(
+                    "Preparando destino… {} / {} pastas",
+                    "Preparing destination… {} / {} folders",
+                    format_integer(progress.completed_directories),
+                    format_integer(progress.total_directories)
+                )
+            } else {
+                t!("Preparando destino…", "Preparing destination…").to_string()
+            }
+        }
+        OperationPhase::Syncing => t!(
+            "Sincronizando gravação no disco…",
+            "Syncing writes to disk…"
+        )
+        .to_string(),
+        OperationPhase::ChangingPermissions => tf!(
+            "Alterando permissões: {}%",
+            "Changing permissions: {}%",
+            format_decimal(progress.percent(), 1)
+        ),
+        OperationPhase::Copying | OperationPhase::Deleting => {
+            let verb = if progress.is_finishing_write() {
+                t!("Finalizando gravação", "Finishing writes")
+            } else if kind == OperationKind::Move && progress.phase == OperationPhase::Deleting {
+                t!("Movendo (removendo origens)", "Moving (removing sources)")
+            } else if kind == OperationKind::Move {
+                t!("Movendo", "Moving")
+            } else if progress.phase == OperationPhase::Deleting {
+                t!("Excluindo", "Deleting")
+            } else {
+                t!("Copiando", "Copying")
+            };
+            let pct = format_decimal(progress.percent(), 1);
+            if progress.is_finishing_write() {
+                return format!("{verb}: {pct}%");
+            }
+            let rate = if progress.total_bytes > 0 && progress.bytes_per_second >= 1.0 {
+                Some(fmt_rate(progress.bytes_per_second))
+            } else if progress.files_per_second >= 1.0 {
+                Some(tf!(
+                    "{} arq/s",
+                    "{} files/s",
+                    format_integer(progress.files_per_second.round() as u64)
+                ))
+            } else {
+                None
+            };
+            let left_bytes = progress
+                .total_bytes
+                .saturating_sub(progress.progress_bytes());
+            let left_files = progress
+                .total_files
+                .saturating_sub(progress.completed_files);
+            let eta = if left_bytes > 0 && progress.bytes_per_second >= 1.0 {
+                fmt_eta(left_bytes, progress.bytes_per_second)
+            } else if left_files > 0 && progress.files_per_second >= 0.1 {
+                fmt_eta(left_files, progress.files_per_second)
+            } else {
+                "—".to_string()
+            };
+            match rate {
+                Some(rate) if eta != "—" => format!("{verb}: {pct}% · {rate} · ETA {eta}"),
+                Some(rate) => format!("{verb}: {pct}% · {rate}"),
+                None => format!("{verb}: {pct}%"),
+            }
+        }
+        OperationPhase::Completed | OperationPhase::Cancelled => String::new(),
+    }
+}
 
 impl ExplorerController {
     fn finish_operation(

@@ -1,243 +1,688 @@
-//! A ordem de execução é separada do inventário usado para validar e mover os arquivos.
+//! Organização e escalonamento da fila de cópia por banda × tamanho × IOPS e topologia do disco.
+//!
+//! Em vez de uma fila única que serializa fases (primeiro todos os arquivos grandes, depois todos
+//! os pequenos com baixa utilização do barramento), os itens são classificados em camadas físicas:
+//! - **Banda (Grandes ≥ 16 MiB)**: ordenados do maior para o menor (LPT) para evitar cauda ociosa,
+//!   com faixas paralelas ou pipeline dedicado quando há um arquivo dominante.
+//! - **Equilibrados (128 KiB .. 16 MiB e substituições)**: agrupados por pasta em ordem de inode.
+//! - **IOPS (Pequenos ≤ 128 KiB novos)**: divididos em blocos coerentes por pasta e ordenados por
+//!   inode na origem, alimentando um pipeline desacoplado de leitores/escritores.
+//!
+//! Em SSD/NVMe locais com carga mista, as pistas de Banda e de IOPS rodam **simultaneamente**
+//! com roubo dinâmico de trabalho; em HDD/USB o motor serializa em ordem de inode para evitar
+//! *seeks*; em volumes Btrfs/XFS locais prioriza clonagem instantânea (`FICLONE`).
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::PlannedFile;
+use super::small_pipeline::{SLAB_CAPACITY, SmallChunk, build_small_chunks};
+use crate::platform::linux::storage_topology::CopyTopology;
 
-// Trabalho aproximado para abrir, criar e finalizar um arquivo, inclusive se vazio.
+/// Trabalho aproximado para abrir, criar e publicar um arquivo, inclusive se vazio.
 const PER_FILE: u64 = 32 << 10;
-const SMALL_BATCH: usize = 16;
+/// Acima deste tamanho o custo é dominado pela banda sequencial do barramento.
+pub(super) const LARGE_TIER_MIN: u64 = 16 << 20;
+/// Até este tamanho o custo é dominado por latência de metadados e IOPS.
+pub(super) const SMALL_TIER_MAX: u64 = 128 << 10;
+/// Mínimo de arquivos pequenos para compensar o pipeline dedicado de leitores/escritores.
+const SMALL_PIPELINE_MIN_FILES: usize = 128;
+/// Limite de arquivos e carga útil por bloco do pipeline de pequenos:
+/// - Desacoplado (Btrfs): 256 KiB cabe no cache L2 dos P-cores.
+/// - Acoplado (ext4/XFS/F2FS): sem slabs em RAM, mantém pastas inteiras de até 256 arquivos
+///   para eliminar reinícios de janela e manter 100% de acerto no cache de `dirfd`.
+const SMALL_CHUNK_MAX_FILES: usize = 64;
+const SMALL_CHUNK_MAX_PAYLOAD: usize = SLAB_CAPACITY;
+const COUPLED_CHUNK_MAX_FILES: usize = 64;
+/// Mínimo de bytes em um arquivo grande dominante para ativar faixas paralelas.
+const STRIPED_HUGE_MIN: u64 = 64 << 20;
+/// Limiar para habilitar afinidade aos núcleos de desempenho em transferências locais.
+const AFFINITY_MIN_BYTES: u64 = 32 << 20;
+const AFFINITY_MIN_SMALL_FILES: usize = 1_024;
+
+pub(super) enum ScheduleMode<'a> {
+    /// Fila plana (serial, reflink local, HDD/USB ordenado, rede/FUSE ou lote pequeno).
+    Flat {
+        files: Vec<&'a PlannedFile>,
+        batch: usize,
+        workers: usize,
+        stripe_workers: usize,
+        parallel_single: bool,
+    },
+    /// Lote puramente de arquivos pequenos (com eventuais médios drenados ao fim pelos escritores).
+    /// `decoupled = true` no Btrfs (desacopla leitura NVMe do limite de 4 escritores);
+    /// `decoupled = false` em ext4/XFS/F2FS (executores acoplados L1-hot com janela `WILLNEED`).
+    SmallPool {
+        chunks: Vec<SmallChunk<'a>>,
+        medium: Vec<&'a PlannedFile>,
+        read_workers: usize,
+        write_workers: usize,
+        decoupled: bool,
+    },
+    /// Transferência orientada a banda (arquivos grandes e/ou médios em SSD/NVMe).
+    BandwidthPool {
+        large: Vec<&'a PlannedFile>,
+        medium: Vec<&'a PlannedFile>,
+        workers: usize,
+        dominant_stripes: usize,
+        dominant_parallel: bool,
+    },
+    /// Carga mista entre discos distintos: pista de Banda e pista de IOPS rodam juntas com
+    /// roubo dinâmico dos médios/restantes.
+    CoScheduled {
+        large: Vec<&'a PlannedFile>,
+        medium: Vec<&'a PlannedFile>,
+        small_chunks: Vec<SmallChunk<'a>>,
+        bw_workers: usize,
+        dominant_stripes: usize,
+        dominant_parallel: bool,
+        sm_read_workers: usize,
+        sm_write_workers: usize,
+        sm_decoupled: bool,
+    },
+    /// Carga mista no mesmo disco físico (ex.: ext4 → ext4): executa a pista de banda e logo em
+    /// seguida o pool de pequenos, evitando disputa de journal JBD2 e fragmentação.
+    PhasedBandwidthThenSmall {
+        large: Vec<&'a PlannedFile>,
+        medium: Vec<&'a PlannedFile>,
+        small_chunks: Vec<SmallChunk<'a>>,
+        bw_workers: usize,
+        dominant_stripes: usize,
+        dominant_parallel: bool,
+        sm_read_workers: usize,
+        sm_write_workers: usize,
+        sm_decoupled: bool,
+    },
+}
 
 pub(super) struct CopySchedule<'a> {
-    pub files: Vec<&'a PlannedFile>,
-    pub workers: usize,
-    pub batch: usize,
-    pub prefer_performance: bool,
-    prefetch_distance: usize,
-    read_ahead: AtomicBool,
-    next_hint: AtomicUsize,
+    pub(super) mode: ScheduleMode<'a>,
+    /// Número efetivo de executores exibido no painel de progresso (sempre `<= budget`).
+    pub(super) reported_workers: usize,
+    pub(super) prefer_performance: bool,
+    pub(super) topology: Option<CopyTopology>,
 }
 
 impl<'a> CopySchedule<'a> {
-    pub fn new(files: &'a [PlannedFile], budget: usize, btrfs_dev: Option<u64>) -> Self {
-        let local_btrfs = btrfs_dev.is_some_and(|dev| files.iter().all(|f| f.snapshot.dev == dev));
-        // No Btrfs a criação de metadados é o gargalo, sobretudo com reflink local.
-        let workers = match btrfs_dev {
-            Some(_) if local_btrfs => budget.min(4),
-            Some(_) => budget.min(8),
-            None => budget,
-        };
-        let mut queue = Self {
-            files: files.iter().collect(),
-            workers: workers.max(1).min(files.len()),
-            batch: 1,
-            prefer_performance: local_btrfs && files.len() >= 4096,
-            prefetch_distance: 0,
-            read_ahead: AtomicBool::new(false),
-            next_hint: AtomicUsize::new(0),
-        };
-        if queue.workers <= 1 {
-            return queue;
+    pub(super) fn new(
+        files: &'a [PlannedFile],
+        budget: usize,
+        scanners_budget: usize,
+        topology: Option<CopyTopology>,
+    ) -> Self {
+        if files.is_empty() {
+            return Self {
+                mode: ScheduleMode::Flat {
+                    files: Vec::new(),
+                    batch: 1,
+                    workers: 0,
+                    stripe_workers: 1,
+                    parallel_single: false,
+                },
+                reported_workers: 0,
+                prefer_performance: false,
+                topology,
+            };
         }
 
-        let one_folder = !local_btrfs && {
-            let first = parent(&files[0]);
-            files.iter().all(|f| parent(f) == first)
+        let budget = budget.max(1);
+        let scanners_budget = scanners_budget.max(1);
+        let all_same_src_dev = {
+            let dev = files[0].snapshot.dev;
+            files.iter().all(|f| f.snapshot.dev == dev)
         };
-        // Em uma seleção mista, priorize os dados que precisam cruzar volumes.
-        // Se todos são locais, o tamanho ainda importa quando o Btrfs recusa
-        // a clonagem (por exemplo, um destino com chattr +C).
-        let transfer = |file: &PlannedFile| {
-            if !local_btrfs && btrfs_dev == Some(file.snapshot.dev) {
-                0
-            } else {
-                file.snapshot.len
-            }
-        };
-        let (bytes, largest) = files
-            .iter()
-            .map(&transfer)
-            .fold((0u128, 0), |(total, max), len| {
-                (total + u128::from(len), max.max(len))
-            });
-        if !local_btrfs
-            && queue.tune_for_local_disk(files, btrfs_dev.is_some(), one_folder, bytes, largest)
+        // Só usa a topologia pré-sondada se todas as origens pertencem ao mesmo volume.
+        let topo = topology.filter(|_| all_same_src_dev);
+        let total_bytes: u128 = files.iter().map(|f| u128::from(f.snapshot.len)).sum();
+
+        // Caso serial explícito (`budget == 1`): preserva a ordem do inventário sem threads extras.
+        if budget == 1 {
+            return Self {
+                mode: ScheduleMode::Flat {
+                    files: files.iter().collect(),
+                    batch: 1,
+                    workers: 1,
+                    stripe_workers: 1,
+                    parallel_single: false,
+                },
+                reported_workers: 1,
+                prefer_performance: false,
+                topology: topo,
+            };
+        }
+
+        // Caso 1: mesmo sistema de arquivos com reflink (Btrfs/XFS/bcachefs).
+        if let Some(t) = topo
+            && t.reflink_possible
         {
-            return queue;
+            return Self::schedule_reflink(files, budget, t);
         }
-        let cutoff = priority_cutoff(bytes, files.len(), queue.workers);
-        if btrfs_dev.is_none() && !one_folder {
-            interleave_by_parent(&mut queue.files);
+
+        // Caso 2: disco mecânico (HDD) ou mídia removível USB — evita seeks e thrashing.
+        if let Some(t) = topo
+            && (t.is_rotational() || t.is_usb())
+        {
+            return Self::schedule_ordered_media(files, budget, t);
         }
-        if largest >= cutoff {
-            // Estável: mantém a intercalação entre os pequenos e nos empates.
-            queue.files.sort_by_key(|file| {
-                let size = transfer(file);
-                Reverse(if size >= cutoff { size } else { 0 })
+
+        // Caso 3: rede / FUSE ou topologia desconhecida — fila plana LPT + pastas agrupadas.
+        let Some(t) = topo.filter(CopyTopology::is_local_fast) else {
+            return Self::schedule_network_or_generic(files, budget, topo);
+        };
+
+        // Caso 4: sistemas locais rápidos (NVMe / SSD / tmpfs) sem reflink.
+        Self::schedule_fast_local(files, budget, scanners_budget, total_bytes, t)
+    }
+
+    fn schedule_reflink(files: &'a [PlannedFile], budget: usize, topo: CopyTopology) -> Self {
+        let is_btrfs = topo.is_btrfs_dst();
+        // No Btrfs a criação de metadados é o gargalo, sobretudo com reflink local.
+        let cap = if is_btrfs {
+            budget.min(4)
+        } else {
+            budget.min(8)
+        };
+        let workers = cap.max(1).min(files.len());
+        let mut refs: Vec<&'a PlannedFile> = files.iter().collect();
+        // Se o destino tiver `chattr +C` (sem reflink), os arquivos grandes ainda começam antes.
+        let total_bytes: u128 = files.iter().map(|f| u128::from(f.snapshot.len)).sum();
+        let cutoff = priority_cutoff(total_bytes, files.len(), workers);
+        let largest = files.iter().map(|f| f.snapshot.len).max().unwrap_or(0);
+        if workers > 1 && largest >= cutoff {
+            refs.sort_by_key(|f| {
+                Reverse(if f.snapshot.len >= cutoff {
+                    f.snapshot.len
+                } else {
+                    0
+                })
             });
         }
-        queue
+        let prefer_performance = is_btrfs && files.len() >= 4_096 && workers > 1;
+        Self {
+            mode: ScheduleMode::Flat {
+                files: refs,
+                batch: 1,
+                workers,
+                stripe_workers: 1,
+                parallel_single: false,
+            },
+            reported_workers: workers,
+            prefer_performance,
+            topology: Some(topo),
+        }
     }
 
-    /// Em discos locais, limita os executores e agrupa os arquivos pequenos.
-    /// `true` quando a fila já está pronta e não deve ser reordenada.
-    fn tune_for_local_disk(
-        &mut self,
-        files: &[PlannedFile],
-        btrfs: bool,
-        one_folder: bool,
-        bytes: u128,
-        largest: u64,
-    ) -> bool {
-        let cpus = crate::core::parallel::available_threads();
-        let limit = local_workers(files, self.workers, one_folder, cpus);
-        // Evita consultar a topologia para cópias curtas. Os bytes vêm do
-        // inventário, sem reabrir arquivos para calcular o limiar.
-        let large_transfer = bytes >= 32 << 20;
-        let small_files = many_small_files(files.len(), largest, limit, btrfs);
-        if limit >= self.workers && !large_transfer && !small_files {
-            return false;
-        }
-        let Some(dest) = local_destination(files) else {
-            return false;
-        };
-        self.prefer_performance = large_transfer && limit > 1;
-        self.workers = limit;
-        if limit == 1 {
-            return true;
-        }
-        let first = &files[0];
-        let group = small_files
-            && crate::platform::fs_ops::between_local_volumes(
-                &first.source,
-                first.snapshot.dev,
-                dest,
-            );
-        if group {
-            self.schedule_small_files(btrfs);
-        }
-        group
-    }
-
-    fn schedule_small_files(&mut self, btrfs: bool) {
-        if btrfs {
-            // Menos criações concorrentes reduzem a disputa por metadados no
-            // Btrfs. Distribua um arquivo por vez e antecipe até 4 por executor.
-            self.workers = self.workers.min(5);
-            self.prefer_performance = true;
-            self.prefetch_distance = 4 * self.workers;
+    /// Em HDD e USB, misturar leitura aleatória de pequenos com fluxo sequencial de grandes destrói
+    /// a taxa do barramento por causa de *seeks* ou sobrecarga do controlador USB.
+    fn schedule_ordered_media(files: &'a [PlannedFile], budget: usize, topo: CopyTopology) -> Self {
+        let max_w = if topo.is_rotational() {
+            if topo.same_physical_disk { 1 } else { 2 }
         } else {
-            // Trechos contíguos reaproveitam a pasta de destino aberta.
-            self.batch = SMALL_BATCH;
-            self.prefetch_distance = SMALL_BATCH * self.workers;
+            2
+        };
+        let workers = budget.min(max_w).max(1).min(files.len());
+        let mut refs: Vec<&'a PlannedFile> = files.iter().collect();
+        // Ordenação por pasta e inode na origem mantém o cabeçote em varredura contígua.
+        refs.sort_by(|a, b| {
+            a.snapshot
+                .dev
+                .cmp(&b.snapshot.dev)
+                .then_with(|| a.source.parent().cmp(&b.source.parent()))
+                .then_with(|| a.snapshot.ino.cmp(&b.snapshot.ino))
+        });
+        Self {
+            mode: ScheduleMode::Flat {
+                files: refs,
+                batch: if workers == 1 { 1 } else { 16 },
+                workers,
+                stripe_workers: 1,
+                parallel_single: false,
+            },
+            reported_workers: workers,
+            prefer_performance: false,
+            topology: Some(topo),
         }
     }
 
-    /// Cada arquivo processado permite adiantar uma leitura. A dica não
-    /// reserva o item nem altera o progresso.
-    pub fn prefetch(&self) {
-        if self.prefetch_distance == 0 {
-            return;
+    fn schedule_network_or_generic(
+        files: &'a [PlannedFile],
+        budget: usize,
+        topo: Option<CopyTopology>,
+    ) -> Self {
+        let is_btrfs_dst = topo.is_some_and(|t| t.is_btrfs_dst());
+        let cap = if is_btrfs_dst { budget.min(8) } else { budget };
+        let workers = cap.max(1).min(files.len());
+        let mut refs = order_folder_coherent(files.iter().collect());
+        let total_bytes: u128 = files.iter().map(|f| u128::from(f.snapshot.len)).sum();
+        let cutoff = priority_cutoff(total_bytes, files.len(), workers);
+        let largest = files.iter().map(|f| f.snapshot.len).max().unwrap_or(0);
+        if workers > 1 && largest >= cutoff {
+            refs.sort_by_key(|f| {
+                Reverse(if f.snapshot.len >= cutoff {
+                    f.snapshot.len
+                } else {
+                    0
+                })
+            });
         }
-        let i = self.next_hint.fetch_add(1, Ordering::Relaxed);
-        if !self.read_ahead.load(Ordering::Relaxed) {
-            if !i.is_multiple_of(SMALL_BATCH) || !crate::platform::fs_ops::thread_read_from_disk() {
-                return;
+        Self {
+            mode: ScheduleMode::Flat {
+                files: refs,
+                batch: 1,
+                workers,
+                stripe_workers: 1,
+                parallel_single: files.len() == 1 && budget > 1,
+            },
+            reported_workers: workers,
+            prefer_performance: false,
+            topology: topo,
+        }
+    }
+
+    fn schedule_fast_local(
+        files: &'a [PlannedFile],
+        budget: usize,
+        scanners_budget: usize,
+        total_bytes: u128,
+        topo: CopyTopology,
+    ) -> Self {
+        let cpus = crate::core::parallel::available_threads();
+        let one_folder = {
+            let first = target_parent(&files[0]);
+            files.iter().all(|f| target_parent(f) == first)
+        };
+        let btrfs_dst = topo.is_btrfs_dst();
+        let effective_budget = local_worker_cap(files, budget, btrfs_dst, one_folder, cpus);
+        let prefer_performance = total_bytes >= u128::from(AFFINITY_MIN_BYTES)
+            || files.len() >= AFFINITY_MIN_SMALL_FILES;
+
+        // Arquivo único: caminho direto de alta banda (faixas paralelas ou FastStream/Btrfs).
+        if files.len() == 1 {
+            let len = files[0].snapshot.len;
+            let stripe_workers = if topo.prefers_striped_huge_file() && len >= STRIPED_HUGE_MIN {
+                budget.min(4)
+            } else {
+                1
+            };
+            return Self {
+                mode: ScheduleMode::Flat {
+                    files: vec![&files[0]],
+                    batch: 1,
+                    workers: 1,
+                    stripe_workers,
+                    parallel_single: stripe_workers == 1 && budget > 1,
+                },
+                reported_workers: 1,
+                prefer_performance: len >= AFFINITY_MIN_BYTES,
+                topology: Some(topo),
+            };
+        }
+
+        // Classificação física em 3 camadas: Banda (grandes), Equilibrados (médios/replace) e IOPS (pequenos).
+        let mut large: Vec<&'a PlannedFile> = Vec::new();
+        let mut medium_raw: Vec<&'a PlannedFile> = Vec::new();
+        let mut small_raw: Vec<&'a PlannedFile> = Vec::new();
+        let mut large_bytes: u128 = 0;
+        let mut medium_bytes: u128 = 0;
+
+        for file in files {
+            let len = file.snapshot.len;
+            if len >= LARGE_TIER_MIN {
+                large.push(file);
+                large_bytes += u128::from(len);
+            } else if len <= SMALL_TIER_MAX && file.existing_target.is_none() {
+                small_raw.push(file);
+            } else {
+                medium_raw.push(file);
+                medium_bytes += u128::from(len);
             }
-            self.read_ahead.store(true, Ordering::Relaxed);
         }
-        if let Some(file) = self.files.get(i + self.prefetch_distance) {
-            file.prefetch();
+
+        // LPT (maiores primeiro) na camada de banda para iniciar a cauda pesada em t = 0.
+        large.sort_by_key(|f| Reverse(f.snapshot.len));
+        let medium = order_folder_coherent(medium_raw);
+
+        let use_small_pipeline =
+            small_raw.len() >= SMALL_PIPELINE_MIN_FILES && effective_budget >= 2;
+        // No Btrfs com orçamento amplo (> 4), desacoplar leitores dos 4 escritores evita
+        // estrangular a leitura no NVMe. Em perfis conservadores (ex.: Maquina DEV, budget <= 4)
+        // e em ext4/XFS/F2FS, executores acoplados L1-hot com fronteira `WILLNEED` entregam alta
+        // vazão sem criar threads extras de leitura nem copiar slabs entre núcleos.
+        let sm_decoupled = btrfs_dst && effective_budget > 4;
+
+        let (chunk_max_files, chunk_max_payload) = if sm_decoupled {
+            (SMALL_CHUNK_MAX_FILES, SMALL_CHUNK_MAX_PAYLOAD)
+        } else {
+            (COUPLED_CHUNK_MAX_FILES, usize::MAX)
+        };
+
+        // 1. Lote puramente pequeno (ou pequenos + poucos médios leves) -> pool de IOPS.
+        if use_small_pipeline && large.is_empty() && medium_bytes < u128::from(AFFINITY_MIN_BYTES) {
+            let chunks = build_small_chunks(small_raw, chunk_max_files, chunk_max_payload);
+            let write_workers = small_writer_count(effective_budget, btrfs_dst, one_folder);
+            let read_workers =
+                small_reader_count(effective_budget, scanners_budget, write_workers, topo);
+            let reported = write_workers.clamp(1, budget.min(files.len()));
+            return Self {
+                mode: ScheduleMode::SmallPool {
+                    chunks,
+                    medium,
+                    read_workers,
+                    write_workers,
+                    decoupled: sm_decoupled,
+                },
+                reported_workers: reported,
+                prefer_performance,
+                topology: Some(topo),
+            };
+        }
+
+        // 2. Carga mista (Banda + IOPS juntos).
+        if use_small_pipeline
+            && (!large.is_empty() || medium_bytes >= u128::from(AFFINITY_MIN_BYTES))
+        {
+            let chunks = build_small_chunks(small_raw, chunk_max_files, chunk_max_payload);
+            // Entre discos distintos, as pistas de Banda e IOPS rodam juntas!
+            // No mesmo disco físico (ex.: ext4 → ext4), duas fases especializadas (Banda → IOPS)
+            // evitam a disputa do journal JBD2 e preservam a velocidade de sincronização.
+            let allow_concurrent_lanes = !topo.same_physical_disk;
+
+            if allow_concurrent_lanes {
+                let bw_target = if large.is_empty() {
+                    medium.len().min(4)
+                } else {
+                    large.len().min(4)
+                };
+                let max_bw = if effective_budget <= 2 {
+                    1
+                } else {
+                    effective_budget.saturating_sub(1).min(4)
+                };
+                let bw_workers = bw_target.clamp(1, max_bw);
+                let (dominant_stripes, dominant_parallel) =
+                    dominant_boost(&large, large_bytes, budget, bw_workers, topo);
+                let sm_budget_rem = effective_budget.saturating_sub(bw_workers).max(1);
+                let sm_write_workers = if btrfs_dst {
+                    sm_budget_rem.min(3)
+                } else {
+                    sm_budget_rem.min(if one_folder { 6 } else { 8 })
+                };
+                let sm_read_workers = small_reader_count_cosched(
+                    effective_budget,
+                    scanners_budget,
+                    sm_write_workers,
+                    topo,
+                );
+                let reported = (bw_workers + sm_write_workers).clamp(1, budget.min(files.len()));
+                return Self {
+                    mode: ScheduleMode::CoScheduled {
+                        large,
+                        medium,
+                        small_chunks: chunks,
+                        bw_workers,
+                        dominant_stripes,
+                        dominant_parallel,
+                        sm_read_workers,
+                        sm_write_workers,
+                        sm_decoupled,
+                    },
+                    reported_workers: reported,
+                    prefer_performance: true,
+                    topology: Some(topo),
+                };
+            }
+
+            let bw_workers = if large.is_empty() {
+                effective_budget.min(medium.len()).max(1)
+            } else {
+                effective_budget.min(large.len() + medium.len()).clamp(1, 8)
+            };
+            let (dominant_stripes, dominant_parallel) =
+                dominant_boost(&large, large_bytes, budget, bw_workers, topo);
+            let sm_write_workers = small_writer_count(effective_budget, btrfs_dst, one_folder);
+            let sm_read_workers =
+                small_reader_count(effective_budget, scanners_budget, sm_write_workers, topo);
+            let reported = bw_workers
+                .max(sm_write_workers)
+                .clamp(1, budget.min(files.len()));
+            return Self {
+                mode: ScheduleMode::PhasedBandwidthThenSmall {
+                    large,
+                    medium,
+                    small_chunks: chunks,
+                    bw_workers,
+                    dominant_stripes,
+                    dominant_parallel,
+                    sm_read_workers,
+                    sm_write_workers,
+                    sm_decoupled,
+                },
+                reported_workers: reported,
+                prefer_performance: true,
+                topology: Some(topo),
+            };
+        }
+
+        // 3. Sem pipeline de pequenos: junte pequenos residuais aos médios em blocos coerentes por pasta.
+        let mut combined_medium = medium;
+        if !small_raw.is_empty() {
+            combined_medium.extend(order_folder_coherent(small_raw));
+        }
+
+        if !large.is_empty() {
+            let workers = effective_budget.clamp(1, files.len());
+            let (dominant_stripes, dominant_parallel) =
+                dominant_boost(&large, large_bytes, budget, workers, topo);
+            return Self {
+                mode: ScheduleMode::BandwidthPool {
+                    large,
+                    medium: combined_medium,
+                    workers,
+                    dominant_stripes,
+                    dominant_parallel,
+                },
+                reported_workers: workers,
+                prefer_performance: prefer_performance && workers > 1 || dominant_stripes > 1,
+                topology: Some(topo),
+            };
+        }
+
+        // 4. Lote curto/médio (< 128 pequenos, nenhum grande): fila plana coerente por pasta.
+        let workers = effective_budget.clamp(1, files.len());
+        Self {
+            mode: ScheduleMode::Flat {
+                files: combined_medium,
+                batch: if workers > 1 && files.len() >= 64 {
+                    8
+                } else {
+                    1
+                },
+                workers,
+                stripe_workers: 1,
+                parallel_single: false,
+            },
+            reported_workers: workers,
+            prefer_performance: prefer_performance && workers > 1,
+            topology: Some(topo),
         }
     }
 }
 
-fn many_small_files(count: usize, largest: u64, workers: usize, btrfs: bool) -> bool {
-    let max_size = if btrfs { 128 << 10 } else { 64 << 10 };
-    workers > 1 && count >= 4 * SMALL_BATCH * workers && (1..=max_size).contains(&largest)
+/// Calcula se o primeiro arquivo grande domina o lote (ex.: arquivo único gigante ou *straggler*)
+/// e retorna `(stripe_workers, parallel_single)` adequados à topologia.
+fn dominant_boost(
+    large: &[&PlannedFile],
+    large_bytes: u128,
+    budget: usize,
+    bw_workers: usize,
+    topo: CopyTopology,
+) -> (usize, bool) {
+    let Some(first) = large.first() else {
+        return (1, false);
+    };
+    if budget <= 1 {
+        return (1, false);
+    }
+    let len = first.snapshot.len;
+    let is_single_large = large.len() == 1;
+    let dominates_tail = len >= 128 << 20 && u128::from(len) * 2 >= large_bytes;
+    if !is_single_large && !dominates_tail {
+        return (1, false);
+    }
+    if topo.prefers_striped_huge_file() && len >= STRIPED_HUGE_MIN {
+        let cap = if is_single_large {
+            budget.min(4)
+        } else {
+            // Com outros arquivos grandes rodando em paralelo, use até 2 faixas no dominante.
+            budget
+                .saturating_sub(bw_workers.saturating_sub(1))
+                .clamp(2, 4)
+                .min(2)
+        };
+        if cap >= 2 {
+            return (cap, false);
+        }
+    }
+    (1, true)
 }
 
-/// Uma pasta concentra as criações sob a mesma trava. Em várias pastas, outra
-/// thread pode aproveitar o tempo de espera pela E/S de cada CPU.
-fn local_workers(files: &[PlannedFile], budget: usize, one_folder: bool, cpus: usize) -> usize {
-    let limit = budget.min(if one_folder { cpus.min(8) } else { cpus * 2 });
-    // Uma transferência grande ocupa um só executor. Agrupar o peso das
-    // pequenas evita criar uma thread por arquivo nos lotes curtos.
+fn small_writer_count(budget: usize, btrfs_dst: bool, one_folder: bool) -> usize {
+    if btrfs_dst {
+        budget.clamp(1, 4)
+    } else if one_folder {
+        budget.clamp(1, 8)
+    } else {
+        budget.clamp(1, 16)
+    }
+}
+
+fn small_reader_count(
+    budget: usize,
+    scanners_budget: usize,
+    write_workers: usize,
+    topo: CopyTopology,
+) -> usize {
+    // Em perfis conservadores (ex.: Maquina DEV com budget <= 4), mantém leitura enxuta.
+    if budget <= 4 {
+        return budget.min(scanners_budget).max(1);
+    }
+    if topo.is_nvme_src() {
+        let target = if topo.is_btrfs_dst() {
+            (budget * 2).min(16)
+        } else {
+            (budget * 2).min(24)
+        };
+        return target.min(scanners_budget).max(write_workers);
+    }
+    budget.min(scanners_budget).min(12).max(write_workers)
+}
+
+fn small_reader_count_cosched(
+    budget: usize,
+    scanners_budget: usize,
+    sm_write_workers: usize,
+    topo: CopyTopology,
+) -> usize {
+    if budget <= 4 {
+        return sm_write_workers.min(scanners_budget).max(1);
+    }
+    if topo.is_nvme_src() {
+        return (sm_write_workers * 2).max(8).min(scanners_budget).min(16);
+    }
+    (sm_write_workers * 2).min(scanners_budget).clamp(1, 8)
+}
+
+/// Limita o pool local de executores evitando criar dezenas de threads em lotes minúsculos
+/// e respeitando a disputa de metadados no Btrfs ou em pasta única.
+fn local_worker_cap(
+    files: &[PlannedFile],
+    budget: usize,
+    btrfs_dst: bool,
+    one_folder: bool,
+    cpus: usize,
+) -> usize {
+    let fs_cap = if btrfs_dst {
+        budget.min(8)
+    } else if one_folder {
+        budget.min(cpus.min(8))
+    } else {
+        budget.min(cpus * 2)
+    };
     const PER_WORKER: u64 = 1 << 20;
-    if files.len() >= limit * (PER_WORKER / PER_FILE) as usize {
-        return limit;
+    if files.len() >= fs_cap * (PER_WORKER / PER_FILE) as usize {
+        return fs_cap.max(1).min(files.len());
     }
     let work: u64 = files
         .iter()
         .map(|f| f.snapshot.len.saturating_add(PER_FILE).min(PER_WORKER))
         .sum();
-    (work.div_ceil(PER_WORKER) as usize).min(limit)
+    (work.div_ceil(PER_WORKER) as usize)
+        .clamp(1, fs_cap.max(1))
+        .min(files.len())
 }
 
-/// Em rede, a latência pode dominar mesmo em arquivos vazios. Só reduzimos
-/// a fila para sistemas locais conhecidos e origens em um único volume.
-fn local_destination(files: &[PlannedFile]) -> Option<&Path> {
-    use crate::platform::fs_ops::is_local_fs;
-    let first = &files[0];
-    let dest = first.target.as_deref()?.parent()?;
-    (files.iter().all(|f| f.snapshot.dev == first.snapshot.dev)
-        && is_local_fs(dest)
-        && is_local_fs(&first.source))
-    .then_some(dest)
-}
-
-/// Antecipa quem ocupa pelo menos 1/8 da carga média de um executor. Evita ordenar
-/// miudezas e conserva a prioridade anterior para arquivos a partir de 16 MiB.
 fn priority_cutoff(bytes: u128, count: usize, workers: usize) -> u64 {
     let work = bytes + count as u128 * u128::from(PER_FILE);
-    work.div_ceil(workers as u128 * 8).clamp(1 << 20, 16 << 20) as u64
+    work.div_ceil(workers.max(1) as u128 * 8)
+        .clamp(1 << 20, 16 << 20) as u64
 }
 
-fn parent(file: &PlannedFile) -> Option<&Path> {
+fn target_parent(file: &PlannedFile) -> Option<&Path> {
     file.target.as_deref().unwrap_or(&file.source).parent()
 }
 
-/// Alterna pastas para reduzir a disputa pela trava do diretório. Somente as
-/// referências mudam de lugar, sem clonar os caminhos nem mover os registros.
-fn interleave_by_parent(files: &mut [&PlannedFile]) {
-    let mut slots = HashMap::new();
-    let mut groups = Vec::new();
-    for file in files.iter().copied() {
-        let slot = slots.entry(parent(file)).or_insert_with(|| {
-            groups.push(VecDeque::new());
+/// Agrupa por pasta de destino, ordena cada pasta por `ino` na origem, fatiando em blocos de
+/// 32 itens e intercalando os blocos pelo índice do pedaço: cada executor fica numa pasta
+/// diferente (zero disputa de trava) com 100% de aproveitamento do cache de descritor de pasta.
+fn order_folder_coherent<'a>(files: Vec<&'a PlannedFile>) -> Vec<&'a PlannedFile> {
+    if files.len() <= 1 {
+        return files;
+    }
+    let mut slots: HashMap<Option<&Path>, usize> = HashMap::new();
+    let mut groups: Vec<Vec<&'a PlannedFile>> = Vec::new();
+    for file in files {
+        let slot = *slots.entry(target_parent(file)).or_insert_with(|| {
+            groups.push(Vec::new());
             groups.len() - 1
         });
-        groups[*slot].push_back(file);
+        groups[slot].push(file);
     }
-    let mut out = files.iter_mut();
-    while !groups.is_empty() {
-        groups.retain_mut(|group| {
-            *out.next().unwrap() = group.pop_front().unwrap();
-            !group.is_empty()
-        });
+    const BLOCK: usize = 32;
+    let mut blocks: Vec<(usize, Vec<&'a PlannedFile>)> = Vec::new();
+    for mut group in groups {
+        group.sort_unstable_by_key(|f| f.snapshot.ino);
+        for (part, slice) in group.chunks(BLOCK).enumerate() {
+            blocks.push((part, slice.to_vec()));
+        }
     }
+    blocks.sort_by_key(|(part, _)| *part);
+    let total: usize = blocks.iter().map(|(_, b)| b.len()).sum();
+    let mut out = Vec::with_capacity(total);
+    for (_, block) in blocks {
+        out.extend(block);
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::file_snapshot::{CopyConflictMode, FileSnapshot};
+    use crate::platform::linux::storage_topology::{FsKind, MediaKind, VolumeTopology};
 
-    fn file(path: &str, dev: u64, len: u64) -> PlannedFile {
+    fn file(path: &str, dev: u64, ino: u64, len: u64) -> PlannedFile {
         PlannedFile {
             source: path.into(),
-            target: None,
+            target: Some(format!("dst/{path}").into()),
             snapshot: FileSnapshot {
                 dev,
-                ino: 0,
+                ino,
                 len,
                 mtime_sec: 0,
                 mtime_nsec: 0,
                 atime_sec: 0,
                 atime_nsec: 0,
-                mode: 0,
+                mode: 0o644,
                 read_only: false,
             },
             conflict_mode: CopyConflictMode::Rename,
@@ -245,204 +690,224 @@ mod tests {
         }
     }
 
-    #[test]
-    fn priorities_depend_on_bytes_count_and_available_workers() {
-        assert_eq!(priority_cutoff(0, 1, 1), 1 << 20);
-        assert_eq!(priority_cutoff(63 << 20, 32, 4), 2 << 20);
-        assert_eq!(priority_cutoff(63 << 20, 32, 8), 1 << 20);
-        assert_eq!(priority_cutoff(63 << 20, 1056, 4), 3 << 20);
-        assert_eq!(priority_cutoff(2 * u64::MAX as u128, 2, 2), 16 << 20);
+    fn nvme_topo(src_fs: FsKind, dst_fs: FsKind, same_disk: bool) -> CopyTopology {
+        let src = VolumeTopology {
+            fs: src_fs,
+            media: MediaKind::Nvme,
+            st_dev: 1,
+            mount_dev: Some((259, 1)),
+            disk_id: Some((259, 0)),
+        };
+        let dst = VolumeTopology {
+            fs: dst_fs,
+            media: MediaKind::Nvme,
+            st_dev: if same_disk && src_fs == dst_fs { 1 } else { 2 },
+            mount_dev: if same_disk && src_fs == dst_fs {
+                Some((259, 1))
+            } else {
+                Some((259, 2))
+            },
+            disk_id: Some((259, u32::from(!same_disk))),
+        };
+        CopyTopology::from_volumes(src, dst)
     }
 
     #[test]
-    fn prefetch_releases_the_lock_and_does_not_hide_a_later_change() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut entry = file("input", 1, 4);
-        entry.source = dir.path().join("in");
-        std::fs::write(&entry.source, b"data").unwrap();
-        entry.snapshot = FileSnapshot::from_metadata(&entry.source.metadata().unwrap());
-        entry.prefetch();
-        let writer = std::fs::File::options()
-            .write(true)
-            .open(&entry.source)
-            .unwrap();
-        writer.try_lock().unwrap();
-        // A dica pode falhar sob trava exclusiva. A cópia real verifica a origem.
-        entry.prefetch();
-        writer.set_len(0).unwrap();
-        drop(writer);
-        assert!(entry.open_source().is_err());
-    }
-
-    #[test]
-    fn many_small_files_on_the_same_volume_keep_the_normal_queue() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut entry = file("input", 1, 4096);
-        entry.source = dir.path().join("in");
-        entry.target = Some(dir.path().join("out"));
-        std::fs::write(&entry.source, [0; 4096]).unwrap();
-        entry.snapshot = FileSnapshot::from_metadata(&entry.source.metadata().unwrap());
-        let files = vec![entry; 1024];
-        let queue = CopySchedule::new(&files, 8, None);
-        assert_eq!(queue.batch, 1);
-        queue.prefetch();
-        assert_eq!(queue.next_hint.load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
-    fn small_file_limits_depend_on_the_largest_file_and_destination() {
-        assert!(many_small_files(512, 64 << 10, 8, false));
-        assert!(!many_small_files(512, (64 << 10) + 1, 8, false));
-        assert!(many_small_files(512, 128 << 10, 8, true));
-        assert!(!many_small_files(512, (128 << 10) + 1, 8, true));
-        assert!(!many_small_files(511, 4096, 8, true));
-        assert!(!many_small_files(4096, 0, 8, true));
-        assert!(!many_small_files(4096, 4096, 1, true));
-    }
-
-    #[test]
-    fn small_files_to_btrfs_bound_concurrency_and_read_ahead() {
-        let files = vec![file("in", 1, 128 << 10); 512];
-        for (budget, expected) in [(2, 2), (4, 4), (5, 5), (8, 5), (32, 5)] {
-            let mut queue = CopySchedule::new(&files, budget, Some(2));
-            queue.schedule_small_files(true);
-            assert_eq!(queue.workers, expected);
-            assert_eq!(queue.batch, 1);
-            assert_eq!(queue.prefetch_distance, 4 * expected);
-            assert!(queue.prefer_performance);
-        }
-    }
-
-    #[test]
-    fn other_local_destinations_keep_contiguous_batches() {
-        let files = vec![file("in", 1, 4096); 512];
-        let mut queue = CopySchedule::new(&files, 8, None);
-        queue.schedule_small_files(false);
-        assert_eq!(queue.workers, 8);
-        assert_eq!(queue.batch, 16);
-        assert_eq!(queue.prefetch_distance, 128);
-        assert!(!queue.prefer_performance);
-    }
-
-    #[test]
-    fn affinity_depends_on_locality_and_total_bytes() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut files = vec![file("input", 1, 16 << 20); 2];
-        for (i, f) in files.iter_mut().enumerate() {
-            f.source = dir.path().join(format!("in{i}"));
-            f.target = Some(dir.path().join(format!("out{i}")));
-            std::fs::write(&f.source, []).unwrap();
-        }
-        let local = crate::platform::fs_ops::is_local_fs(dir.path());
-        let plan = CopySchedule::new(&files, 2, None);
-        assert_eq!(plan.prefer_performance, local && plan.workers > 1);
-        assert!(!CopySchedule::new(&files, 1, None).prefer_performance);
-        assert!(!CopySchedule::new(&files, 2, Some(1)).prefer_performance);
-        files[1].snapshot.len -= 1;
-        assert!(!CopySchedule::new(&files, 2, None).prefer_performance);
-        files[1].snapshot.len += 1;
-        files[1].snapshot.dev = 2;
-        assert!(!CopySchedule::new(&files, 2, None).prefer_performance);
-    }
-
-    #[test]
-    fn short_copy_sizes_the_pool_without_counting_a_huge_file_twice() {
-        let mut files = vec![file("a", 1, 4096); 8];
-        assert_eq!(local_workers(&files, 8, true, 8), 1);
-        files[0].snapshot.len = u64::MAX;
-        assert_eq!(local_workers(&files, 8, true, 8), 2);
-        assert_eq!(local_workers(&files, 1, true, 8), 1);
-        assert_eq!(
-            local_workers(&vec![file("m", 1, 128 << 10); 16], 8, true, 8),
-            3
-        );
-    }
-
-    #[test]
-    fn local_pool_respects_cpu_and_folder_contention() {
-        let files = vec![file("e", 1, 0); 2048];
-        assert_eq!(local_workers(&files, 64, true, 4), 4);
-        assert_eq!(local_workers(&files, 64, false, 4), 8);
-        assert_eq!(local_workers(&files, 64, true, 32), 8);
-        assert_eq!(local_workers(&files, 16, false, 32), 16);
-    }
-
-    #[test]
-    fn heavy_tail_starts_first_and_leaves_the_inventory_intact() {
-        let mut files = vec![file("a/small", 1, 256 << 10); 128];
-        files.push(file("a/medium", 1, 6 << 20));
-        files.push(file("a/bigger", 1, 14 << 20));
-        let queue = CopySchedule::new(&files, 4, None);
-        assert_eq!(queue.workers, 4);
-        assert!(std::ptr::eq(queue.files[0], &files[129]));
-        assert!(std::ptr::eq(queue.files[1], &files[128]));
-        assert_eq!(files[0].snapshot.len, 256 << 10);
-        assert_eq!(queue.files.len(), files.len());
-        for (planned, queued) in files[..128].iter().zip(&queue.files[2..]) {
-            assert!(std::ptr::eq(planned, *queued));
-        }
-    }
-
-    #[test]
-    fn interleaving_preserves_every_item_and_breaks_ties_by_folder() {
-        let files = [
-            file("a/0", 1, 0),
-            file("a/1", 1, 5 << 20),
-            file("a/2", 1, 32),
-            file("a/3", 1, 1),
-            file("b/0", 1, 5 << 20),
-            file("b/1", 1, 13),
-            file("c/0", 1, 12 << 20),
-        ];
-        let queue = CopySchedule::new(&files, 8, None);
-        assert_eq!(queue.workers, files.len());
-        let actual: Vec<_> = queue
-            .files
-            .iter()
-            .map(|f| f.source.to_str().unwrap())
+    fn mixed_nvme_workload_uses_coscheduled_lanes_with_dominant_boost() {
+        let mut files: Vec<PlannedFile> = (0..512)
+            .map(|i| file(&format!("d{}/f{i}", i % 16), 1, i as u64, 8 << 10))
             .collect();
-        assert_eq!(actual, ["c/0", "b/0", "a/1", "a/0", "b/1", "a/2", "a/3"]);
+        files.push(file("huge.iso", 1, 9999, 1536 << 20));
+        let topo = nvme_topo(FsKind::Ext4, FsKind::Btrfs, false);
+        let sched = CopySchedule::new(&files, 8, 32, Some(topo));
+        assert!(sched.reported_workers <= 8 && sched.reported_workers >= 2);
+        match sched.mode {
+            ScheduleMode::CoScheduled {
+                large,
+                small_chunks,
+                bw_workers,
+                dominant_stripes,
+                sm_write_workers,
+                sm_read_workers,
+                ..
+            } => {
+                assert_eq!(large.len(), 1);
+                assert_eq!(large[0].snapshot.len, 1536 << 20);
+                assert!(!small_chunks.is_empty());
+                assert_eq!(bw_workers, 1);
+                assert_eq!(dominant_stripes, 4);
+                assert!(sm_write_workers <= 3);
+                assert!(sm_read_workers >= 8);
+            }
+            _ => panic!("expected CoScheduled mode for straggler workload"),
+        }
     }
 
     #[test]
-    fn a_btrfs_selection_may_include_other_volumes() {
-        let mut files = vec![file("a/local", 1, 64 << 20); 12];
-        let local = CopySchedule::new(&files, 32, Some(1));
-        assert_eq!(local.workers, 4);
-        assert!(
-            local
-                .files
-                .iter()
-                .zip(&files)
-                .all(|(a, b)| std::ptr::eq(*a, b))
-        );
-
-        files.push(file("b/foreign", 2, 8 << 20));
-        let mixed = CopySchedule::new(&files, 32, Some(1));
-        assert_eq!(mixed.workers, 8);
-        assert_eq!(mixed.files[0].snapshot.dev, 2);
-        assert_eq!(CopySchedule::new(&files, 2, Some(1)).workers, 2);
+    fn btrfs_source_single_huge_prefers_single_stream_pipeline_over_stripes() {
+        let files = [file("huge.iso", 1, 1, 1536 << 20)];
+        let topo = nvme_topo(FsKind::Btrfs, FsKind::Ext4, false);
+        let sched = CopySchedule::new(&files, 8, 32, Some(topo));
+        match sched.mode {
+            ScheduleMode::Flat {
+                stripe_workers,
+                parallel_single,
+                ..
+            } => {
+                assert_eq!(stripe_workers, 1);
+                assert!(parallel_single);
+            }
+            _ => panic!("expected Flat single-file mode"),
+        }
     }
 
     #[test]
-    fn local_btrfs_keeps_large_files_first_if_cloning_is_unavailable() {
-        let files = [
-            file("a/empty", 1, 0),
-            file("a/short", 1, 512),
-            file("b/medium", 1, 8 << 20),
-        ];
-        let queue = CopySchedule::new(&files, 8, Some(1));
-        assert!(std::ptr::eq(queue.files[0], &files[2]));
-        assert!(std::ptr::eq(queue.files[1], &files[0]));
+    fn ext4_same_disk_single_huge_enables_striped_copy() {
+        let files = [file("huge.iso", 1, 1, 1536 << 20)];
+        let topo = nvme_topo(FsKind::Ext4, FsKind::Ext4, true);
+        let sched = CopySchedule::new(&files, 8, 32, Some(topo));
+        match sched.mode {
+            ScheduleMode::Flat {
+                stripe_workers,
+                parallel_single,
+                ..
+            } => {
+                assert_eq!(stripe_workers, 4);
+                assert!(!parallel_single);
+            }
+            _ => panic!("expected Flat single-file striped mode"),
+        }
     }
 
     #[test]
-    fn empty_and_serial_plans_do_not_need_reordering() {
-        assert_eq!(CopySchedule::new(&[], 8, None).workers, 0);
-        let files = [file("x", 1, 0), file("y", 1, u64::MAX)];
-        assert_eq!(CopySchedule::new(&files[..1], 8, None).workers, 1);
-        let serial = CopySchedule::new(&files, 1, None);
-        assert_eq!(serial.workers, 1);
-        assert_eq!(serial.files[0].snapshot.len, 0);
+    fn pure_small_files_on_nvme_ext4_use_coupled_sliding_window_pool() {
+        let files: Vec<PlannedFile> = (0..1024)
+            .map(|i| file(&format!("d{}/f{i}", i % 32), 1, i as u64, 4 << 10))
+            .collect();
+        let topo = nvme_topo(FsKind::Ext4, FsKind::Ext4, true);
+        let sched = CopySchedule::new(&files, 8, 32, Some(topo));
+        match sched.mode {
+            ScheduleMode::SmallPool {
+                chunks,
+                write_workers,
+                decoupled,
+                ..
+            } => {
+                assert!(!chunks.is_empty());
+                assert_eq!(write_workers, 8);
+                assert!(!decoupled);
+            }
+            _ => panic!("expected SmallPool for same-disk ext4 small files"),
+        }
+    }
+
+    #[test]
+    fn btrfs_small_files_cap_writers_to_four_while_keeping_high_readers() {
+        let files: Vec<PlannedFile> = (0..1024)
+            .map(|i| file(&format!("d{}/f{i}", i % 32), 1, i as u64, 4 << 10))
+            .collect();
+        let topo = nvme_topo(FsKind::Ext4, FsKind::Btrfs, false);
+        let sched = CopySchedule::new(&files, 8, 32, Some(topo));
+        match sched.mode {
+            ScheduleMode::SmallPool {
+                read_workers,
+                write_workers,
+                decoupled,
+                ..
+            } => {
+                assert!(decoupled);
+                assert_eq!(write_workers, 4);
+                assert_eq!(read_workers, 16);
+            }
+            _ => panic!("expected decoupled SmallPool for ext4->btrfs small files"),
+        }
+        // Em orçamento conservador (Maquina DEV, budget <= 4), mantém modo acoplado L1-hot
+        // com fronteira WILLNEED sem criar threads extras de leitura.
+        let dev_sched = CopySchedule::new(&files, 4, 8, Some(topo));
+        match dev_sched.mode {
+            ScheduleMode::SmallPool {
+                write_workers,
+                decoupled,
+                ..
+            } => {
+                assert!(!decoupled);
+                assert_eq!(write_workers, 4);
+            }
+            _ => panic!("expected coupled SmallPool for budget <= 4 on btrfs"),
+        }
+    }
+
+    #[test]
+    fn hdd_serializes_and_sorts_by_inode_without_coscheduling() {
+        let mut files: Vec<PlannedFile> = (0..256)
+            .map(|i| file(&format!("d{}/f{i}", i % 4), 1, 1000 - i as u64, 4 << 10))
+            .collect();
+        files.push(file("big.bin", 1, 5, 256 << 20));
+        let hdd = VolumeTopology {
+            fs: FsKind::Ext4,
+            media: MediaKind::Hdd,
+            st_dev: 1,
+            mount_dev: Some((8, 1)),
+            disk_id: Some((8, 0)),
+        };
+        let topo = CopyTopology::from_volumes(hdd, hdd);
+        let sched = CopySchedule::new(&files, 8, 32, Some(topo));
+        match sched.mode {
+            ScheduleMode::Flat {
+                files,
+                workers,
+                stripe_workers,
+                ..
+            } => {
+                assert_eq!(workers, 1);
+                assert_eq!(stripe_workers, 1);
+                assert_eq!(files[0].snapshot.ino, 5);
+            }
+            _ => panic!("HDD must never co-schedule random IOPS with sequential streams"),
+        }
+    }
+
+    #[test]
+    fn same_btrfs_subvolumes_stay_on_reflink_fast_path() {
+        let files: Vec<PlannedFile> = (0..256)
+            .map(|i| file(&format!("f{i}"), 53, i as u64, 4 << 10))
+            .collect();
+        let src = VolumeTopology {
+            fs: FsKind::Btrfs,
+            media: MediaKind::Nvme,
+            st_dev: 53,
+            mount_dev: Some((0, 35)),
+            disk_id: Some((259, 0)),
+        };
+        let dst = VolumeTopology { st_dev: 58, ..src };
+        let topo = CopyTopology::from_volumes(src, dst);
+        let sched = CopySchedule::new(&files, 32, 32, Some(topo));
+        match sched.mode {
+            ScheduleMode::Flat { workers, .. } => assert_eq!(workers, 4),
+            _ => panic!("same-FS Btrfs subvolumes should use Reflink flat schedule"),
+        }
+    }
+
+    #[test]
+    fn serial_budget_never_reorders_or_spawns_extra_workers() {
+        let files = [file("x", 1, 20, 0), file("y", 1, 10, 500 << 20)];
+        let topo = nvme_topo(FsKind::Ext4, FsKind::Btrfs, false);
+        let sched = CopySchedule::new(&files, 1, 32, Some(topo));
+        assert_eq!(sched.reported_workers, 1);
+        match sched.mode {
+            ScheduleMode::Flat {
+                files,
+                workers,
+                stripe_workers,
+                parallel_single,
+                ..
+            } => {
+                assert_eq!(workers, 1);
+                assert_eq!(stripe_workers, 1);
+                assert!(!parallel_single);
+                assert_eq!(files[0].snapshot.len, 0);
+            }
+            _ => panic!("budget=1 must stay Flat serial"),
+        }
     }
 }

@@ -1,11 +1,15 @@
 //! Pastas abertas sem seguir links e o nome final dos arquivos prontos.
-use std::ffi::{CString, OsStr};
+use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::platform::unix_copier::{entry_name, path_to_cstring};
+
+/// Em kernels antigos sem `linkat(AT_EMPTY_PATH)` para usuário comum, pula direto para `/proc/self/fd`.
+static LINKAT_EMPTY_PATH_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
 
 /// Opens a destination folder with the kernel refusing a symlink in ANY component of the path
 /// (`openat2` + `RESOLVE_NO_SYMLINKS`, Linux 5.6+): one call instead of one `lstat` per component,
@@ -105,31 +109,37 @@ fn open_dir_beneath_raw(dir: &Path, roots: &[PathBuf]) -> io::Result<Option<File
 /// existing entry (`EEXIST`).
 pub fn publish_tmpfile(file: &File, dir: &File, name: &OsStr) -> io::Result<()> {
     let c_name = entry_name(name)?;
-    // Direct form first: recent kernels accept it for a file this process opened itself; older ones
-    // want a capability and answer ENOENT, and then the `/proc` form below does the same job.
-    // SAFETY: os dois descritores estão abertos e os nomes terminam em NUL.
-    let rc = unsafe {
-        libc::linkat(
-            file.as_raw_fd(),
-            c"".as_ptr(),
-            dir.as_raw_fd(),
-            c_name.as_ptr(),
-            libc::AT_EMPTY_PATH,
-        )
-    };
-    if rc == 0 {
-        return Ok(());
+    if !LINKAT_EMPTY_PATH_UNSUPPORTED.load(Ordering::Relaxed) {
+        // Direct form first: recent kernels accept it for a file this process opened itself; older
+        // ones want a capability and answer ENOENT, and then the `/proc` form below does the job.
+        // SAFETY: os dois descritores estão abertos e os nomes terminam em NUL.
+        let rc = unsafe {
+            libc::linkat(
+                file.as_raw_fd(),
+                c"".as_ptr(),
+                dir.as_raw_fd(),
+                c_name.as_ptr(),
+                libc::AT_EMPTY_PATH,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::ENOENT) {
+            return Err(err);
+        }
+        LINKAT_EMPTY_PATH_UNSUPPORTED.store(true, Ordering::Relaxed);
     }
-    let err = io::Error::last_os_error();
-    if err.raw_os_error() != Some(libc::ENOENT) {
-        return Err(err);
-    }
-    let c_fd = CString::new(format!("/proc/self/fd/{}", file.as_raw_fd())).unwrap();
-    // SAFETY: `dir` está aberto e os nomes terminam em NUL.
+    let mut path_buf = [0u8; 40];
+    let mut cursor = &mut path_buf[..];
+    write!(cursor, "/proc/self/fd/{}\0", file.as_raw_fd())
+        .map_err(|_| io::Error::other("proc fd path overflow"))?;
+    // SAFETY: `dir` está aberto e `path_buf` e `c_name` terminam em NUL.
     let rc = unsafe {
         libc::linkat(
             libc::AT_FDCWD,
-            c_fd.as_ptr(),
+            path_buf.as_ptr().cast(),
             dir.as_raw_fd(),
             c_name.as_ptr(),
             libc::AT_SYMLINK_FOLLOW,

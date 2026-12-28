@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::{CopyConflictMode, FileSnapshot, PlannedFile};
 use crate::core::operation_progress::CancelToken;
 use crate::core::paths::{is_filesystem_root, is_same_or_child, normalize_lexical};
-use crate::platform::copier::{cancelled_error, open_source_guarded};
+use crate::platform::copier::{cancelled_error, open_source_at, open_source_guarded};
 use crate::platform::fs_ops::{
     check_exact_path, file_snapshot_from_metadata, file_snapshot_with_id, is_link_or_reparse,
     same_path,
@@ -99,27 +99,35 @@ impl PlannedFile {
     }
 
     pub(super) fn open_source(&self) -> io::Result<fs::File> {
-        self.open_checked().map(|(src, _)| src)
+        self.open_checked().map(|(src, _, _)| src)
     }
 
-    fn open_checked(&self) -> io::Result<(fs::File, FileSnapshot)> {
+    pub(super) fn open_source_with_blocks(&self) -> io::Result<(fs::File, u64)> {
+        self.open_checked().map(|(src, _, blocks)| (src, blocks))
+    }
+
+    /// Abre a origem via `openat` na pasta já aberta (`O_PATH`), evitando re-caminhar o prefixo
+    /// completo no VFS em lotes de arquivos pequenos da mesma pasta.
+    pub(super) fn open_source_at_with_blocks(
+        &self,
+        src_dir: Option<&fs::File>,
+    ) -> io::Result<(fs::File, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let src = match (src_dir, self.source.file_name()) {
+            (Some(dir), Some(name)) => open_source_at(dir, name)?,
+            _ => open_source_guarded(&self.source, &self.snapshot)?,
+        };
+        let meta = src.metadata()?;
+        check_source(self, &meta)?;
+        Ok((src, meta.blocks()))
+    }
+
+    fn open_checked(&self) -> io::Result<(fs::File, FileSnapshot, u64)> {
+        use std::os::unix::fs::MetadataExt;
         let src = open_source_guarded(&self.source, &self.snapshot)?;
-        let current = check_source(self, &src.metadata()?)?;
-        Ok((src, current))
-    }
-
-    /// A dica é opcional e só vale para o mesmo arquivo local do inventário.
-    /// Feche o descritor e libere a trava antes de copiar o item da vez.
-    pub(super) fn prefetch(&self) {
-        if self.snapshot.len > 0
-            && let Ok((src, current)) = self.open_checked()
-        {
-            if (current.dev, current.ino) == (self.snapshot.dev, self.snapshot.ino) {
-                crate::platform::fs_ops::hint_read_soon(&src, current.len);
-            }
-            // Um fork concorrente pode manter o descritor aberto até o exec.
-            let _ = src.unlock();
-        }
+        let meta = src.metadata()?;
+        let current = check_source(self, &meta)?;
+        Ok((src, current, meta.blocks()))
     }
 
     /// Mantém o descritor aberto até a segunda conferência, imediatamente antes da publicação.

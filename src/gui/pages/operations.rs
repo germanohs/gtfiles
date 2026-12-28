@@ -43,7 +43,7 @@ impl GtApp {
             )
         } else {
             let clear = ops.iter().any(|task| !task.is_running).then(|| {
-                row().child(
+                row().w_full().child(
                     Button::new(t!("Limpar concluídas", "Clear completed"))
                         .icon(&icons::BROOM)
                         .control_size(ControlSize::Small)
@@ -88,24 +88,40 @@ impl GtApp {
 }
 
 fn operation_card(k: &Kit, task: &OperationTask) -> El {
+    let bar_color = if task.is_running {
+        k.c.text_accent
+    } else if task.error_count > 0 {
+        k.c.warning.fg
+    } else if task.cancelled {
+        k.c.text_muted
+    } else {
+        k.c.success.fg
+    };
     let progress = Progress::new(progress_fraction(task))
-        .color(k.c.text_accent)
+        .color(bar_color)
         .build(k)
         .label(task.summary.as_str());
+    let details = match &task.progress {
+        Some(progress) => Some(progress_details(k, task, progress)),
+        None => task.simple_percent.map(|pct| {
+            row().w_full().child(
+                text(format!("{pct}%"))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted),
+            )
+        }),
+    };
     panel(k)
         .key(format!("op-{}", task.id))
         .role("group")
         .label(task.summary.as_str())
+        .w_full()
         .px(16.0)
         .py(12.0)
         .gap(8.0)
         .child(operation_header(k, task))
         .child(progress)
-        .children(
-            task.progress
-                .as_ref()
-                .map(|progress| progress_details(k, task, progress)),
-        )
+        .children(details)
         .children(current_file(k, task))
         .children((task.error_count > 0).then(|| error_row(k, task)))
 }
@@ -144,12 +160,21 @@ fn operation_header(k: &Kit, task: &OperationTask) -> El {
         .child(icon(glyph, 20.0).color(color).shrink())
         .child(names);
     if task.is_running {
+        let cancelling = task.is_cancelling();
         return head.children(task.cancel.is_some().then(|| {
-            tool(&icon::STOP, t!("Cancelar", "Cancel"))
-                .on_press(move |s: &mut GtApp| s.ctrl.cancel_operation(id))
-                .build(k)
-                .key(format!("cancel-{id}"))
-                .keyboard_focus_only()
+            tool(
+                &icon::STOP,
+                if cancelling {
+                    t!("Cancelando…", "Canceling…")
+                } else {
+                    t!("Cancelar", "Cancel")
+                },
+            )
+            .disabled(cancelling)
+            .on_press(move |s: &mut GtApp| s.ctrl.cancel_operation(id))
+            .build(k)
+            .key(format!("cancel-{id}"))
+            .keyboard_focus_only()
         }));
     }
     let (state, label) = if task.error_count > 0 {
@@ -176,6 +201,9 @@ fn operation_header(k: &Kit, task: &OperationTask) -> El {
 }
 
 fn phase_text(task: &OperationTask) -> String {
+    if task.is_cancelling() {
+        return t!("Cancelando…", "Canceling…").into();
+    }
     let progress = match &task.progress {
         Some(progress) if task.is_running => progress,
         None if task.is_running && task.status_text.is_empty() => {
@@ -190,13 +218,46 @@ fn phase_text(task: &OperationTask) -> String {
         OperationPhase::ChangingPermissions => {
             t!("Alterando permissões…", "Changing permissions…").into()
         }
-        OperationPhase::Scanning => tf!(
-            "Inventariando… {} arquivos · {}",
-            "Taking inventory… {} files · {}",
-            format_integer(progress.total_files),
-            format_size(progress.total_bytes)
-        ),
-        OperationPhase::Preparing => t!("Preparando destino…", "Preparing destination…").into(),
+        OperationPhase::Scanning => {
+            if progress.total_directories > 0 {
+                tf!(
+                    "Inventariando… {} arquivos · {} pastas · {}",
+                    "Taking inventory… {} files · {} folders · {}",
+                    format_integer(progress.total_files),
+                    format_integer(progress.total_directories),
+                    format_size(progress.total_bytes)
+                )
+            } else {
+                tf!(
+                    "Inventariando… {} arquivos · {}",
+                    "Taking inventory… {} files · {}",
+                    format_integer(progress.total_files),
+                    format_size(progress.total_bytes)
+                )
+            }
+        }
+        OperationPhase::Preparing => {
+            if progress.total_directories > 0 {
+                tf!(
+                    "Preparando destino… {} / {} pastas",
+                    "Preparing destination… {} / {} folders",
+                    format_integer(progress.completed_directories),
+                    format_integer(progress.total_directories)
+                )
+            } else {
+                t!("Preparando destino…", "Preparing destination…").into()
+            }
+        }
+        OperationPhase::Syncing if task.kind == OperationKind::Move => t!(
+            "Movendo: sincronizando gravação no disco…",
+            "Moving: syncing writes to disk…"
+        )
+        .into(),
+        OperationPhase::Syncing => t!(
+            "Sincronizando gravação no disco…",
+            "Syncing writes to disk…"
+        )
+        .into(),
         OperationPhase::Copying if progress.is_finishing_write() => {
             t!("Finalizando a gravação…", "Finishing writes…").into()
         }
@@ -218,10 +279,15 @@ fn phase_text(task: &OperationTask) -> String {
 
 fn progress_fraction(task: &OperationTask) -> Option<f32> {
     if !task.is_running {
-        if task.kind == OperationKind::Permissions && (task.cancelled || task.error_count > 0) {
-            return task.progress.as_ref().map(|p| (p.percent() / 100.0) as f32);
+        if !task.cancelled && task.error_count == 0 {
+            return Some(1.0);
         }
-        return Some(1.0);
+        return task
+            .progress
+            .as_ref()
+            .map(|p| (p.percent() / 100.0) as f32)
+            .or_else(|| task.simple_percent.map(|pct| f32::from(pct) / 100.0))
+            .or(Some(0.0));
     }
     match &task.progress {
         Some(progress) => (!task.is_indeterminate()).then(|| (progress.percent() / 100.0) as f32),
@@ -232,20 +298,41 @@ fn progress_fraction(task: &OperationTask) -> Option<f32> {
     }
 }
 
+fn eta_for(progress: &OperationProgress) -> String {
+    let left_bytes = progress
+        .total_bytes
+        .saturating_sub(progress.progress_bytes());
+    if left_bytes > 0 && progress.bytes_per_second >= 1.0 {
+        return fmt_eta(left_bytes, progress.bytes_per_second);
+    }
+    let left_files = progress
+        .total_files
+        .saturating_sub(progress.completed_files);
+    if left_files > 0 && progress.files_per_second >= 0.1 {
+        return fmt_eta(left_files, progress.files_per_second);
+    }
+    "—".into()
+}
+
 /// Volume, velocidade, tempo restante e threads.
 fn progress_details(k: &Kit, task: &OperationTask, progress: &OperationProgress) -> El {
     let detail = |label: String| text(label).font(k.ty.small).color(k.c.text_muted);
+    let profile = &task.profile;
     if task.kind == OperationKind::Permissions {
         let count = |done, total| format!("{}/{}", format_integer(done), format_integer(total));
         let limit = if progress.phase == OperationPhase::Scanning {
-            task.profile.scanners
+            profile.scanners
         } else {
-            task.profile.workers
+            profile.workers
         };
-        return row()
-            .w_full()
-            .gaps(4.0, 12.0)
-            .flex_wrap()
+        let mut row_el = row().w_full().gaps(4.0, 12.0).flex_wrap();
+        if progress.phase != OperationPhase::Scanning {
+            row_el = row_el.child(detail(format!(
+                "{}%",
+                format_decimal(progress.percent(), 1)
+            )));
+        }
+        return row_el
             .child(detail(tf!(
                 "{} arquivos",
                 "{} files",
@@ -259,44 +346,6 @@ fn progress_details(k: &Kit, task: &OperationTask, progress: &OperationProgress)
             .child(detail(format_elapsed_precise(progress.elapsed)))
             .child(detail(tf!("Até {} threads", "Up to {} threads", limit)));
     }
-    let mut details = row()
-        .w_full()
-        .gaps(4.0, 12.0)
-        .flex_wrap()
-        .child(detail(format!(
-            "{}%",
-            format_decimal(progress.percent(), 1)
-        )))
-        .child(detail(tf!(
-            "{} / {} arquivos",
-            "{} / {} files",
-            format_integer(progress.completed_files),
-            format_integer(progress.total_files)
-        )));
-    if progress.total_bytes > 0 {
-        details = details.child(detail(format!(
-            "{} / {}",
-            format_size(progress.progress_bytes()),
-            format_size(progress.total_bytes)
-        )));
-    }
-    if task.is_running && !progress.is_finishing_write() {
-        let left = progress
-            .total_bytes
-            .saturating_sub(progress.progress_bytes());
-        details = details
-            .child(detail(fmt_rate(progress.bytes_per_second)))
-            .child(detail(tf!(
-                "{} arq/s",
-                "{} files/s",
-                format_integer(progress.files_per_second as u64)
-            )))
-            .child(detail(format!(
-                "ETA {}",
-                fmt_eta(left, progress.bytes_per_second)
-            )));
-    }
-    let profile = &task.profile;
     let threads = match progress.copy_workers {
         Some(workers) => detail(tf!(
             "Cópia · {} de {} workers",
@@ -305,8 +354,8 @@ fn progress_details(k: &Kit, task: &OperationTask, progress: &OperationProgress)
             profile.workers
         ))
         .help(tf!(
-            "Cada worker copia um arquivo por vez. A varredura usa até {} threads.",
-            "Each worker copies one file at a time. Scanning uses up to {} threads.",
+            "Executores ativos na fila de cópia (ajustados à topologia do disco e ao tamanho dos arquivos). A varredura usa até {} threads.",
+            "Active workers in the copy queue (tuned to drive topology and file sizes). Scanning uses up to {} threads.",
             profile.scanners
         )),
         None => detail(tf!(
@@ -316,20 +365,106 @@ fn progress_details(k: &Kit, task: &OperationTask, progress: &OperationProgress)
             profile.workers
         )),
     };
+
+    // Durante o inventário e a preparação ainda não há transferência de bytes nem taxa/ETA real.
+    if task.is_running && progress.phase == OperationPhase::Scanning {
+        return row()
+            .w_full()
+            .gaps(4.0, 12.0)
+            .flex_wrap()
+            .child(detail(format_elapsed_precise(progress.elapsed)))
+            .child(threads);
+    }
+    if task.is_running && progress.phase == OperationPhase::Preparing {
+        let mut prep = row().w_full().gaps(4.0, 12.0).flex_wrap().child(detail(tf!(
+            "{} arquivos",
+            "{} files",
+            format_integer(progress.total_files)
+        )));
+        if progress.total_bytes > 0 {
+            prep = prep.child(detail(format_size(progress.total_bytes)));
+        }
+        return prep
+            .child(detail(format_elapsed_precise(progress.elapsed)))
+            .child(threads);
+    }
+
+    let mut details = row()
+        .w_full()
+        .gaps(4.0, 12.0)
+        .flex_wrap()
+        .child(detail(format!(
+            "{}%",
+            format_decimal(progress.percent(), 1)
+        )));
+    if progress.total_files > 0 || progress.total_directories == 0 {
+        details = details.child(detail(tf!(
+            "{} / {} arquivos",
+            "{} / {} files",
+            format_integer(progress.completed_files),
+            format_integer(progress.total_files)
+        )));
+    } else {
+        details = details.child(detail(tf!(
+            "{} / {} pastas",
+            "{} / {} folders",
+            format_integer(progress.completed_directories),
+            format_integer(progress.total_directories)
+        )));
+    }
+    if progress.total_bytes > 0 {
+        details = details.child(detail(format!(
+            "{} / {}",
+            format_size(progress.progress_bytes()),
+            format_size(progress.total_bytes)
+        )));
+    }
+    if task.is_running
+        && !progress.is_finishing_write()
+        && progress.phase != OperationPhase::Syncing
+    {
+        if progress.total_bytes > 0 {
+            details = details.child(detail(fmt_rate(progress.bytes_per_second)));
+        }
+        details = details
+            .child(detail(tf!(
+                "{} arq/s",
+                "{} files/s",
+                format_integer(progress.files_per_second.round() as u64)
+            )))
+            .child(detail(format!("ETA {}", eta_for(progress))));
+    } else if !task.is_running {
+        if progress.completed_bytes > 0 && progress.bytes_per_second >= 1.0 {
+            details = details.child(detail(fmt_rate(progress.bytes_per_second)));
+        }
+        if progress.completed_files > 0 && progress.files_per_second >= 1.0 {
+            details = details.child(detail(tf!(
+                "{} arq/s",
+                "{} files/s",
+                format_integer(progress.files_per_second.round() as u64)
+            )));
+        }
+    }
     details
         .child(detail(format_elapsed_precise(progress.elapsed)))
         .child(threads)
 }
 
 fn current_file(k: &Kit, task: &OperationTask) -> Option<El> {
-    let file = &task.progress.as_ref()?.current_file;
-    (task.is_running && !file.is_empty()).then(|| {
-        text(file.as_str())
+    if !task.is_running || task.is_cancelling() {
+        return None;
+    }
+    let progress = task.progress.as_ref()?;
+    if progress.phase == OperationPhase::Syncing || progress.current_file.is_empty() {
+        return None;
+    }
+    Some(
+        text(progress.current_file.as_str())
             .font(k.ty.small)
             .color(k.c.text_muted)
             .truncate()
-            .w_full()
-    })
+            .w_full(),
+    )
 }
 
 fn error_row(k: &Kit, task: &OperationTask) -> El {

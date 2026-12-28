@@ -1,10 +1,13 @@
-//! Preparação das pastas e publicação atômica dos arquivos copiados.
+//! Preparação das pastas, execução multi-pista (banda × IOPS) e publicação atômica dos arquivos.
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use uuid::Uuid;
 
-use super::copy_schedule::CopySchedule;
+use super::copy_schedule::{CopySchedule, ScheduleMode};
+use super::small_coupled::run_small_coupled;
+use super::small_pipeline::{SmallPipelineConfig, run_small_pipeline};
 use super::validate::{probe_destination_path, validate_destination_path};
 use super::{
     CopyConflictMode, Destination, FileOperationService, OperationLog, OperationPlan, PlannedFile,
@@ -12,19 +15,21 @@ use super::{
 use crate::core::operation_progress::{CancelToken, OperationPhase};
 use crate::core::parallel::for_each_batched;
 use crate::core::paths::normalize_lexical;
+use crate::platform::DirCache;
 use crate::platform::copier::{
     NativeCopier, cancelled_error, make_dir_at, open_dir_no_symlinks, publish_tmpfile,
     rename_noreplace,
 };
-use crate::platform::fs_ops::{
-    atomic_replace, is_btrfs, is_link_or_reparse, set_owner_rw_permissions, volume_id,
-};
+use crate::platform::fs_ops::{atomic_replace, is_link_or_reparse, set_owner_rw_permissions};
+use crate::platform::linux::copy_affinity;
+use crate::platform::linux::storage_topology::CopyTopology;
 
 impl FileOperationService {
     pub(super) fn execute_copy(
         &self,
         plan: &OperationPlan,
         dest: Destination<'_>,
+        scanners: usize,
         workers: usize,
         log: &OperationLog,
         cancel: &CancelToken,
@@ -40,6 +45,7 @@ impl FileOperationService {
             return;
         }
         // Os pais são criados antes dos filhos, em paralelo dentro do mesmo nível.
+        // Cada thread mantém o último descritor `O_PATH` da pasta-mãe aberta sem seguir links.
         for level in plan.directory_levels(|d| d.target.as_deref()).into_values() {
             if cancel.is_cancelled() {
                 break;
@@ -50,10 +56,10 @@ impl FileOperationService {
                 16,
                 cancel,
                 "gt-mkdir",
-                || (),
-                |_, dir| {
+                DirCache::default,
+                |dir_cache, dir| {
                     let target = dir.target.as_deref().expect("pasta com destino");
-                    match create_destination_dir(target) {
+                    match create_destination_dir(target, dir_cache) {
                         Ok(created) => {
                             if created {
                                 restrict_dir_mode(target, dir.mode);
@@ -77,7 +83,7 @@ impl FileOperationService {
                 Destination::Folder(path) => Some(path),
                 Destination::BesideSource => None,
             };
-            self.copy_plan(plan, folder, workers, log, cancel);
+            self.copy_plan(plan, folder, scanners, workers, log, cancel);
         }
     }
 
@@ -85,6 +91,7 @@ impl FileOperationService {
         &self,
         plan: &OperationPlan,
         dest: Option<&Path>,
+        scanners_budget: usize,
         budget: usize,
         log: &OperationLog,
         cancel: &CancelToken,
@@ -93,56 +100,404 @@ impl FileOperationService {
             log.phase(OperationPhase::Copying);
             return;
         }
-        let btrfs_dev = if let Some(dest) = dest
-            && is_btrfs(dest)
-        {
-            fs::metadata(dest).ok().and_then(|m| volume_id(dest, &m))
-        } else {
-            None
-        };
+        let topology = detect_copy_topology(&plan.files[0], dest);
         // A fila reordena referências, sem mover o inventário. Só os itens do
         // primeiro trecho consultam o registro, inclusive em seleções mistas.
         let selected = &plan.files[..plan.root_files];
-        let queue = CopySchedule::new(&plan.files, budget, btrfs_dev);
-        let workers = queue.workers;
-        log.metrics.set_copy_workers(workers);
+        let schedule = CopySchedule::new(&plan.files, budget, scanners_budget, topology);
+        log.metrics.set_copy_workers(schedule.reported_workers);
         log.phase(OperationPhase::Copying);
         if cancel.is_cancelled() {
             return;
         }
-        let preferred = (queue.prefer_performance && workers > 1)
-            .then(crate::platform::linux::copy_affinity::performance_cpus)
-            .flatten();
+        let topo = schedule.topology;
+        let prefer_pcores = schedule.prefer_performance;
 
-        // A fila distribui um arquivo ou um pequeno lote por vez. O cancelamento
-        // continua sendo verificado antes de cada item.
-        for_each_batched(
-            &queue.files,
-            workers,
-            queue.batch,
-            cancel,
-            "gt-copy",
-            || {
-                let affinity = preferred
-                    .as_deref()
-                    .and_then(|cpus| crate::platform::linux::copy_affinity::prefer(cpus, workers));
-                let mut copier = NativeCopier::new();
-                copier.keep_source = plan.keep_source;
-                copier.continuous_write = self.continuous_write;
-                // A fila já traz os maiores arquivos a transferir primeiro.
-                copier.configure_parallelism(
-                    queue.files.iter().map(|file| file.snapshot.len),
+        match schedule.mode {
+            ScheduleMode::Flat {
+                files,
+                batch,
+                workers,
+                stripe_workers,
+                parallel_single,
+            } => {
+                let preferred = (prefer_pcores && workers > 1)
+                    .then(copy_affinity::performance_cpus)
+                    .flatten();
+                for_each_batched(
+                    &files,
+                    workers,
+                    batch,
+                    cancel,
+                    "gt-copy",
+                    || {
+                        let affinity = preferred
+                            .as_deref()
+                            .and_then(|cpus| copy_affinity::prefer(cpus, workers));
+                        let mut copier = self.make_copier(plan.keep_source, topo);
+                        copier.configure_parallelism(
+                            files.iter().map(|f| f.snapshot.len),
+                            workers,
+                            budget,
+                        );
+                        if parallel_single {
+                            copier.parallel_ranges = true;
+                        }
+                        copier.stripe_workers = stripe_workers;
+                        (copier, affinity)
+                    },
+                    |(copier, _affinity), file| {
+                        let is_selected =
+                            selected.as_ptr_range().contains(&std::ptr::from_ref(*file));
+                        copy_and_count(file, is_selected, copier, log, cancel);
+                    },
+                );
+            }
+            ScheduleMode::SmallPool {
+                chunks,
+                medium,
+                read_workers,
+                write_workers,
+                decoupled,
+            } => {
+                let next_med = AtomicUsize::new(0);
+                let cfg = SmallPipelineConfig {
+                    chunks: &chunks,
+                    read_workers,
+                    write_workers,
+                    selected,
+                    prefer_pcores,
+                    topology: topo,
+                    keep_source: plan.keep_source,
+                };
+                let on_idle = |copier: &mut NativeCopier| {
+                    copier.continuous_write = self.continuous_write;
+                    drain_slice(&medium, &next_med, selected, copier, log, cancel);
+                };
+                if decoupled {
+                    run_small_pipeline(cfg, log, cancel, on_idle);
+                } else {
+                    run_small_coupled(cfg, log, cancel, on_idle);
+                }
+            }
+            ScheduleMode::BandwidthPool {
+                large,
+                medium,
+                workers,
+                dominant_stripes,
+                dominant_parallel,
+            } => {
+                self.run_bandwidth_pool(
+                    &large,
+                    &medium,
                     workers,
                     budget,
+                    dominant_stripes,
+                    dominant_parallel,
+                    prefer_pcores,
+                    plan.keep_source,
+                    topo,
+                    selected,
+                    log,
+                    cancel,
                 );
-                (copier, affinity)
-            },
-            |(copier, _affinity), file| {
-                queue.prefetch();
-                let selected = selected.as_ptr_range().contains(&std::ptr::from_ref(*file));
-                copy_and_count(file, selected, copier, log, cancel);
-            },
-        );
+            }
+            ScheduleMode::CoScheduled {
+                large,
+                medium,
+                small_chunks,
+                bw_workers,
+                dominant_stripes,
+                dominant_parallel,
+                sm_read_workers,
+                sm_write_workers,
+                sm_decoupled,
+            } => {
+                let next_large = AtomicUsize::new(0);
+                let next_med = AtomicUsize::new(0);
+                let preferred = prefer_pcores
+                    .then(copy_affinity::performance_cpus)
+                    .flatten();
+
+                std::thread::scope(|scope| {
+                    // Pista 1 (Banda): inicia imediatamente os arquivos grandes (e depois os médios).
+                    for idx in 0..bw_workers {
+                        let large = &large;
+                        let medium = &medium;
+                        let next_large = &next_large;
+                        let next_med = &next_med;
+                        let preferred = preferred.as_deref();
+                        let _ = std::thread::Builder::new()
+                            .name(format!("gt-copy-bw-{idx}"))
+                            .spawn_scoped(scope, move || {
+                                let _affinity = preferred
+                                    .and_then(|cpus| copy_affinity::prefer(cpus, bw_workers));
+                                let mut copier = self.make_copier(plan.keep_source, topo);
+                                copier.configure_parallelism(
+                                    large.iter().map(|f| f.snapshot.len),
+                                    bw_workers,
+                                    budget,
+                                );
+                                drain_large_then_medium(
+                                    large,
+                                    medium,
+                                    next_large,
+                                    next_med,
+                                    dominant_stripes,
+                                    dominant_parallel,
+                                    selected,
+                                    &mut copier,
+                                    log,
+                                    cancel,
+                                );
+                            });
+                    }
+
+                    // Pista 2 (IOPS): drena todos os arquivos pequenos em paralelo à pista de banda.
+                    // Ao concluir os pequenos, os executores roubam imediatamente médios e grandes.
+                    let sm_cfg = SmallPipelineConfig {
+                        chunks: &small_chunks,
+                        read_workers: sm_read_workers,
+                        write_workers: sm_write_workers,
+                        selected,
+                        prefer_pcores,
+                        topology: topo,
+                        keep_source: plan.keep_source,
+                    };
+                    let on_idle = |copier: &mut NativeCopier| {
+                        copier.continuous_write = self.continuous_write;
+                        copier.configure_parallelism(
+                            large.iter().map(|f| f.snapshot.len),
+                            bw_workers + sm_write_workers,
+                            budget,
+                        );
+                        drain_slice(&medium, &next_med, selected, copier, log, cancel);
+                        drain_large_then_medium(
+                            &large,
+                            &[],
+                            &next_large,
+                            &next_med,
+                            1,
+                            false,
+                            selected,
+                            copier,
+                            log,
+                            cancel,
+                        );
+                    };
+                    if sm_decoupled {
+                        run_small_pipeline(sm_cfg, log, cancel, on_idle);
+                    } else {
+                        run_small_coupled(sm_cfg, log, cancel, on_idle);
+                    }
+                });
+            }
+            ScheduleMode::PhasedBandwidthThenSmall {
+                large,
+                medium,
+                small_chunks,
+                bw_workers,
+                dominant_stripes,
+                dominant_parallel,
+                sm_read_workers,
+                sm_write_workers,
+                sm_decoupled,
+            } => {
+                self.run_bandwidth_pool(
+                    &large,
+                    &medium,
+                    bw_workers,
+                    budget,
+                    dominant_stripes,
+                    dominant_parallel,
+                    prefer_pcores,
+                    plan.keep_source,
+                    topo,
+                    selected,
+                    log,
+                    cancel,
+                );
+                if !cancel.is_cancelled() {
+                    let sm_cfg = SmallPipelineConfig {
+                        chunks: &small_chunks,
+                        read_workers: sm_read_workers,
+                        write_workers: sm_write_workers,
+                        selected,
+                        prefer_pcores,
+                        topology: topo,
+                        keep_source: plan.keep_source,
+                    };
+                    if sm_decoupled {
+                        run_small_pipeline(sm_cfg, log, cancel, |_| {});
+                    } else {
+                        run_small_coupled(sm_cfg, log, cancel, |_| {});
+                    }
+                }
+            }
+        }
+    }
+
+    fn make_copier(&self, keep_source: bool, topology: Option<CopyTopology>) -> NativeCopier {
+        let mut copier = NativeCopier::new();
+        copier.keep_source = keep_source;
+        copier.continuous_write = self.continuous_write;
+        if let Some(topo) = topology {
+            copier.apply_topology(topo);
+        }
+        copier
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_bandwidth_pool(
+        &self,
+        large: &[&PlannedFile],
+        medium: &[&PlannedFile],
+        workers: usize,
+        budget: usize,
+        dominant_stripes: usize,
+        dominant_parallel: bool,
+        prefer_pcores: bool,
+        keep_source: bool,
+        topology: Option<CopyTopology>,
+        selected: &[PlannedFile],
+        log: &OperationLog,
+        cancel: &CancelToken,
+    ) {
+        let next_large = AtomicUsize::new(0);
+        let next_med = AtomicUsize::new(0);
+        let preferred = (prefer_pcores && workers > 1)
+            .then(copy_affinity::performance_cpus)
+            .flatten();
+        let workers = workers.max(1);
+
+        if workers == 1 {
+            let mut copier = self.make_copier(keep_source, topology);
+            copier.configure_parallelism(large.iter().map(|f| f.snapshot.len), 1, budget);
+            drain_large_then_medium(
+                large,
+                medium,
+                &next_large,
+                &next_med,
+                dominant_stripes,
+                dominant_parallel,
+                selected,
+                &mut copier,
+                log,
+                cancel,
+            );
+            return;
+        }
+
+        std::thread::scope(|scope| {
+            for idx in 0..workers {
+                let next_large = &next_large;
+                let next_med = &next_med;
+                let preferred = preferred.as_deref();
+                let spawned = std::thread::Builder::new()
+                    .name(format!("gt-copy-bw-{idx}"))
+                    .spawn_scoped(scope, move || {
+                        let _affinity =
+                            preferred.and_then(|cpus| copy_affinity::prefer(cpus, workers));
+                        let mut copier = self.make_copier(keep_source, topology);
+                        copier.configure_parallelism(
+                            large.iter().map(|f| f.snapshot.len),
+                            workers,
+                            budget,
+                        );
+                        drain_large_then_medium(
+                            large,
+                            medium,
+                            next_large,
+                            next_med,
+                            dominant_stripes,
+                            dominant_parallel,
+                            selected,
+                            &mut copier,
+                            log,
+                            cancel,
+                        );
+                    });
+                if spawned.is_err() && idx == 0 {
+                    let mut copier = self.make_copier(keep_source, topology);
+                    copier.configure_parallelism(large.iter().map(|f| f.snapshot.len), 1, budget);
+                    drain_large_then_medium(
+                        large,
+                        medium,
+                        next_large,
+                        next_med,
+                        dominant_stripes,
+                        dominant_parallel,
+                        selected,
+                        &mut copier,
+                        log,
+                        cancel,
+                    );
+                }
+            }
+        });
+    }
+}
+
+fn detect_copy_topology(first: &PlannedFile, dest: Option<&Path>) -> Option<CopyTopology> {
+    let dst_dir = dest.or_else(|| first.target.as_deref().and_then(Path::parent))?;
+    let src_probe = first.source.parent().unwrap_or(&first.source);
+    CopyTopology::detect(src_probe, dst_dir)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drain_large_then_medium(
+    large: &[&PlannedFile],
+    medium: &[&PlannedFile],
+    next_large: &AtomicUsize,
+    next_med: &AtomicUsize,
+    dominant_stripes: usize,
+    dominant_parallel: bool,
+    selected: &[PlannedFile],
+    copier: &mut NativeCopier,
+    log: &OperationLog,
+    cancel: &CancelToken,
+) {
+    let base_parallel = copier.parallel_ranges;
+    let selected_range = selected.as_ptr_range();
+    loop {
+        if cancel.is_cancelled() {
+            return;
+        }
+        let idx = next_large.fetch_add(1, Ordering::Relaxed);
+        let Some(&file) = large.get(idx) else { break };
+        // Só o arquivo dominante (índice 0) recebe boost extra de faixas ou pipeline dedicado.
+        if idx == 0 {
+            copier.stripe_workers = dominant_stripes;
+            copier.parallel_ranges = base_parallel || dominant_parallel;
+        } else {
+            copier.stripe_workers = 1;
+            copier.parallel_ranges = base_parallel;
+        }
+        let is_selected = selected_range.contains(&std::ptr::from_ref(file));
+        copy_and_count(file, is_selected, copier, log, cancel);
+    }
+    copier.stripe_workers = 1;
+    copier.parallel_ranges = base_parallel;
+    drain_slice(medium, next_med, selected, copier, log, cancel);
+}
+
+fn drain_slice(
+    files: &[&PlannedFile],
+    next: &AtomicUsize,
+    selected: &[PlannedFile],
+    copier: &mut NativeCopier,
+    log: &OperationLog,
+    cancel: &CancelToken,
+) {
+    let selected_range = selected.as_ptr_range();
+    loop {
+        if cancel.is_cancelled() {
+            return;
+        }
+        let idx = next.fetch_add(1, Ordering::Relaxed);
+        let Some(&file) = files.get(idx) else { break };
+        let is_selected = selected_range.contains(&std::ptr::from_ref(file));
+        copy_and_count(file, is_selected, copier, log, cancel);
     }
 }
 
@@ -265,20 +620,20 @@ fn restrict_dir_mode(target: &Path, source_mode: u32) {
 }
 
 /// Cria uma pasta de destino cuja mãe já existe (a criação vai nível por nível). A mãe é aberta
-/// com recusa de link em qualquer componente e a pasta nasce dentro dela: um link trocado no
-/// caminho no meio da operação não leva a criação para outro lugar.
+/// com recusa de link em qualquer componente e reaproveitada no cache local do executor.
 /// Retorna `true` apenas quando esta chamada criou a pasta, nunca em uma mescla.
-fn create_destination_dir(target: &Path) -> io::Result<bool> {
+fn create_destination_dir(target: &Path, dir_cache: &mut DirCache) -> io::Result<bool> {
     let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let result = match open_dir_no_symlinks(&normalize_lexical(parent)) {
-        Ok(Some(dir)) => make_dir_at(&dir, name),
-        Ok(None) => {
-            validate_destination_path(target, true)?;
-            fs::create_dir(target).and_then(|_| validate_destination_path(target, true))
-        }
-        Err(err) => return Err(validate_destination_path(target, true).err().unwrap_or(err)),
-    };
+    let result =
+        match dir_cache.get_or_open(parent, |p| open_dir_no_symlinks(&normalize_lexical(p))) {
+            Ok(Some(dir)) => make_dir_at(dir, name),
+            Ok(None) => {
+                validate_destination_path(target, true)?;
+                fs::create_dir(target).and_then(|_| validate_destination_path(target, true))
+            }
+            Err(err) => return Err(validate_destination_path(target, true).err().unwrap_or(err)),
+        };
     match result {
         Ok(()) => Ok(true),
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
@@ -311,23 +666,26 @@ where
     if !copier.tmpfile_enabled() {
         return Ok(false);
     }
-    // A pasta do arquivo anterior, se for a mesma, já está aberta (e foi aberta sem seguir link).
+    // A pasta do arquivo anterior já está aberta sem seguir links.
     let dir = match copier.take_dest_dir(parent) {
         Some(dir) => dir,
-        None => match open_dir_no_symlinks(&normalize_lexical(parent)) {
-            Ok(Some(dir)) => dir,
-            Ok(None) => return Ok(false),
-            // Link no caminho ou arquivo onde devia haver pasta: a conferência por componente dá a
-            // mensagem certa.
-            Err(err) => {
-                return Err(validate_destination_path(target, false)
-                    .err()
-                    .unwrap_or(err));
+        None => {
+            copier.clear_dest_dir();
+            match open_dir_no_symlinks(&normalize_lexical(parent)) {
+                Ok(Some(dir)) => dir,
+                Ok(None) => return Ok(false),
+                // Link no caminho ou arquivo onde devia haver pasta: a conferência por componente dá a
+                // mensagem certa.
+                Err(err) => {
+                    return Err(validate_destination_path(target, false)
+                        .err()
+                        .unwrap_or(err));
+                }
             }
-        },
+        }
     };
     // Sem `lstat` antes: abrir sem seguir link e conferir o descritor (tipo, tamanho, data) cobre o mesmo.
-    let mut src_file = file.open_source()?;
+    let (mut src_file, src_blocks) = file.open_source_with_blocks()?;
     // O nome já em uso é detectado na publicação, sem sobrescrever nada.
     let name_taken = |err: io::Error| {
         if err.kind() != io::ErrorKind::AlreadyExists {
@@ -338,11 +696,11 @@ where
         file.check_copy_paths(target).err().unwrap_or(err)
     };
     let Some(unnamed) = copier
-        .copy_to_tmpfile(
+        .copy_to_tmpfile_with_blocks(
             &mut src_file,
             &file.snapshot,
+            Some(src_blocks),
             &dir,
-            name,
             cancel,
             on_written,
         )

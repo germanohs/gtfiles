@@ -21,10 +21,11 @@ impl FileOperationService {
         workers: usize,
         cancel: &CancelToken,
         refresh_interval_seconds: u64,
+        started: std::time::Instant,
         callback: Option<ProgressCallback>,
     ) -> OperationResult {
         let job = IoJob::start();
-        let mut log = OperationLog::start(callback, refresh_interval_seconds);
+        let mut log = OperationLog::start_at(callback, refresh_interval_seconds, started);
         for (source, target) in copied {
             // Uma pasta de origem removida já está completa, mesmo se outro item for cancelado.
             log.created.track(source, target, false);

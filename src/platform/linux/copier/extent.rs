@@ -1,5 +1,5 @@
-//! Transferência dos dados: `copy_file_range`, `sendfile`, leitura adiantada ou buffer comum,
-//! conforme o que o kernel aceita entre as duas pontas.
+//! Transferência dos dados: `copy_file_range`, `sendfile`, leitura adiantada, faixas paralelas
+//! ou buffer comum, conforme o que o kernel e a topologia do disco aceitam entre as duas pontas.
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom};
 use std::ops::Range;
@@ -7,7 +7,8 @@ use std::os::fd::AsRawFd;
 
 use super::{
     BTRFS_BATCH_MIN, BtrfsBatch, CHUNK_SIZE, FALLBACK_BUF_SIZE, LARGE_FILE_THRESHOLD,
-    LARGE_TRANSFER, LinuxNativeCopier, PIPELINE_MIN, SEQUENTIAL_MIN, WRITEBACK_STEP, pipeline,
+    LARGE_TRANSFER, LinuxNativeCopier, PIPELINE_MIN, SEQUENTIAL_MIN, STRIPED_MIN, WRITEBACK_STEP,
+    pipeline,
 };
 use crate::core::operation_progress::CancelToken;
 use crate::platform::files::cancelled_error;
@@ -22,13 +23,28 @@ impl LinuxNativeCopier {
         continuous: bool,
     ) -> Option<pipeline::Layout> {
         let pair = self.batch == BtrfsBatch::TwoReaders;
+        let dst_btrfs = self
+            .dst_is_btrfs
+            .unwrap_or_else(|| fs_ops::is_btrfs_file(dst));
         if (self.parallel_ranges || pair)
             && across_local_fs
             && remaining >= PIPELINE_MIN
-            && fs_ops::is_btrfs_file(dst)
+            && dst_btrfs
         {
             return Some(pipeline::Layout::Btrfs {
                 probe_disk: !continuous && (pair || remaining >= LARGE_FILE_THRESHOLD),
+            });
+        }
+        let dst_fast_non_btrfs = self
+            .dst_allows_fallocate
+            .unwrap_or_else(|| fs_ops::allows_fallocate_file(dst));
+        if self.parallel_ranges
+            && across_local_fs
+            && remaining >= LARGE_TRANSFER
+            && dst_fast_non_btrfs
+        {
+            return Some(pipeline::Layout::FastStream {
+                probe_disk: !continuous && remaining >= PIPELINE_MIN,
             });
         }
         let min = if continuous || across_local_fs {
@@ -40,39 +56,158 @@ impl LinuxNativeCopier {
     }
 
     /// Intervalo contínuo de dados, tanto para um arquivo comum quanto entre lacunas.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn copy_extent(
         &mut self,
         src: &mut File,
         dst: &mut File,
         range: Range<u64>,
         continuous: bool,
+        src_dev: Option<u64>,
         cancel: &CancelToken,
         on_written: &mut impl FnMut(u64) -> io::Result<()>,
     ) -> io::Result<()> {
         let mut pos = range.start;
+        let remaining = range.end.saturating_sub(pos);
+        if remaining == 0 {
+            return Ok(());
+        }
+        // Em mesmo volume não-reflink (ex.: ext4 → ext4), `copy_file_range` serializa leitura e
+        // gravação em uma única thread. Para arquivos grandes com vagas extras, faixas/pipeline
+        // mais do que dobram a taxa do barramento.
+        if self.bypass_same_fs_cfr
+            && remaining >= LARGE_TRANSFER
+            && (self.stripe_workers >= 2 || self.parallel_ranges)
+        {
+            if self.stripe_workers >= 2
+                && remaining >= STRIPED_MIN
+                && pipeline::copy_striped(
+                    src,
+                    dst,
+                    pos..range.end,
+                    self.stripe_workers,
+                    continuous,
+                    !continuous && remaining >= PIPELINE_MIN,
+                    cancel,
+                    on_written,
+                )?
+            {
+                return Ok(());
+            }
+            let layout = pipeline::Layout::FastStream {
+                probe_disk: !continuous && remaining >= PIPELINE_MIN,
+            };
+            let dst_fd = dst.as_raw_fd();
+            let mut submitted = range.start;
+            let mut written = range.start;
+            let mut early_write = continuous;
+            let mut report = |delta, start_early| {
+                early_write |= start_early;
+                on_written(delta)?;
+                written += delta;
+                if early_write && written - submitted >= WRITEBACK_STEP && written < range.end {
+                    if cancel.is_cancelled() {
+                        return Err(cancelled_error());
+                    }
+                    early_write = start_writeback(dst_fd, submitted, written - submitted)?;
+                    submitted = written;
+                }
+                Ok(())
+            };
+            if pipeline::copy(
+                src,
+                dst,
+                pos..range.end,
+                layout,
+                &mut self.buffers,
+                cancel,
+                &mut report,
+            )? {
+                return Ok(());
+            }
+        }
+
         // Só os bytes transferidos nesta extensão entram no intervalo de gravação.
         // O progresso lógico dos buracos é tratado separadamente por copy_sparse.
         let dst_fd = dst.as_raw_fd();
-        let mut submitted = range.start;
-        let mut written = range.start;
-        let mut early_write = continuous;
-        let mut report = |delta, start_early| {
-            // A primeira leitura pode ativar a antecipação uma única vez.
-            // Uma recusa do kernel a desativa pelo restante desta extensão.
-            early_write |= start_early;
-            on_written(delta)?;
-            written += delta;
-            if early_write && written - submitted >= WRITEBACK_STEP && written < range.end {
-                if cancel.is_cancelled() {
-                    return Err(cancelled_error());
-                }
-                early_write = start_writeback(dst_fd, submitted, written - submitted)?;
-                submitted = written;
-            }
-            Ok(())
+        let mut writeback = WritebackTracker {
+            dst_fd,
+            end: range.end,
+            submitted: range.start,
+            written: range.start,
+            early_write: continuous,
         };
+
+        // Se já sabemos que `copy_file_range` devolve EXDEV entre esta origem e destino,
+        // pule a chamada de sistema desperdiçada (crítico em dezenas de milhares de pequenos).
+        let skip_cfr = self.is_cfr_exdev_known(src_dev);
         let mut use_sendfile = false;
         let mut input_before = None;
+        if skip_cfr {
+            let across_local_fs = remaining >= SEQUENTIAL_MIN
+                && (continuous
+                    || self.local_disk_pair.unwrap_or_else(|| {
+                        fs_ops::is_local_disk(src) && fs_ops::is_local_disk(dst)
+                    }));
+            if across_local_fs
+                && self.stripe_workers >= 2
+                && remaining >= STRIPED_MIN
+                && pipeline::copy_striped(
+                    src,
+                    dst,
+                    pos..range.end,
+                    self.stripe_workers,
+                    continuous,
+                    !continuous && remaining >= PIPELINE_MIN,
+                    cancel,
+                    on_written,
+                )?
+            {
+                return Ok(());
+            }
+            if let Some(layout) = self.read_layout(dst, remaining, across_local_fs, continuous)
+                && pipeline::copy(
+                    src,
+                    dst,
+                    pos..range.end,
+                    layout,
+                    &mut self.buffers,
+                    cancel,
+                    &mut |delta, start_early| {
+                        writeback.record(delta, start_early, cancel, on_written)
+                    },
+                )?
+            {
+                return Ok(());
+            }
+            if pos > 0 {
+                src.seek(SeekFrom::Start(pos))?;
+                dst.seek(SeekFrom::Start(pos))?;
+            }
+            if across_local_fs {
+                let dst_btrfs = self
+                    .dst_is_btrfs
+                    .unwrap_or_else(|| fs_ops::is_btrfs_file(dst));
+                if !continuous
+                    && self.batch == BtrfsBatch::Sendfile
+                    && remaining >= BTRFS_BATCH_MIN
+                    && dst_btrfs
+                {
+                    input_before = fs_ops::thread_input_blocks();
+                }
+                use_sendfile = true;
+            } else {
+                return crate::platform::files::copy_buffered(
+                    src,
+                    dst,
+                    remaining,
+                    self.fallback_buffer(remaining),
+                    cancel,
+                    &mut |delta| writeback.record(delta, false, cancel, on_written),
+                );
+            }
+        }
+
         while pos < range.end {
             if cancel.is_cancelled() {
                 return Err(cancelled_error());
@@ -99,7 +234,7 @@ impl LinuxNativeCopier {
                 let cold_start = input_before.take().is_some_and(|before| {
                     fs_ops::thread_input_blocks().is_some_and(|after| after > before)
                 });
-                report(n as u64, cold_start)?;
+                writeback.record(n as u64, cold_start, cancel, on_written)?;
                 continue;
             }
             if n == 0 {
@@ -112,12 +247,35 @@ impl LinuxNativeCopier {
                 Some(libc::EPERM) if use_sendfile => {}
                 _ => return Err(err),
             }
+            if !use_sendfile && err.raw_os_error() == Some(libc::EXDEV) {
+                self.mark_cfr_exdev(src_dev);
+            }
             // EXDEV é a recusa do kernel. Comparar st_dev aqui também afetaria
             // subvolumes Btrfs que aceitam a cópia nativa.
             let across_local_fs = !use_sendfile
                 && err.raw_os_error() == Some(libc::EXDEV)
                 && remaining >= SEQUENTIAL_MIN
-                && (continuous || (fs_ops::is_local_disk(src) && fs_ops::is_local_disk(dst)));
+                && (continuous
+                    || self.local_disk_pair.unwrap_or_else(|| {
+                        fs_ops::is_local_disk(src) && fs_ops::is_local_disk(dst)
+                    }));
+            if !use_sendfile
+                && across_local_fs
+                && self.stripe_workers >= 2
+                && remaining >= STRIPED_MIN
+                && pipeline::copy_striped(
+                    src,
+                    dst,
+                    pos..range.end,
+                    self.stripe_workers,
+                    continuous,
+                    !continuous && remaining >= PIPELINE_MIN,
+                    cancel,
+                    on_written,
+                )?
+            {
+                return Ok(());
+            }
             if !use_sendfile
                 && let Some(layout) = self.read_layout(dst, remaining, across_local_fs, continuous)
                 && pipeline::copy(
@@ -127,20 +285,28 @@ impl LinuxNativeCopier {
                     layout,
                     &mut self.buffers,
                     cancel,
-                    &mut report,
+                    &mut |delta, start_early| {
+                        writeback.record(delta, start_early, cancel, on_written)
+                    },
                 )?
             {
                 return Ok(());
             }
             // Tanto sendfile quanto o caminho por buffer devem retomar no
             // primeiro byte pendente, inclusive após uma transferência parcial.
-            src.seek(SeekFrom::Start(pos))?;
-            dst.seek(SeekFrom::Start(pos))?;
+            // Em `pos == 0` nos descritores recém-abertos, evita 2 `lseek` por arquivo pequeno.
+            if pos > 0 || range.start > 0 {
+                src.seek(SeekFrom::Start(pos))?;
+                dst.seek(SeekFrom::Start(pos))?;
+            }
             if across_local_fs {
+                let dst_btrfs = self
+                    .dst_is_btrfs
+                    .unwrap_or_else(|| fs_ops::is_btrfs_file(dst));
                 if !continuous
                     && self.batch == BtrfsBatch::Sendfile
                     && remaining >= BTRFS_BATCH_MIN
-                    && fs_ops::is_btrfs_file(dst)
+                    && dst_btrfs
                 {
                     input_before = fs_ops::thread_input_blocks();
                 }
@@ -153,7 +319,7 @@ impl LinuxNativeCopier {
                 remaining,
                 self.fallback_buffer(remaining),
                 cancel,
-                &mut |delta| report(delta, false),
+                &mut |delta| writeback.record(delta, false, cancel, on_written),
             );
         }
         Ok(())
@@ -169,12 +335,14 @@ impl LinuxNativeCopier {
         buf
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn copy_sparse<F>(
         &mut self,
         src_file: &mut File,
         dst_file: &mut File,
         expected_len: u64,
         continuous: bool,
+        src_dev: Option<u64>,
         cancel: &CancelToken,
         on_written: &mut F,
     ) -> Result<(), io::Error>
@@ -204,6 +372,7 @@ impl LinuxNativeCopier {
                     dst_file,
                     offset..expected_len,
                     continuous,
+                    src_dev,
                     cancel,
                     on_written,
                 );
@@ -228,10 +397,47 @@ impl LinuxNativeCopier {
                 dst_file,
                 offset..data_end,
                 continuous,
+                src_dev,
                 cancel,
                 on_written,
             )?;
             offset = data_end;
+        }
+        Ok(())
+    }
+}
+
+struct WritebackTracker {
+    dst_fd: libc::c_int,
+    end: u64,
+    submitted: u64,
+    written: u64,
+    early_write: bool,
+}
+
+impl WritebackTracker {
+    fn record(
+        &mut self,
+        delta: u64,
+        start_early: bool,
+        cancel: &CancelToken,
+        on_written: &mut impl FnMut(u64) -> io::Result<()>,
+    ) -> io::Result<()> {
+        // A primeira leitura pode ativar a antecipação uma única vez.
+        // Uma recusa do kernel a desativa pelo restante desta extensão.
+        self.early_write |= start_early;
+        on_written(delta)?;
+        self.written += delta;
+        if self.early_write
+            && self.written - self.submitted >= WRITEBACK_STEP
+            && self.written < self.end
+        {
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
+            self.early_write =
+                start_writeback(self.dst_fd, self.submitted, self.written - self.submitted)?;
+            self.submitted = self.written;
         }
         Ok(())
     }

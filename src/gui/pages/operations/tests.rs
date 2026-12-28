@@ -155,6 +155,52 @@ fn phase_and_fraction_follow_the_operation() {
     let mut half = zip.clone();
     half.simple_percent = Some(50);
     assert_eq!(progress_fraction(&half), Some(0.5));
+
+    // Cancelada ou com erros nunca salta para 100%: conserva a fração realmente alcançada.
+    let mut cancelled_copy = copy.clone();
+    cancelled_copy.is_running = false;
+    cancelled_copy.cancelled = true;
+    cancelled_copy.progress.as_mut().unwrap().phase = OperationPhase::Cancelled;
+    assert_eq!(progress_fraction(&cancelled_copy), Some(0.25));
+
+    let mut failed_copy = copy.clone();
+    failed_copy.is_running = false;
+    failed_copy.error_count = 2;
+    failed_copy.progress.as_mut().unwrap().errors = 2;
+    failed_copy.progress.as_mut().unwrap().phase = OperationPhase::Completed;
+    assert_eq!(progress_fraction(&failed_copy), Some(0.25));
+
+    // Cancelando exibe estado imediato e Preparing/Syncing usam mensagens claras.
+    let mut cancelling = copy.clone();
+    cancelling.cancel = Some(CancelToken::new());
+    cancelling.cancel.as_ref().unwrap().cancel();
+    assert_eq!(phase_text(&cancelling), t!("Cancelando…", "Canceling…"));
+
+    let mut syncing = copy.clone();
+    syncing.kind = OperationKind::Move;
+    syncing.progress.as_mut().unwrap().phase = OperationPhase::Syncing;
+    assert_eq!(
+        phase_text(&syncing),
+        t!(
+            "Movendo: sincronizando gravação no disco…",
+            "Moving: syncing writes to disk…"
+        )
+    );
+    assert!(progress_fraction(&syncing).is_some_and(|v| v > 0.99 && v < 1.0));
+
+    // Lote de arquivos de 0 byte calcula ETA pela taxa de arquivos/s.
+    let empty_batch = OperationProgress {
+        phase: OperationPhase::Copying,
+        total_files: 1_000,
+        completed_files: 250,
+        total_bytes: 0,
+        completed_bytes: 0,
+        bytes_per_second: 0.0,
+        files_per_second: 250.0,
+        ..Default::default()
+    };
+    assert_eq!(eta_for(&empty_batch), "3s");
+    assert_eq!(fmt_eta(100, 1_000.0), "< 1s");
 }
 
 #[test]
@@ -217,4 +263,85 @@ fn permissoes_contam_arquivos_e_pastas_e_podem_ser_canceladas_no_painel() {
     assert!(issues.is_empty(), "{issues:#?}");
     rt.click("cancel-6");
     assert!(cancel.is_cancelled());
+}
+
+#[test]
+fn operations_panel_in_explorer_passes_a11y_and_renders_full_width_cards() {
+    let folder = Folder::new("operacoes-painel-inferior");
+    let mut problems = Vec::new();
+    for (dark, width) in [(true, 1200.0), (false, 800.0), (true, 500.0)] {
+        let mut rt = open(&folder.0, (width, 800.0), dark);
+        rt.update(|s, _| {
+            s.page = pages::Page::Explorer;
+            s.ops_open = true;
+            s.ctrl.state.operations = tasks();
+        });
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+
+        let panel_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("operations-panel"))
+            .expect("operations-panel visível")
+            .rect;
+        let card_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("op-1"))
+            .expect("op-1 visível")
+            .rect;
+        assert!(
+            card_rect[2] >= panel_rect[2] - 48.0,
+            "card estreito demais ({width}px): card={card_rect:?} panel={panel_rect:?}"
+        );
+        let bars: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.role == "progressbar")
+            .collect();
+        assert_eq!(bars.len(), 5, "todas as 5 tarefas devem ter barra");
+        for bar in bars {
+            assert!(
+                bar.rect[2] >= card_rect[2] - 40.0 && bar.rect[3] >= 4.0,
+                "barra mal dimensionada ({width}px): {bar:?}"
+            );
+        }
+        for issue in rt.a11y_audit_with(&A11yAuditOptions::new().with_contrast(true)) {
+            problems.push(format!("painel, escuro={dark}, {width}px: {issue:?}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn completed_card_keeps_average_throughput_and_cancelling_disables_stop() {
+    let folder = Folder::new("operacoes-velocidade");
+    let mut rt = open_operations(&folder, 1200.0, true);
+    let texts: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.accessible_name)
+        .collect();
+    // A tarefa concluída (id 3) tem bytes_per_second = 512 MiB/s e files_per_second = 140.
+    let rate_hits = texts
+        .iter()
+        .filter(|s| s.contains("512,0 MB/s") || s.contains("512.0 MB/s"))
+        .count();
+    assert!(
+        rate_hits >= 2,
+        "esperava taxa na cópia em andamento e na tarefa concluída; textos={texts:?}"
+    );
+    rt.click("cancel-1");
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let cancel_btn = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("cancel-1"))
+        .expect("botão cancelar continua visível desabilitado");
+    assert!(
+        cancel_btn.disabled,
+        "botão cancelar deve ficar desabilitado enquanto cancela"
+    );
 }

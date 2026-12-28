@@ -6,6 +6,8 @@ mod delete;
 mod moving;
 mod permissions;
 mod plan;
+mod small_coupled;
+mod small_pipeline;
 mod validate;
 
 use std::collections::{HashMap, HashSet};
@@ -43,7 +45,15 @@ struct OperationLog {
 
 impl OperationLog {
     fn start(callback: Option<ProgressCallback>, interval: u64) -> Self {
-        let metrics = Arc::new(OperationMetrics::new());
+        Self::start_at(callback, interval, std::time::Instant::now())
+    }
+
+    fn start_at(
+        callback: Option<ProgressCallback>,
+        interval: u64,
+        started: std::time::Instant,
+    ) -> Self {
+        let metrics = Arc::new(OperationMetrics::with_started(started));
         let reporter = OperationReporter::start(Arc::clone(&metrics), callback, interval);
         Self {
             metrics,
@@ -291,12 +301,13 @@ impl FileOperationService {
             log.phase(OperationPhase::Preparing);
             if !cancel.is_cancelled() {
                 let workers = job.budget(profile.workers);
+                let scanners = job.budget(profile.scanners);
                 match target {
                     Some(dest) => {
                         {
                             plan.keep_source = keep_source;
                         }
-                        self.execute_copy(plan, dest, workers, &log, cancel);
+                        self.execute_copy(plan, dest, scanners, workers, &log, cancel);
                     }
                     None => Self::delete_plan(plan, workers, &log, cancel),
                 }
