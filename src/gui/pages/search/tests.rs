@@ -435,20 +435,36 @@ fn the_calendar_fills_the_date_and_gives_the_focus_back() {
 
 #[test]
 fn a_huge_result_mounts_only_what_is_visible() {
-    let folder = Folder::new("busca-enorme");
-    let line = "total\n".repeat(200);
-    for i in 0..600 {
+    check_large_content_search(600);
+}
+
+#[test]
+#[ignore = "Teste de carga com 6 milhões de linhas, usa cerca de 1 GiB de RAM"]
+fn content_search_exceeds_the_old_384_mib_preview_limit() {
+    check_large_content_search(30_000);
+}
+
+fn check_large_content_search(count: usize) {
+    const LINES: usize = 200;
+    let folder = Folder::new(&format!("busca-enorme-{count}"));
+    let line = "total\n".repeat(LINES);
+    for i in 0..count {
         std::fs::write(folder.0.join(format!("f{i:03}.txt")), &line).unwrap();
     }
     let mut rt = open_search(&folder, (1200.0, 800.0), true);
     write(&mut rt, "search-contents", "total");
     enter(&mut rt);
-    let rows = rt.state.ctrl.state.result_rows.len();
-    assert!(rows > 100_000, "{rows} linhas");
+    let st = &rt.state.ctrl.state;
+    let result = st.last_search_result.as_ref().unwrap();
+    assert!(!result.truncated && !result.cancelled);
+    assert_eq!(st.all_items.len(), count);
+    assert_eq!(result.matching_lines, (count * LINES) as u64);
+    let rows = st.result_rows.len();
+    assert_eq!(rows, count * (LINES + 2) - 1);
     assert!(rt.elements().len() < 600, "{}", rt.elements().len());
     // Rola até o fim e volta ao começo na pesquisa seguinte.
     let (x, y) = rt.find("results-list").unwrap();
-    rt.wheel(x, y, -1e7);
+    rt.wheel(x, y, -2e8);
     for _ in 0..60 {
         rt.frame(1.0 / 60.0);
     }

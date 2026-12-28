@@ -61,8 +61,15 @@ impl ExplorerController {
             UiEvent::DirectoryLoaded { version, .. }
             | UiEvent::DirectoryLoadFailed { version, .. }
             | UiEvent::AdvancedSearchProgress { version, .. }
-            | UiEvent::AdvancedSearchFinished { version, .. }
                 if version != self.state.load_version => {}
+            UiEvent::AdvancedSearchFinished {
+                version,
+                result_rows,
+                items,
+                ..
+            } if version != self.state.load_version => {
+                super::listing::release_results(&result_rows, items);
+            }
             UiEvent::DirectoryLoaded {
                 watch,
                 prepared,

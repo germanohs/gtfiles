@@ -1,27 +1,10 @@
-//! Contadores comuns aos leitores e os limites de memória da pesquisa.
+//! Contadores compartilhados pelos leitores de uma pesquisa.
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use super::{FileSearchProgress, MAX_SEARCH_RESULTS};
-use crate::core::models::{ContentMatchLine, ContentSearchSummary};
 use crate::core::operation_progress::CancelToken;
 use crate::core::parallel::ScanErrors;
-
-/// As prévias aceitas contam pelo que ocupam de fato, incluindo os intervalos de destaque,
-/// à parte do limite de linhas.
-const PREVIEW_BUDGET: u64 = 384 << 20;
-
-fn reserve_preview(summary: &ContentSearchSummary, used: &AtomicU64) -> bool {
-    let bytes = summary.lines.capacity() * size_of::<ContentMatchLine>()
-        + summary
-            .lines
-            .iter()
-            .map(|l| l.text.capacity() + l.matches.capacity() * size_of::<(usize, usize)>())
-            .sum::<usize>();
-    used.fetch_add(bytes as u64, Ordering::Relaxed)
-        .saturating_add(bytes as u64)
-        <= PREVIEW_BUDGET
-}
 
 #[derive(Default)]
 pub(super) struct SearchCounters {
@@ -29,7 +12,6 @@ pub(super) struct SearchCounters {
     pub(super) found: AtomicU64,
     pub(super) matching_lines: AtomicU64,
     pub(super) skipped_binary: AtomicU64,
-    preview_bytes: AtomicU64,
     pub(super) truncated: AtomicBool,
     pub(super) errors: ScanErrors,
 }
@@ -45,20 +27,21 @@ impl SearchCounters {
         }
     }
 
-    /// Reserva o lugar de um resultado. O progresso conta apenas os aceitos dentro dos dois
-    /// limites de memória; ao atingir um deles a pesquisa para.
-    pub(super) fn claim(
-        &self,
-        preview: Option<&ContentSearchSummary>,
-        cancel: &CancelToken,
-    ) -> bool {
-        if preview.is_none_or(|p| reserve_preview(p, &self.preview_bytes))
-            && self
-                .found
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                    (n < MAX_SEARCH_RESULTS as u64).then_some(n + 1)
-                })
-                .is_ok()
+    /// Em buscas por conteúdo, toda correspondência entra na lista e nos totais.
+    pub(super) fn record_content_hit(&self, matching_lines: u64) {
+        self.matching_lines
+            .fetch_add(matching_lines, Ordering::Relaxed);
+        self.found.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Só as buscas sem conteúdo (nome ou datas) podem parar no limite de itens.
+    pub(super) fn claim_without_content(&self, cancel: &CancelToken) -> bool {
+        if self
+            .found
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < MAX_SEARCH_RESULTS as u64).then_some(n + 1)
+            })
+            .is_ok()
         {
             return true;
         }

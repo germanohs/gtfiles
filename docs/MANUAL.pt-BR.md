@@ -167,7 +167,11 @@ Arquivos binários (imagens, vídeos, executáveis) são reconhecidos e ignorado
 
 Os resultados usam as mesmas colunas da lista do Explorador, com **Local** sempre à vista, e as linhas encontradas aparecem embaixo de cada arquivo. Ordenar, mudar de lugar e mudar a largura funcionam do mesmo jeito; a ordem e as larguras valem para as duas listas, e a ordenação é de cada uma. A exportação segue a ordem da tela.
 
-Nos resultados, o menu de contexto de cada linha abre o arquivo, abre a pasta dele já com o arquivo selecionado ou copia o caminho. **Exportar com linhas…** grava os resultados com as linhas encontradas e **Exportar caminhos…** grava só a lista de arquivos. Uma pesquisa guarda no máximo 1.000.000 de resultados; acima disso o programa avisa que o resultado é parcial.
+Pesquisas por **Conteúdo** não têm limite fixo de resultados, mesmo com filtros de nome e data. Pesquisas amplas podem usar mais memória. Clique em **Parar** para interromper a busca e manter os resultados já encontrados. Se o campo **Conteúdo** estiver vazio, a pesquisa avançada mantém o limite de 1.000.000 de resultados.
+
+O total inclui todas as linhas encontradas. A prévia mostra até 200 linhas por arquivo, com até 512 caracteres por linha.
+
+O menu de contexto de cada resultado permite abrir o arquivo, abrir a pasta com o arquivo selecionado ou copiar o caminho. **Exportar com linhas…** grava os caminhos e as prévias exibidas. **Exportar caminhos…** grava só a lista de arquivos.
 
 **Salvar a lista de uma pasta.** No menu de contexto, **Salvar lista de pastas e arquivos…** grava em um arquivo de texto tudo o que existe na pasta e nas subpastas.
 

@@ -56,6 +56,9 @@ pub(crate) fn preview_line(
     mut matches: Vec<(usize, usize)>,
 ) -> ContentMatchLine {
     const DOTS: char = '…';
+    // Depois do recorte, conserve só os intervalos exibidos. Até a folga de
+    // uma linha com um único destaque se acumula em milhões de prévias.
+    matches.shrink_to_fit();
     let mut text = String::with_capacity(
         body.len() + DOTS.len_utf8() * (usize::from(leading) + usize::from(trailing)),
     );
@@ -103,12 +106,7 @@ fn matched_line(
     mut spans: Vec<(usize, usize)>,
 ) -> (ContentMatchLine, bool) {
     if line.len() <= MAX_PREVIEW_CHARACTERS || line.chars().nth(MAX_PREVIEW_CHARACTERS).is_none() {
-        let line = ContentMatchLine {
-            line_number,
-            text: line.to_owned(),
-            matches: spans,
-        };
-        return (line, false);
+        return (preview_line(line_number, line, false, false, spans), false);
     }
     let anchor = spans.first().map_or(0, |&(start, _)| start);
     let range = preview_range(line, anchor);
@@ -117,8 +115,6 @@ fn matched_line(
         *end = (*end).min(range.end).saturating_sub(range.start);
         *start < *end
     });
-    // Uma linha de muitos MiB pode ter milhões de ocorrências fora do recorte.
-    spans.shrink_to_fit();
     let line = preview_line(
         line_number,
         &line[range.clone()],

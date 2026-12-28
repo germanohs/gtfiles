@@ -81,7 +81,12 @@ pub(super) fn title_row(
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(text(title).font(k.ty.ui_medium).wrap_anywhere())
+        .child(
+            text(title)
+                .key("property-name")
+                .font(k.ty.ui_medium)
+                .wrap_anywhere(),
+        )
         .children((!kind.is_empty()).then(|| {
             text(kind)
                 .font(k.ty.small)

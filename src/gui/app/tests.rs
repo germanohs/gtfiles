@@ -114,7 +114,7 @@ fn chosen(rt: &Runtime<GtApp>) -> Vec<String> {
 }
 
 /// A chave na tela da linha com o item `name`.
-fn row_of(rt: &Runtime<GtApp>, name: &str) -> String {
+pub(in crate::gui) fn row_of(rt: &Runtime<GtApp>, name: &str) -> String {
     let items = &rt.state.ctrl.state.all_items;
     let at = items.iter().position(|i| i.name == name).unwrap();
     format!("list-scroll/rows/i{at}")
@@ -348,7 +348,7 @@ const CTRL: Mods = Mods {
     ..Mods::NONE
 };
 
-fn command(rt: &mut Runtime<GtApp>, letter: char) {
+pub(in crate::gui) fn command(rt: &mut Runtime<GtApp>, letter: char) {
     press(rt, Key::Command(letter), CTRL);
 }
 

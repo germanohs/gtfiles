@@ -65,13 +65,11 @@ pub struct FileSearchResult {
     pub matching_lines: u64,
     pub elapsed: Duration,
     pub cancelled: bool,
-    /// `true` quando o limite [`MAX_SEARCH_RESULTS`] foi atingido (proteção de memória).
+    /// Só uma busca sem filtro de conteúdo pode atingir [`MAX_SEARCH_RESULTS`].
     pub truncated: bool,
 }
 
-/// Limite de resultados mantidos em memória numa pesquisa (≈ 200–400 MiB no pior caso).
-/// Acima disso a pesquisa para e informa resultado parcial, evitando estouro de memória
-/// em buscas amplas como `*` sobre um disco inteiro.
+/// Limite de itens para buscas sem filtro de conteúdo, como `*` em um disco inteiro.
 pub const MAX_SEARCH_RESULTS: usize = 1_000_000;
 
 fn merge_shards<T>(mut shards: Vec<Vec<T>>) -> Vec<T> {
@@ -123,7 +121,7 @@ impl FileSearchService {
                             return decision;
                         }
                     };
-                    if counters.claim(None, cancel) {
+                    if counters.claim_without_content(cancel) {
                         items.push(ExplorerItem::from_metadata(
                             we.path(),
                             name.into_owned(),

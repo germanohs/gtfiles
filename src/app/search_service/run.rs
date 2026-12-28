@@ -177,13 +177,10 @@ impl SearchRun<'_> {
                     regex_buffer.as_mut(),
                 );
                 match result {
-                    Ok(Some(summary)) => {
-                        if !self.counters.claim(Some(&summary), self.cancel) {
-                            return hits;
-                        }
-                        self.counters
-                            .matching_lines
-                            .fetch_add(summary.matching_lines, Ordering::Relaxed);
+                    Ok(Some(mut summary)) => {
+                        // A capacidade extra de cada prévia se acumula em buscas amplas.
+                        summary.lines.shrink_to_fit();
+                        self.counters.record_content_hit(summary.matching_lines);
                         file.name = file
                             .full_path
                             .file_name()
@@ -373,7 +370,7 @@ impl SearchRun<'_> {
             if let Some(files) = batch.push(candidate, limit) {
                 let _ = tx.send(files);
             }
-        } else if self.counters.claim(None, self.cancel) {
+        } else if self.counters.claim_without_content(self.cancel) {
             batch.files.push(candidate.file);
         }
     }
@@ -386,14 +383,16 @@ mod tests {
 
     use super::super::MAX_SEARCH_RESULTS;
 
-    #[test]
-    fn reaching_the_limit_releases_content_readers_and_scanners() {
+    fn search_near_limit(
+        contents_query: &str,
+    ) -> (Vec<FileSearchMatch>, SearchCounters, CancelToken) {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..128 {
             fs::write(dir.path().join(format!("{i}.txt")), "encontrado").unwrap();
         }
         let request = SearchRequest {
-            contents_query: "encontrado".into(),
+            name_query: "*.txt".into(),
+            contents_query: contents_query.into(),
             search_subfolders: true,
             ..Default::default()
         };
@@ -411,11 +410,33 @@ mod tests {
             index: None,
         };
         let hits = run.run(dir.path().to_owned(), 4, 2).unwrap();
-        assert_eq!(hits.iter().map(Vec::len).sum::<usize>(), 1);
-        assert_eq!(counters.matching_lines.load(Ordering::Relaxed), 1);
+        (hits.into_iter().flatten().collect(), counters, cancel)
+    }
+
+    #[test]
+    fn content_search_keeps_counting_and_returning_previews_past_the_name_limit() {
+        let (hits, counters, cancel) = search_near_limit("encontrado");
+        assert_eq!(hits.len(), 128);
+        assert!(hits.iter().all(|file| {
+            let summary = file.content_matches.as_ref().unwrap();
+            summary.lines.len() == 1 && summary.lines[0].text == "encontrado"
+        }));
+        let progress = counters.snapshot(Instant::now());
+        assert_eq!(progress.found_files, MAX_SEARCH_RESULTS - 1 + hits.len());
+        assert_eq!(progress.examined_files, 128);
+        assert_eq!(progress.matching_lines, 128);
+        assert!(!counters.truncated.load(Ordering::Relaxed));
+        assert!(!cancel.is_cancelled());
+    }
+
+    #[test]
+    fn search_without_content_still_stops_at_the_name_limit() {
+        let (hits, counters, cancel) = search_near_limit("");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(counters.matching_lines.load(Ordering::Relaxed), 0);
         assert_eq!(
-            counters.found.load(Ordering::Relaxed),
-            MAX_SEARCH_RESULTS as u64
+            counters.snapshot(Instant::now()).found_files,
+            MAX_SEARCH_RESULTS
         );
         assert!(counters.truncated.load(Ordering::Relaxed));
         assert!(cancel.is_cancelled());

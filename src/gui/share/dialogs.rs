@@ -167,12 +167,14 @@ fn addresses_dialog(k: &Kit, id: u64, addresses: &[(String, String)]) -> Dialog 
             .flex_wrap()
             .child(
                 text(label.as_str())
+                    .selectable(true)
                     .font(k.ty.small)
                     .color(k.c.text_muted)
                     .w(130.0),
             )
             .child(
                 text(address.as_str())
+                    .selectable(true)
                     .font(k.ty.ui)
                     .grow(1.0)
                     .wrap_anywhere(),
@@ -298,12 +300,19 @@ fn status_dialog(
             .flex_wrap()
             .child(
                 text(label.as_str())
+                    .selectable(true)
                     .font(k.ty.small)
                     .color(k.c.text_muted)
                     .w(200.0)
                     .wrap(),
             )
-            .child(text(value.as_str()).font(k.ty.ui).grow(1.0).wrap_anywhere());
+            .child(
+                text(value.as_str())
+                    .selectable(true)
+                    .font(k.ty.ui)
+                    .grow(1.0)
+                    .wrap_anywhere(),
+            );
         row()
             .w_full()
             .gap(8.0)
@@ -318,12 +327,13 @@ fn status_dialog(
             } else {
                 list.as_str()
             };
-            let list = text(list).font(k.ty.mono).wrap_anywhere();
+            let list = text(list).selectable(true).font(k.ty.mono).wrap_anywhere();
             let title = heading(t!("Conexões ativas", "Active connections"));
             Some(col().w_full().gap(8.0).child(title).child(list))
         }
         Some(Err(error)) => Some(
             text(error.as_str())
+                .selectable(true)
                 .font(k.ty.ui)
                 .color(k.c.danger.fg)
                 .role("alert")

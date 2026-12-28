@@ -263,7 +263,7 @@ impl ShareForm {
             .gap(8.0)
             .items_center()
             .child(icon(glyph, 16.0).color(k.c.text_muted).a11y_hidden())
-            .child(text(shown).font(k.ty.ui).truncate());
+            .child(text(shown).selectable(true).font(k.ty.ui).truncate());
         let controls = row()
             .gap(8.0)
             .items_center()

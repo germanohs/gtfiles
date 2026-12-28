@@ -182,6 +182,13 @@ impl PropertiesWindow {
             .build(k)
             .key("close");
         let width = if self.sharing { WIDTH_SHARE } else { WIDTH };
+        let mut body = self.body(k, &mut popups);
+        if !self.sharing {
+            // Cada janela tem sua própria seleção. Os campos de Compartilhar
+            // continuam usando a seleção do editor, inclusive os de senha.
+            enable_copy(&mut body);
+            body = body.selection_group(true);
+        }
         let mut shown = Dialog::new(self.key(), title)
             .open(true)
             .modal(false)
@@ -200,7 +207,7 @@ impl PropertiesWindow {
             .header_action(close)
             .on_close(move |s: &mut GtApp| s.close_properties(id))
             .close_disabled(!focused)
-            .child(self.body(k, &mut popups));
+            .child(body);
         if let Some(buttons) = self.buttons(k) {
             shown = shown.footer(buttons);
         }
@@ -316,6 +323,17 @@ impl PropertiesWindow {
             .key("open-folder")
         });
         Some(shown.child(copy).children(open))
+    }
+}
+
+/// Inclui os textos de avisos e indicadores gerados pelo kit, mas não os controles.
+fn enable_copy(node: &mut El) {
+    if matches!(node.role_name(), "button" | "tablist" | "tab") {
+        return;
+    }
+    node.set_selectable(true);
+    for child in &mut node.children {
+        enable_copy(child);
     }
 }
 

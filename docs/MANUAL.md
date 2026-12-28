@@ -169,7 +169,11 @@ Binary files (images, videos, executables) are recognized and skipped in the con
 
 The results use the same columns as the Explorer list, with **Location** always shown, and the matching lines appear under each file. Sorting, moving and resizing work the same way; the order and widths apply to both lists, and each list keeps its own sorting. The export follows the order on screen.
 
-In the results, the context menu of each row opens the file, opens its folder with the file already selected, or copies the path. **Export with lines…** writes the results with the matching lines and **Export paths…** writes only the list of files. A search keeps at most 1,000,000 results; above that the program warns that the result is partial.
+Searches with a **Content** filter have no fixed result limit, even with name and date filters. Broad searches can use more memory. Click **Stop** to end the search and keep the results found so far. If **Content** is empty, advanced search keeps the limit of 1,000,000 results.
+
+The total includes all matching lines. The preview shows up to 200 lines per file and up to 512 characters per line.
+
+Use the context menu of a result to open the file, open its folder with the file selected, or copy its path. **Export with lines…** saves the paths and their previews. **Export paths…** saves only the file list.
 
 **Saving the listing of a folder.** In the context menu, **Save list of folders and files…** writes to a text file everything that exists in the folder and its subfolders.
 

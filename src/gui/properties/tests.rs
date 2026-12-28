@@ -7,7 +7,7 @@ use kit_rune::rune::{A11yAuditOptions, Key, Mods, Runtime};
 
 use super::*;
 use crate::app::folder_stats::FolderScanState;
-use crate::gui::app::tests::{Folder, open, press, settle};
+use crate::gui::app::tests::{Folder, command, open, press, row_of, settle};
 
 const ALT: Mods = Mods {
     alt: true,
@@ -335,5 +335,62 @@ fn janelas_sao_acessiveis_nos_dois_temas() {
             let issues = audit(&mut rt);
             assert!(issues.is_empty(), "tema escuro: {dark}\n{issues:#?}");
         }
+    }
+}
+
+#[test]
+fn copia_o_nome_e_os_detalhes_sem_copiar_o_arquivo() {
+    let dir = Folder::new("props-copiar");
+    let name = "relatório final.txt";
+    fs::write(dir.0.join(name), b"abc").unwrap();
+    fs::write(dir.0.join("z.txt"), b"").unwrap();
+    let mut rt = open(&dir.0, (1200.0, 800.0), true);
+    let clipboard = kit_rune::rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.click(&row_of(&rt, name));
+    press(&mut rt, Key::Enter, ALT);
+    wait(&mut rt);
+
+    let ([left, top, width, height], _) = rt.presented("property-name").unwrap();
+    let y = top + height / 2.0;
+    rt.pointer_move(left + 1.0, y);
+    rt.pointer_down(left + 1.0, y);
+    rt.pointer_move(left + width - 2.0, y);
+    rt.pointer_up(left + width - 2.0, y);
+    rt.frame(1.0 / 60.0);
+    command(&mut rt, 'c');
+    assert_eq!(clipboard.text().unwrap().as_str(), name);
+    assert!(rt.state.properties.has_focus());
+
+    command(&mut rt, 'a');
+    command(&mut rt, 'c');
+    let all = clipboard.text().unwrap();
+    assert!(all.contains(name));
+    assert!(all.contains(dir.0.to_str().unwrap()));
+    assert!(all.contains("3 bytes"));
+    assert_eq!(rt.state.selected_paths(), [dir.0.join(name)]);
+}
+
+#[test]
+fn selecionar_tudo_copia_os_dados_da_pasta_ou_unidade_em_foco() {
+    let dir = Folder::new("props-dados");
+    fs::write(dir.0.join("exemplo.txt"), b"abc").unwrap();
+    let mut rt = open(&dir.0, (1200.0, 800.0), false);
+    let clipboard = kit_rune::rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    for (source, expected) in [
+        (Source::Selection(vec![dir.0.clone()]), "3 bytes"),
+        (Source::Volume(volume(None)), "/dev/teste1"),
+    ] {
+        rt.update(|s, _| s.properties.open(source, 2));
+        wait(&mut rt);
+        rt.click("property-name");
+        command(&mut rt, 'a');
+        command(&mut rt, 'c');
+        let text = clipboard.text().unwrap();
+        assert!(text.contains(expected), "{text:?}");
+        assert!(!text.contains("Compartilhar"));
+        press(&mut rt, Key::Escape, Mods::NONE);
+        wait(&mut rt);
     }
 }

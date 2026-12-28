@@ -17,6 +17,14 @@ use crate::core::operation_progress::CancelToken;
 use crate::core::search_query::{CompiledSearchQuery, SearchRequest};
 use crate::core::search_results::ResultRows;
 
+/// Liberar os textos e destaques de milhões de linhas pode bloquear a interface.
+/// A lista pode estar em uso também por uma exportação ou ordenação em andamento.
+pub(super) fn release_results(rows: &ResultRows, items: impl Send + 'static) {
+    if rows.len() >= 100_000 {
+        rayon::spawn(move || drop(items));
+    }
+}
+
 /// Os itens e o texto da barra de status.
 type Listing = (Vec<ExplorerItem>, String);
 
@@ -126,8 +134,11 @@ impl ExplorerController {
         self.state.is_searching = active.is_some();
         self.state.search_progress = None;
         self.state.load_started = Some(Instant::now());
+        release_results(
+            &self.state.result_rows,
+            std::mem::take(&mut self.state.all_items),
+        );
         self.state.result_rows = Default::default();
-        self.state.all_items = Arc::default();
         self.state.visible = Arc::default();
         self.state.dir_count = 0;
         self.state.file_count = 0;
