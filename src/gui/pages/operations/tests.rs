@@ -181,3 +181,40 @@ fn the_operations_page_passes_the_accessibility_audit() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+fn permissoes_contam_arquivos_e_pastas_e_podem_ser_canceladas_no_painel() {
+    let folder = Folder::new("operacoes-permissoes");
+    let mut rt = open(&folder.0, (500.0, 720.0), true);
+    let mut permissions = task(6, OperationKind::Permissions, true);
+    let cancel = permissions.cancel.clone().unwrap();
+    permissions.progress = Some(OperationProgress {
+        phase: OperationPhase::Scanning,
+        total_files: 30,
+        total_directories: 10,
+        ..Default::default()
+    });
+    assert_eq!(progress_fraction(&permissions), None);
+    assert_eq!(
+        phase_text(&permissions),
+        t!("Lendo permissões…", "Reading permissions…")
+    );
+    let progress = permissions.progress.as_mut().unwrap();
+    progress.phase = OperationPhase::ChangingPermissions;
+    progress.completed_files = 20;
+    assert_eq!(
+        phase_text(&permissions),
+        t!("Alterando permissões…", "Changing permissions…")
+    );
+    assert_eq!(progress_fraction(&permissions), Some(0.5));
+    rt.update(|s, _| {
+        s.page = pages::Page::Operations;
+        s.ctrl.state.operations = vec![permissions];
+    });
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let issues = rt.a11y_audit_with(&A11yAuditOptions::new().with_contrast(true));
+    assert!(issues.is_empty(), "{issues:#?}");
+    rt.click("cancel-6");
+    assert!(cancel.is_cancelled());
+}

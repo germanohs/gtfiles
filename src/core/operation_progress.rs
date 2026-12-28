@@ -12,6 +12,7 @@ pub enum OperationPhase {
     Preparing,
     Copying,
     Deleting,
+    ChangingPermissions,
     Completed,
     Cancelled,
 }
@@ -229,7 +230,12 @@ impl OperationMetrics {
         let mut st = self.sampling.lock().unwrap();
         st.phase = phase;
         self.sample_path.store(true, Ordering::Relaxed);
-        if matches!(phase, OperationPhase::Copying | OperationPhase::Deleting) {
+        if matches!(
+            phase,
+            OperationPhase::Copying
+                | OperationPhase::Deleting
+                | OperationPhase::ChangingPermissions
+        ) {
             let now = Instant::now();
             st.executing = true;
             st.execution_at = now;

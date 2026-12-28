@@ -130,8 +130,8 @@ impl GtApp {
                 "copy-scanners",
                 t!("Cópia: scanners", "Copy: scanners"),
                 t!(
-                    "Inventário em paralelo (fila profunda no NVMe).",
-                    "Parallel inventory (deep queue on NVMe)."
+                    "Leitura de pastas em paralelo para cópias e alterações de permissões.",
+                    "Parallel folder scanning for copies and permission changes."
                 ),
                 p.copy_scanners,
                 |p| &mut p.copy_scanners,
@@ -140,8 +140,8 @@ impl GtApp {
                 "copy-workers",
                 t!("Cópia: workers", "Copy: workers"),
                 t!(
-                    "Limite de cópias em paralelo. A fila considera a quantidade e o tamanho dos arquivos.",
-                    "Maximum parallel copies. The queue adjusts to the number and size of files."
+                    "Limite de cópias e alterações de permissões em paralelo. A fila de cópia considera a quantidade e o tamanho dos arquivos.",
+                    "Limit for parallel copies and permission changes. The copy queue adjusts to the number and size of files."
                 ),
                 p.copy_workers,
                 |p| &mut p.copy_workers,

@@ -109,11 +109,14 @@ fn aba_de_compartilhamento_aguarda_os_metadados_e_fechar_cancela() {
     let waker: Waker = std::sync::Arc::new(|| {});
     let dir = tempfile::tempdir().unwrap();
     let mut window = window(vec![dir.path().to_owned()]);
-    window.pick_tab(true, &waker);
-    assert!(!window.sharing);
+    window.pick_tab(PropertyTab::Share, &waker);
+    assert_ne!(window.tab, PropertyTab::Share);
     finish(&mut window);
-    window.pick_tab(true, &waker);
-    assert_eq!(window.sharing, crate::platform::samba::AVAILABLE);
+    window.pick_tab(PropertyTab::Share, &waker);
+    assert_eq!(
+        window.tab == PropertyTab::Share,
+        crate::platform::samba::AVAILABLE
+    );
     let cancel = window.cancel.clone();
     drop(window);
     assert!(cancel.is_cancelled());
@@ -142,10 +145,10 @@ fn link_de_pasta_exibe_destino_sem_varrer_ou_compartilhar() {
     std::os::unix::fs::symlink(".", &link).unwrap();
     let mut window = window(vec![link]);
     finish(&mut window);
-    window.pick_tab(true, &waker);
+    window.pick_tab(PropertyTab::Share, &waker);
     assert_eq!(loaded(&window).symlink_target.as_deref(), Some("."));
     assert!(window.scan.is_none());
-    assert!(!window.sharing);
+    assert_ne!(window.tab, PropertyTab::Share);
 }
 
 #[test]
@@ -329,7 +332,7 @@ fn janelas_sao_acessiveis_nos_dois_temas() {
         ] {
             rt.update(|s, _| {
                 s.properties = PropertiesState::default();
-                s.properties.open(source, 2);
+                s.properties.open(source, 2, PropertyTab::General);
             });
             wait(&mut rt);
             let issues = audit(&mut rt);
@@ -382,7 +385,7 @@ fn selecionar_tudo_copia_os_dados_da_pasta_ou_unidade_em_foco() {
         (Source::Selection(vec![dir.0.clone()]), "3 bytes"),
         (Source::Volume(volume(None)), "/dev/teste1"),
     ] {
-        rt.update(|s, _| s.properties.open(source, 2));
+        rt.update(|s, _| s.properties.open(source, 2, PropertyTab::General));
         wait(&mut rt);
         rt.click("property-name");
         command(&mut rt, 'a');
@@ -393,4 +396,218 @@ fn selecionar_tudo_copia_os_dados_da_pasta_ou_unidade_em_foco() {
         press(&mut rt, Key::Escape, Mods::NONE);
         wait(&mut rt);
     }
+}
+
+#[test]
+fn permissoes_da_pasta_e_dos_arquivos_sao_independentes() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("permissoes-pastas");
+    let sub = dir.0.join("Projetos");
+    fs::create_dir(&sub).unwrap();
+    let file = sub.join("anotacoes.txt");
+    fs::write(&file, "conteúdo").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let mut rt = open(&dir.0, (1200.0, 800.0), true);
+    rt.update(|s, _| s.open_properties(Vec::new()));
+    wait(&mut rt);
+    rt.click_by_role("tab", t!("Permissões", "Permissions"));
+    rt.settle_all();
+    rt.click("mode-recursive");
+    rt.click("mode-group");
+    rt.click_by_role("tab", t!("Arquivos", "Files"));
+    rt.click("mode-private");
+    rt.click("mode-review");
+    rt.settle_all();
+    assert_eq!(mode(&file), 0o700);
+    rt.click("mode-back");
+    rt.click("mode-review");
+    rt.click("mode-apply");
+    settle(&mut rt);
+    assert_eq!(mode(&file), 0o600);
+    assert_eq!(mode(&dir.0), 0o770);
+    assert_eq!(mode(&sub), 0o770);
+    assert!(rt.state.properties.windows.is_empty());
+    let task = rt.state.ctrl.state.operations.last().unwrap();
+    assert_eq!(task.kind, crate::app::state::OperationKind::Permissions);
+    assert!(!task.is_running);
+    assert_eq!(task.error_count, 0);
+}
+
+#[test]
+fn permissoes_mistas_preservam_bits_que_nao_foram_marcados() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("permissoes-mistas");
+    let a = dir.0.join("um");
+    let b = dir.0.join("dois");
+    for (p, mode) in [(&a, 0o600), (&b, 0o750)] {
+        fs::write(p, "").unwrap();
+        fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let mut rt = open(&dir.0, (1200.0, 800.0), false);
+    rt.update(|s, _| s.open_properties(vec![a.clone(), b.clone()]));
+    wait(&mut rt);
+    rt.click_by_role("tab", t!("Permissões", "Permissions"));
+    rt.settle_all();
+    rt.click("mode-other-read");
+    rt.click("mode-review");
+    rt.click("mode-apply");
+    settle(&mut rt);
+    assert_eq!(fs::metadata(a).unwrap().permissions().mode() & 0o777, 0o604);
+    assert_eq!(fs::metadata(b).unwrap().permissions().mode() & 0o777, 0o754);
+}
+
+#[test]
+fn permissoes_pelo_menu_validam_modo_octal_antes_de_aplicar() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("permissoes-menu");
+    let file = dir.0.join("pauta.txt");
+    fs::write(&file, "texto").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut rt = open(&dir.0, (1000.0, 720.0), true);
+    let clipboard = kit_rune::rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let key = format!("{}/name/handle", row_of(&rt, "pauta.txt"));
+    let (x, y) = rt.find(&key).unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    rt.click_by_role("menuitem", t!("Permissões…", "Permissions…"));
+    wait(&mut rt);
+    assert!(rt.find("mode-recursive").is_none());
+    rt.click("mode-symbolic");
+    command(&mut rt, 'a');
+    command(&mut rt, 'c');
+    assert!(clipboard.text().unwrap().contains("rw-------"));
+    rt.click("mode-octal");
+    command(&mut rt, 'a');
+    press(&mut rt, Key::Text("789".into()), Mods::NONE);
+    rt.settle_all();
+    assert!(rt.find("mode-error").is_some());
+    rt.click("mode-review");
+    assert!(rt.find("mode-apply").is_none());
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    rt.click("mode-octal");
+    command(&mut rt, 'a');
+    press(&mut rt, Key::Text("640".into()), Mods::NONE);
+    rt.settle_all();
+    assert!(rt.find("mode-error").is_none());
+    rt.click("mode-review");
+    rt.click("mode-apply");
+    settle(&mut rt);
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+}
+
+#[test]
+fn permissoes_tem_rotulos_e_contraste_em_janelas_grandes_e_pequenas() {
+    let dir = Folder::new("permissoes-contraste");
+    for dark in [false, true] {
+        for size in [(500.0, 685.0), (800.0, 720.0), (1200.0, 820.0)] {
+            let mut rt = open(&dir.0, size, dark);
+            rt.update(|s, _| s.open_permissions(Vec::new()));
+            wait(&mut rt);
+            assert!(rt.state.properties.windows[0].scan.is_none());
+            let audit = |rt: &mut Runtime<GtApp>| {
+                rt.settle_all();
+                rt.frame(1.0 / 60.0);
+                let issues = rt.a11y_audit_with(&A11yAuditOptions::new().with_contrast(true));
+                assert!(issues.is_empty(), "escuro={dark} {size:?}\n{issues:#?}");
+            };
+            audit(&mut rt);
+            rt.click("mode-recursive");
+            rt.click("mode-group");
+            rt.click_by_role("tab", t!("Arquivos", "Files"));
+            rt.click("mode-private");
+            audit(&mut rt);
+            rt.click("mode-review");
+            audit(&mut rt);
+            assert!(rt.find("mode-apply").is_some());
+        }
+    }
+}
+
+#[test]
+fn permissoes_da_pasta_atual_avisam_sobre_acesso_e_descartam_sem_aplicar() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("permissoes-fundo");
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut rt = open(&dir.0, (1000.0, 720.0), true);
+    let (x, y) = rt.find("list").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    rt.click_by_role(
+        "menuitem",
+        t!("Permissões da pasta…", "Folder permissions…"),
+    );
+    wait(&mut rt);
+    assert!(rt.state.properties.windows[0].scan.is_none());
+    rt.click("mode-user-execute");
+    rt.click("mode-review");
+    rt.settle_all();
+    assert!(rt.find("mode-lockout").is_some());
+    assert!(
+        rt.a11y_audit_with(&A11yAuditOptions::new().with_contrast(true))
+            .is_empty()
+    );
+    rt.click("mode-back");
+    rt.click("mode-reset");
+    rt.click("mode-review");
+    assert!(rt.find("mode-apply").is_none());
+    press(&mut rt, Key::Escape, Mods::NONE);
+    wait(&mut rt);
+    assert!(rt.state.properties.windows.is_empty());
+    assert!(rt.state.ctrl.state.operations.is_empty());
+    assert_eq!(
+        fs::metadata(&dir.0).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
+
+#[test]
+fn permissoes_ao_ativar_recursao_respeitam_caixas_restauradas_e_modo_incompleto() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("permissoes-regras");
+    let sub = dir.0.join("pasta");
+    fs::create_dir(&sub).unwrap();
+    let file = sub.join("tarefa");
+    fs::write(&file, "").unwrap();
+    for (path, bits) in [(&dir.0, 0o700), (&sub, 0o755), (&file, 0o705)] {
+        fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
+    }
+    let mut rt = open(&dir.0, (1100.0, 770.0), false);
+    rt.update(|s, _| s.open_permissions(Vec::new()));
+    wait(&mut rt);
+    // Duas mudanças opostas antes da recursão devem preservar a permissão da filha.
+    rt.click("mode-other-read");
+    rt.click("mode-other-read");
+    rt.click("mode-recursive");
+    // O terceiro clique em uma caixa mista volta ao traço.
+    for _ in 0..3 {
+        rt.click("mode-group-execute");
+    }
+    rt.click("mode-group-write");
+    rt.click_by_role("tab", t!("Arquivos", "Files"));
+    rt.click("mode-private");
+    rt.click("mode-octal");
+    command(&mut rt, 'a');
+    press(&mut rt, Key::Text("7".into()), Mods::NONE);
+    rt.settle_all();
+    assert!(rt.find("mode-error").is_some());
+    rt.click_by_role("tab", t!("Pastas", "Folders"));
+    rt.click("mode-review");
+    rt.click("mode-apply");
+    settle(&mut rt);
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir.0), 0o720);
+    assert_eq!(mode(&sub), 0o775);
+    assert_eq!(mode(&file), 0o705);
 }

@@ -29,11 +29,11 @@ impl GtApp {
         let command = command_of(ev);
         match (command, mods.shift) {
             ('f', true) => {
-                self.page = Page::Search;
+                self.select_page(Page::Search);
                 return true;
             }
             (',', _) => {
-                self.page = Page::Settings;
+                self.select_page(Page::Settings);
                 return true;
             }
             _ => {}
@@ -69,6 +69,14 @@ impl GtApp {
 
     /// Endereço, busca e abas.
     fn tab_key(&mut self, ev: &KeyEvent, command: char) -> bool {
+        if ev.mods.cmd
+            && ev.mods.shift
+            && !ev.mods.alt
+            && matches!(ev.key, Key::PageUp | Key::PageDown)
+        {
+            self.move_active_tab(if ev.key == Key::PageUp { -1 } else { 1 });
+            return true;
+        }
         match command {
             'l' => self.edit_address(),
             'f' => self.focus = Some("search"),

@@ -73,7 +73,6 @@ impl ExplorerController {
         let tab_id = tab.id;
         tab.active_search_request = None;
         tab.search_text.clear();
-        self.state.last_search_result = None;
         let cached = self.cache.take(&full, self.state.show_hidden);
         self.load_directory(full);
         if let Some(items) = cached {

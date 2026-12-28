@@ -40,6 +40,108 @@ fn enter(rt: &mut Runtime<GtApp>) {
     rt.settle_all();
 }
 
+#[test]
+fn limpar_e_sair_da_pesquisa_liberam_as_previas() {
+    let folder = sample("busca-liberar");
+    for action in ["search-clear", "exit-search", t!("Explorador", "Explorer")] {
+        let mut rt = open_search(&folder, (1200.0, 800.0), true);
+        write(&mut rt, "search-contents", "total");
+        enter(&mut rt);
+        let st = &rt.state.ctrl.state;
+        assert_eq!(st.last_search_result.as_ref().unwrap().matching_lines, 4);
+        let results = std::sync::Arc::downgrade(&st.all_items);
+        rt.click(action);
+        settle(&mut rt);
+        rt.settle_all();
+        let st = &rt.state.ctrl.state;
+        assert!(results.upgrade().is_none(), "{action}");
+        assert!(st.active_tab().active_search_request.is_none());
+        assert!(st.result_rows.is_empty() && st.last_search_result.is_none());
+        assert!(st.all_items.iter().all(|i| i.content_matches.is_none()));
+        assert_eq!(
+            rt.state.adv_search.contents.text.is_empty(),
+            action == "search-clear"
+        );
+    }
+}
+
+#[test]
+fn mostrar_no_explorador_preserva_a_lista_mas_trocar_e_fechar_abas_a_liberam() {
+    let folder = sample("busca-abas");
+    let mut rt = open_search(&folder, (1200.0, 800.0), true);
+    rt.update(|s, _| s.open_tab(folder.0.clone()));
+    settle(&mut rt);
+    write(&mut rt, "search-contents", "total");
+    enter(&mut rt);
+    let results = std::sync::Arc::downgrade(&rt.state.ctrl.state.all_items);
+    rt.click("show-results");
+    rt.settle_all();
+    assert_eq!(rt.state.page, pages::Page::Explorer);
+    let version = rt.state.ctrl.state.load_version;
+    rt.update(|s, _| s.close_tab(0));
+    assert_eq!(rt.state.ctrl.state.load_version, version);
+    assert!(results.upgrade().is_some());
+
+    rt.update(|s, _| s.open_tab(folder.0.join("sub")));
+    settle(&mut rt);
+    assert!(results.upgrade().is_none());
+    assert!(rt.state.ctrl.state.last_search_result.is_none());
+    // Só os critérios ficam na aba de origem. Voltar refaz a pesquisa.
+    rt.update(|s, _| s.switch_tab(0));
+    settle(&mut rt);
+    let st = &rt.state.ctrl.state;
+    assert_eq!(st.last_search_result.as_ref().unwrap().matching_lines, 4);
+    let repeated = std::sync::Arc::downgrade(&st.all_items);
+    rt.update(|s, _| s.close_tab(0));
+    settle(&mut rt);
+    assert!(repeated.upgrade().is_none());
+    assert!(rt.state.ctrl.state.result_rows.is_empty());
+    assert!(rt.state.ctrl.state.last_search_result.is_none());
+}
+
+#[test]
+fn aba_com_expressao_invalida_nao_herda_resultados_da_anterior() {
+    let folder = sample("busca-aba-invalida");
+    let mut rt = open_search(&folder, (1200.0, 800.0), true);
+    rt.update(|s, _| {
+        let tab = s.ctrl.state.active_tab_mut();
+        tab.active_search_request = Some(SearchRequest {
+            name_mode: FileNameSearchMode::RegularExpression,
+            ..Default::default()
+        });
+        tab.search_text = "[".into();
+        s.open_tab(folder.0.clone());
+    });
+    settle(&mut rt);
+    write(&mut rt, "search-contents", "total");
+    enter(&mut rt);
+    let st = &rt.state.ctrl.state;
+    assert!(!st.result_rows.is_empty());
+    let results = std::sync::Arc::downgrade(&st.all_items);
+    rt.update(|s, _| s.switch_tab(0));
+    let st = &rt.state.ctrl.state;
+    assert!(!st.is_loading);
+    assert!(results.upgrade().is_none());
+    assert!(st.all_items.is_empty() && st.visible.is_empty());
+    assert!(st.result_rows.is_empty() && st.last_search_result.is_none());
+}
+
+#[test]
+fn limpar_formulario_sem_pesquisa_avancada_preserva_o_filtro_rapido() {
+    let folder = sample("busca-filtro-rapido");
+    let mut rt = open_search(&folder, (1200.0, 800.0), true);
+    rt.update(|s, _| s.ctrl.set_search_text("b.rs".into()));
+    settle(&mut rt);
+    let version = rt.state.ctrl.state.load_version;
+    rt.click("search-clear");
+    rt.click(t!("Explorador", "Explorer"));
+    settle(&mut rt);
+    let st = &rt.state.ctrl.state;
+    assert_eq!(st.load_version, version);
+    assert_eq!(st.active_tab().search_text, "b.rs");
+    assert_eq!(st.visible.len(), 1);
+}
+
 /// Os arquivos dos resultados que estão montados, na ordem da lista, com a contagem de linhas.
 fn files(rt: &Runtime<GtApp>) -> Vec<String> {
     rt.elements()

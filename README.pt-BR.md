@@ -164,6 +164,7 @@ Para verificar qual placa desenha a janela, execute `RUNE_GPU_LOG=1 ./GTFiles` a
 | `Ctrl+L` | editar o endereço |
 | `Ctrl+F`, `Ctrl+Shift+F` | busca rápida, pesquisa avançada |
 | `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab` | nova aba, fechar aba, próxima aba |
+| `Ctrl+Shift+PageUp`, `Ctrl+Shift+PageDown` | mover a aba ativa para a esquerda ou para a direita |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copiar, recortar, colar |
 | `Ctrl+Shift+C` | copiar os caminhos como texto |
 | `Ctrl+Z` | desfazer |

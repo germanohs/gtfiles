@@ -88,6 +88,7 @@ A página Explorador tem estas partes:
 - **Digitar um endereço**: clique no nome da pasta atual ou no espaço livre da barra, ou pressione `Ctrl+L`. O caminho inteiro fica selecionado. Além de caminhos locais, o campo aceita `smb://servidor/pasta`, `\\servidor\pasta`, `sftp://`, `nfs://`, `ftp://` e `dav://`.
 - **Ir até um item pelo nome**: com a lista em foco, digite o começo do nome. Repetir a mesma letra percorre os itens que começam com ela.
 - **Abas**: `Ctrl+T` abre uma aba na pasta atual, `Ctrl+W` fecha a aba e `Ctrl+Tab` troca de aba. No menu de contexto de uma pasta há **Abrir em nova aba**.
+- **Reorganizar abas** — arraste uma aba para a posição desejada. A marca indica onde ela ficará. Pressione `Esc` para cancelar. As setas ao lado de **+** movem a aba ativa, assim como `Ctrl+Shift+PageUp` (esquerda) e `Ctrl+Shift+PageDown` (direita).
 - **Favoritos**: o botão `+` do grupo Favoritos fixa a pasta atual. No menu de contexto de uma pasta, use **Favoritar pasta** ou **Remover dos favoritos**.
 - **Mostrar a pasta atual na árvore**: o botão do grupo Árvore de pastas.
 - **Arquivos ocultos**: `Ctrl+H` mostra ou esconde.
@@ -168,6 +169,8 @@ Arquivos binários (imagens, vídeos, executáveis) são reconhecidos e ignorado
 Os resultados usam as mesmas colunas da lista do Explorador, com **Local** sempre à vista, e as linhas encontradas aparecem embaixo de cada arquivo. Ordenar, mudar de lugar e mudar a largura funcionam do mesmo jeito; a ordem e as larguras valem para as duas listas, e a ordenação é de cada uma. A exportação segue a ordem da tela.
 
 Pesquisas por **Conteúdo** não têm limite fixo de resultados, mesmo com filtros de nome e data. Pesquisas amplas podem usar mais memória. Clique em **Parar** para interromper a busca e manter os resultados já encontrados. Se o campo **Conteúdo** estiver vazio, a pesquisa avançada mantém o limite de 1.000.000 de resultados.
+
+**Sair da pesquisa** ou mudar de página pelo menu lateral libera os resultados e mantém os critérios digitados. **Limpar** também apaga os critérios. Para continuar usando a lista, clique em **Mostrar no Explorador**. Ao trocar de aba, o GT Files descarta as prévias e refaz a busca quando você volta. Uma exportação em andamento mantém os dados necessários até terminar.
 
 O total inclui todas as linhas encontradas. A prévia mostra até 200 linhas por arquivo, com até 512 caracteres por linha.
 
@@ -260,6 +263,26 @@ No menu de contexto de um arquivo compactado: **Extrair aqui** e **Extrair para 
 - **Vários itens**: os totais da seleção.
 - **Unidade**: capacidade, espaço usado e livre, sistema de arquivos, dispositivo e criptografia.
 
+### Permissões de arquivos e pastas
+
+Selecione um ou mais itens e escolha **Permissões…** no menu do botão direito. Também é possível abrir **Propriedades** com `Alt+Enter` e escolher **Permissões**. Para editar a pasta atual, clique com o botão direito na área vazia da lista e escolha **Permissões da pasta…**.
+
+As linhas **Usuário**, **Grupo** e **Outros** representam o dono de cada item, seu grupo e os demais usuários. Marque **Leitura**, **Gravação** e **Executar** ou, em pastas, **Entrar**. O editor altera as permissões de acesso e mantém o dono e o grupo atuais.
+
+Se os itens tiverem permissões diferentes, o traço na caixa preserva o valor de cada item. Clique para alternar entre permitir, remover e manter. Para definir todas as nove permissões do tipo ativo, digite três dígitos de `0` a `7` em **Modo octal** ou use um dos botões.
+
+| Opção | Pastas | Arquivos |
+|---|---|---|
+| Privado | `700` | `600` |
+| Grupo | `770` | `660` |
+| Leitura pública | `755` | `644` |
+
+**Incluir subpastas e arquivos** começa desmarcado. Ao marcar, configure **Pastas** e **Arquivos** separadamente. Por exemplo, para que o grupo possa entrar nas pastas e ler os documentos, use `750` em **Pastas** e `640` em **Arquivos**. Deixe os traços no tipo que deseja preservar.
+
+Confira o alcance em **Revisar alterações** antes de escolher **Aplicar**. A operação usa várias threads em segundo plano, com os limites de leitura e execução da cópia. O painel de operações mostra o progresso e os erros. **Cancelar** interrompe o trabalho restante. As alterações já aplicadas permanecem e `Ctrl+Z` não as desfaz.
+
+O GT Files usa as permissões da sessão atual. Ignora links simbólicos e arquivos especiais. Links físicos para o mesmo arquivo compartilham as permissões.
+
 ## 13. Terminal e comandos do cargo
 
 `Shift+F4` abre o terminal na pasta atual. No menu de contexto de uma pasta há **Abrir no terminal** e, em pastas com `Cargo.toml`, os comandos `cargo build`, `cargo build --release`, `cargo clean`, `cargo clean` seguido de `build --release`, `cargo run`, `cargo run --release`, `cargo check`, `cargo test`, `cargo clippy` e `cargo update`, que rodam no terminal com a saída ao vivo. Em **Configurações → Menu das pastas: terminal** você escolhe quais itens aparecem.
@@ -296,6 +319,7 @@ O GT Files lembra o tamanho da janela. No Wayland, o compositor decide a posiç�
 | `Ctrl+Shift+F` | pesquisa avançada |
 | `Ctrl+T`, `Ctrl+W` | nova aba, fechar aba |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | próxima aba, aba anterior |
+| `Ctrl+Shift+PageUp`, `Ctrl+Shift+PageDown` | mover a aba ativa para a esquerda ou para a direita |
 | `Ctrl+Shift+C` | copiar caminhos como texto |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copiar, recortar, colar |
 | `Ctrl+Z` | desfazer |

@@ -120,3 +120,44 @@ pub fn flush_filesystem(dir: &Path) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// O_PATH permite mudar o modo até de arquivos sem permissão de leitura.
+/// O descritor mantém o objeto original se alguém trocar o nome por um link.
+pub(crate) fn permission_handle(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+pub(crate) fn handle_path(file: &File) -> std::path::PathBuf {
+    format!("/proc/self/fd/{}", file.as_raw_fd()).into()
+}
+
+/// Só chamar depois de conferir o tipo e a identidade do objeto aberto.
+pub(crate) fn set_handle_mode(file: &File, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: o descritor permanece aberto e o caminho vazio termina em NUL.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_fchmodat2,
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            mode as libc::mode_t,
+            libc::AT_EMPTY_PATH,
+        )
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if !matches!(
+        error.raw_os_error(),
+        Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP)
+    ) {
+        return Err(error);
+    }
+    // Kernels sem fchmodat2/AT_EMPTY_PATH. Nunca reabrir o caminho da seleção.
+    fs::set_permissions(handle_path(file), fs::Permissions::from_mode(mode))
+}

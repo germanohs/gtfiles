@@ -34,8 +34,8 @@ impl GtApp {
                     &icons::STACK,
                     t!("Nenhuma operação ainda", "No operations yet"),
                     t!(
-                        "Cópias, movimentações, exclusões e 7-Zip aparecem aqui com velocidade, ETA e threads.",
-                        "Copies, moves, deletions and 7-Zip show up here with speed, ETA and threads."
+                        "Acompanhe cópias, movimentações, exclusões, permissões e tarefas do 7-Zip.",
+                        "Follow copies, moves, deletions, permission changes and 7-Zip tasks."
                     ),
                 )
                 .w_full()
@@ -119,6 +119,7 @@ fn operation_header(k: &Kit, task: &OperationTask) -> El {
             (&icons::ARROW_SQUARE_OUT, k.c.text_accent)
         }
         OperationKind::Delete | OperationKind::RootDelete => (&icon::TRASH, k.c.danger.icon),
+        OperationKind::Permissions => (&icon::LOCK, k.c.text_accent),
         OperationKind::ArchiveCompress => (&icons::ARCHIVE, k.c.warning.icon),
         OperationKind::ArchiveExtract => (&icons::PACKAGE, k.c.warning.icon),
     };
@@ -183,6 +184,12 @@ fn phase_text(task: &OperationTask) -> String {
         _ => return task.status_text.clone(),
     };
     match progress.phase {
+        OperationPhase::Scanning if task.kind == OperationKind::Permissions => {
+            t!("Lendo permissões…", "Reading permissions…").into()
+        }
+        OperationPhase::ChangingPermissions => {
+            t!("Alterando permissões…", "Changing permissions…").into()
+        }
         OperationPhase::Scanning => tf!(
             "Inventariando… {} arquivos · {}",
             "Taking inventory… {} files · {}",
@@ -211,6 +218,9 @@ fn phase_text(task: &OperationTask) -> String {
 
 fn progress_fraction(task: &OperationTask) -> Option<f32> {
     if !task.is_running {
+        if task.kind == OperationKind::Permissions && (task.cancelled || task.error_count > 0) {
+            return task.progress.as_ref().map(|p| (p.percent() / 100.0) as f32);
+        }
         return Some(1.0);
     }
     match &task.progress {
@@ -225,6 +235,30 @@ fn progress_fraction(task: &OperationTask) -> Option<f32> {
 /// Volume, velocidade, tempo restante e threads.
 fn progress_details(k: &Kit, task: &OperationTask, progress: &OperationProgress) -> El {
     let detail = |label: String| text(label).font(k.ty.small).color(k.c.text_muted);
+    if task.kind == OperationKind::Permissions {
+        let count = |done, total| format!("{}/{}", format_integer(done), format_integer(total));
+        let limit = if progress.phase == OperationPhase::Scanning {
+            task.profile.scanners
+        } else {
+            task.profile.workers
+        };
+        return row()
+            .w_full()
+            .gaps(4.0, 12.0)
+            .flex_wrap()
+            .child(detail(tf!(
+                "{} arquivos",
+                "{} files",
+                count(progress.completed_files, progress.total_files)
+            )))
+            .child(detail(tf!(
+                "{} pastas",
+                "{} folders",
+                count(progress.completed_directories, progress.total_directories)
+            )))
+            .child(detail(format_elapsed_precise(progress.elapsed)))
+            .child(detail(tf!("Até {} threads", "Up to {} threads", limit)));
+    }
     let mut details = row()
         .w_full()
         .gaps(4.0, 12.0)

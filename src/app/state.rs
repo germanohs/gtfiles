@@ -262,6 +262,18 @@ impl AppState {
         true
     }
 
+    /// Move a aba inteira, mantendo a mesma pasta ativa mesmo se outra aba passar por ela.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return false;
+        }
+        let active = self.active_tab().id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active_tab_index = self.tabs.iter().position(|t| t.id == active).unwrap();
+        true
+    }
+
     pub fn cycle_tab(&mut self, delta: isize) -> bool {
         let len = self.tabs.len();
         if len <= 1 {

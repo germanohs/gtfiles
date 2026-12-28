@@ -90,6 +90,7 @@ The Explorer page has these parts:
 - **Type an address**: click the current folder name or the empty space in the address bar, or press `Ctrl+L`. The entire path is selected. Besides local paths, the field accepts `smb://server/folder`, `\\server\folder`, `sftp://`, `nfs://`, `ftp://` and `dav://`.
 - **Jump to an item by name**: with the list focused, type the beginning of the name. Repeating the same letter cycles through the items that start with it.
 - **Tabs**: `Ctrl+T` opens a tab on the current folder, `Ctrl+W` closes the tab and `Ctrl+Tab` switches tabs. The context menu of a folder has **Open in new tab**.
+- **Reorder tabs** by dragging a tab to a new position. A marker shows where it will land. Press `Esc` to cancel. The arrows beside **+** move the active tab, as do `Ctrl+Shift+PageUp` (left) and `Ctrl+Shift+PageDown` (right).
 - **Favorites**: the `+` button of the Favorites group pins the current folder. In the context menu of a folder, use **Add folder to favorites** or **Remove from favorites**.
 - **Show the current folder in the tree**: the button of the Folder tree group.
 - **Hidden files**: `Ctrl+H` shows or hides them.
@@ -170,6 +171,8 @@ Binary files (images, videos, executables) are recognized and skipped in the con
 The results use the same columns as the Explorer list, with **Location** always shown, and the matching lines appear under each file. Sorting, moving and resizing work the same way; the order and widths apply to both lists, and each list keeps its own sorting. The export follows the order on screen.
 
 Searches with a **Content** filter have no fixed result limit, even with name and date filters. Broad searches can use more memory. Click **Stop** to end the search and keep the results found so far. If **Content** is empty, advanced search keeps the limit of 1,000,000 results.
+
+**Exit search** or choose another page from the sidebar to release the results and keep your search criteria. **Clear** also resets the criteria. To keep using the results, click **Show in Explorer**. Switching tabs discards the previews and runs the search again when you return. An export in progress keeps the data it needs until it finishes.
 
 The total includes all matching lines. The preview shows up to 200 lines per file and up to 512 characters per line.
 
@@ -262,6 +265,26 @@ In the context menu of an archive: **Extract here** and **Extract to a folder na
 - **Several items**: the totals of the selection.
 - **Drive**: capacity, used and free space, file system, device and encryption.
 
+### File and folder permissions
+
+Select one or more items, right-click and choose **Permissions…**. You can also press `Alt+Enter` and open the **Permissions** tab in **Properties**. To edit the current folder, right-click an empty part of the list and choose **Folder permissions…**.
+
+The **User**, **Group** and **Others** rows refer to each item's owner, its group and everyone else. Choose **Read**, **Write** and **Execute**, or **Enter** for folders. The editor changes access permissions and keeps the current owner and group.
+
+When permissions differ, a dash in a box preserves each item's setting. Click to cycle through grant, remove and keep. To set all nine permissions for the active type, enter three digits from `0` to `7` in **Octal mode** or choose a preset.
+
+| Preset | Folders | Files |
+|---|---|---|
+| Private | `700` | `600` |
+| Group | `770` | `660` |
+| Public read | `755` | `644` |
+
+**Include subfolders and files** starts unchecked. When you enable it, configure **Folders** and **Files** separately. For example, to let the group enter folders and read documents, use `750` for **Folders** and `640` for **Files**. Leave the dashes in place for a type you want to keep unchanged.
+
+Check the scope in **Review changes** before choosing **Apply**. The job runs on multiple background threads using the scan and worker limits configured for copying. The operations panel shows progress and errors. **Cancel** stops the remaining work. Changes already applied stay in effect and cannot be undone with `Ctrl+Z`.
+
+GT Files uses the privileges of the current session. It skips symbolic links and special files. Hard links to the same file share permissions.
+
 ## 13. Terminal and cargo commands
 
 `Shift+F4` opens the terminal in the current folder. The context menu of a folder has **Open in terminal** and, in folders with a `Cargo.toml`, the commands `cargo build`, `cargo build --release`, `cargo clean`, `cargo clean` followed by `build --release`, `cargo run`, `cargo run --release`, `cargo check`, `cargo test`, `cargo clippy` and `cargo update`, which run in the terminal with live output. In **Settings → Folder menu: terminal** you choose which items appear.
@@ -298,6 +321,7 @@ GT Files remembers the window size. On Wayland, the compositor determines window
 | `Ctrl+Shift+F` | advanced search |
 | `Ctrl+T`, `Ctrl+W` | new tab, close tab |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | next tab, previous tab |
+| `Ctrl+Shift+PageUp`, `Ctrl+Shift+PageDown` | move the active tab left or right |
 | `Ctrl+Shift+C` | copy paths as text |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copy, cut, paste |
 | `Ctrl+Z` | undo |

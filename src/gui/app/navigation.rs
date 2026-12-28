@@ -107,7 +107,7 @@ impl GtApp {
 
     pub fn after_navigation(&mut self) {
         self.clear_selection();
-        self.reselect.clear();
+        self.reselect = Vec::new();
         let text = self.ctrl.state.active_tab().search_text.clone();
         self.search.replace_text(&text);
         self.address = None;
@@ -191,10 +191,18 @@ impl GtApp {
         };
     }
 
+    /// Abrir e fechar o formulário sem pesquisar não altera o filtro do Explorador.
+    pub(in crate::gui) fn exit_advanced_search(&mut self) {
+        if self.ctrl.state.active_tab().active_search_request.is_some() {
+            self.exit_search();
+        }
+    }
+
     pub(in crate::gui) fn exit_search(&mut self) {
         self.search_debounce = None;
         self.search.replace_text("");
         self.ctrl.clear_search();
+        self.reselect = Vec::new();
         self.clear_selection();
     }
 
@@ -272,7 +280,9 @@ impl GtApp {
     }
 
     pub fn close_tab(&mut self, idx: usize) {
-        if self.ctrl.state.close_tab(idx) {
+        // Fechar uma aba em segundo plano não precisa refazer a pesquisa ativa.
+        let active = idx == self.ctrl.state.active_tab_index();
+        if self.ctrl.state.close_tab(idx) && active {
             self.ctrl.reload();
             self.after_navigation();
         }

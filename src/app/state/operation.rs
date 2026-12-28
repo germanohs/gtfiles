@@ -1,4 +1,4 @@
-//! Operações em segundo plano: cópia, movimentação, exclusão e 7-Zip.
+//! Operações em segundo plano: cópia, movimentação, exclusão, permissões e 7-Zip.
 use jiff::Timestamp;
 use std::path::PathBuf;
 
@@ -10,6 +10,7 @@ pub enum OperationKind {
     Copy,
     Move,
     Delete,
+    Permissions,
     RootCopy,
     RootMove,
     RootDelete,
@@ -17,7 +18,7 @@ pub enum OperationKind {
     ArchiveExtract,
 }
 
-/// Represents a single concurrent background file operation (copy, delete, root, or 7-Zip).
+/// Uma operação em segundo plano, com progresso e resultado próprios.
 #[derive(Debug, Clone)]
 pub struct OperationTask {
     pub id: u64,
@@ -58,7 +59,10 @@ impl OperationTask {
             OperationKind::ArchiveCompress | OperationKind::ArchiveExtract => {
                 self.simple_percent.is_none_or(|pct| pct == 0)
             }
-            OperationKind::Copy | OperationKind::Move | OperationKind::Delete => true,
+            OperationKind::Copy
+            | OperationKind::Move
+            | OperationKind::Delete
+            | OperationKind::Permissions => true,
         }
     }
 }

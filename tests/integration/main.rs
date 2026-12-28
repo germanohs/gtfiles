@@ -16,6 +16,7 @@ mod find_text;
 mod folders;
 mod moves;
 mod network;
+mod permissions;
 mod queries;
 mod races;
 mod results;

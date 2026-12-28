@@ -2,6 +2,7 @@
 use std::path::PathBuf;
 
 use super::{GtApp, ToastKind};
+use crate::app::state::OperationKind;
 use crate::core::models::format_integer;
 use crate::gui::modals::Modal;
 use crate::gui::pages::Page;
@@ -212,23 +213,21 @@ impl GtApp {
 
     fn announce_finished(&mut self, id: u64) {
         if let Some(task) = self.ctrl.state.operations.iter().find(|t| t.id == id) {
-            let (kind, text) = if task.error_count > 0 {
-                (
-                    ToastKind::Warning,
-                    format!("{} — {}", task.summary, task.status_text),
-                )
+            let kind = if task.error_count > 0 {
+                ToastKind::Warning
             } else if task.cancelled {
-                (
-                    ToastKind::Info,
-                    tf!("{} — cancelada", "{} — canceled", task.summary),
-                )
+                ToastKind::Info
             } else {
-                (
-                    ToastKind::Success,
-                    tf!("{} — concluída", "{} — completed", task.summary),
-                )
+                ToastKind::Success
             };
-            self.toast(text, kind);
+            let label = if task.error_count > 0 || task.kind == OperationKind::Permissions {
+                task.status_text.as_str()
+            } else if task.cancelled {
+                t!("cancelada", "canceled")
+            } else {
+                t!("concluída", "completed")
+            };
+            self.toast(format!("{} — {label}", task.summary), kind);
         }
     }
 }

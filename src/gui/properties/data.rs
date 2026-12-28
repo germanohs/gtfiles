@@ -17,6 +17,7 @@ pub(super) enum Source {
 
 #[derive(Default)]
 pub(super) struct Properties {
+    pub(super) permissions: super::permissions::Selection,
     pub(super) count: usize,
     pub(super) item: Option<ExplorerItem>,
     pub(super) files: u64,
@@ -89,13 +90,15 @@ impl Source {
                     };
                     if is_dir {
                         if !is_link {
-                            props.dirs.push(path);
+                            props.dirs.push(path.clone());
                         }
                     } else {
                         props.files += 1;
                         props.bytes = props.bytes.saturating_add(metadata.len());
                     }
+                    props.permissions.add(path, &metadata);
                 }
+                props.permissions.resolve_names();
             }
         }
         Ok(props)

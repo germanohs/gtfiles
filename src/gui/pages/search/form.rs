@@ -138,6 +138,7 @@ impl GtApp {
                 Button::new(t!("Limpar", "Clear"))
                     .icon(&icons::BROOM)
                     .on_press(|s: &mut GtApp| {
+                        s.exit_advanced_search();
                         s.adv_search = SearchForm {
                             more: s.adv_search.more,
                             ..Default::default()

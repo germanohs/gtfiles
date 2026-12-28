@@ -164,6 +164,7 @@ To check which adapter draws the window, run `RUNE_GPU_LOG=1 ./GTFiles` in the e
 | `Ctrl+L` | edit the address |
 | `Ctrl+F`, `Ctrl+Shift+F` | quick find, advanced search |
 | `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab` | new tab, close tab, next tab |
+| `Ctrl+Shift+PageUp`, `Ctrl+Shift+PageDown` | move the active tab left or right |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copy, cut, paste |
 | `Ctrl+Shift+C` | copy the paths as text |
 | `Ctrl+Z` | undo |

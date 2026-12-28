@@ -62,6 +62,8 @@ pub struct GtApp {
     pub band: Option<super::filelist::Band>,
     /// Itens da lista sendo arrastados.
     pub drag: Option<super::dragdrop::ItemDrag>,
+    /// Índices de origem e destino enquanto o ponteiro reorganiza as abas.
+    tab_drag: Option<(usize, usize)>,
     /// Arquivos de outro programa estão sobre a janela.
     pub(super) drop_hint: bool,
     /// Depois do arrasto para outro programa: até quando vigiar a data da pasta atual e a última
@@ -156,6 +158,7 @@ impl GtApp {
             list,
             band: None,
             drag: None,
+            tab_drag: None,
             drop_hint: false,
             drag_out_watch: None,
             scroll_to_row: None,
@@ -214,6 +217,15 @@ impl GtApp {
         self.ctrl.set_notifier(move || waker());
     }
 
+    fn select_page(&mut self, page: Page) {
+        // "Mostrar no Explorador" abre a lista diretamente. Pelo menu, sair
+        // da pesquisa descarta as prévias e mantém os critérios para repetir.
+        if self.page == Page::Search && page != Page::Search {
+            self.exit_advanced_search();
+        }
+        self.page = page;
+    }
+
     pub fn toast(&mut self, text: impl Into<String>, kind: ToastKind) {
         self.toasts.push(match kind {
             ToastKind::Info => Notice::info(text),
@@ -243,9 +255,7 @@ impl View for GtApp {
             "GT Files",
             &icons::FOLDER_FILL,
             self.page,
-            |s: &mut Self, page| {
-                s.page = page;
-            },
+            Self::select_page,
         )
         .item(Page::Explorer, &icon::FOLDER, t!("Explorador", "Explorer"))
         .item(

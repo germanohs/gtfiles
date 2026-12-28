@@ -53,6 +53,13 @@ impl GtApp {
                 |s, _| s.request_delete(false),
             ),
             entry(
+                Some(&icon::LOCK),
+                t!("Permissões…", "Permissions…"),
+                "",
+                target.any && (!target.single || !first.is_some_and(|item| item.is_symlink)),
+                |s, _| s.open_permissions(s.selected_paths()),
+            ),
+            entry(
                 Some(&icon::INFO),
                 t!("Propriedades", "Properties"),
                 "Alt+Enter",
@@ -226,6 +233,13 @@ impl GtApp {
                 &here,
             ),
             MenuEntry::Separator,
+            entry(
+                Some(&icon::LOCK),
+                t!("Permissões da pasta…", "Folder permissions…"),
+                "",
+                true,
+                |s, _| s.open_permissions(Vec::new()),
+            ),
             entry(
                 Some(&icon::INFO),
                 t!("Propriedades da pasta", "Folder properties"),

@@ -32,7 +32,6 @@ impl ExplorerController {
     pub fn start_advanced_search(&mut self, req: SearchRequest) -> Result<(), String> {
         let query = CompiledSearchQuery::compile(&req).map_err(|err| err.to_string())?;
         self.state.active_tab_mut().search_text = req.name_query.clone();
-        self.state.last_search_result = None;
         self.start_load(
             self.state.active_tab().current_path.clone(),
             Some((req, query)),
@@ -59,7 +58,6 @@ impl ExplorerController {
         let tab = self.state.active_tab_mut();
         tab.search_text.clear();
         tab.active_search_request = None;
-        self.state.last_search_result = None;
         self.reload();
     }
 
@@ -117,23 +115,16 @@ impl ExplorerController {
 
     fn invalidate_load(&mut self) {
         self.pending_nav = None;
-        {
-            self.watch = None;
-        }
+        self.watch = None;
         if let Some(c) = self.state.nav_cancel.take() {
             c.cancel();
         }
         self.state.load_version += 1;
-    }
-
-    fn start_load(&mut self, path: PathBuf, active: Option<(SearchRequest, CompiledSearchQuery)>) {
-        self.invalidate_load();
-        let cancel = CancelToken::new();
-        self.state.nav_cancel = Some(cancel.clone());
-        self.state.is_loading = true;
-        self.state.is_searching = active.is_some();
+        // A aba anterior não é mais dona da lista, mesmo quando o filtro da
+        // nova aba é inválido e não haverá resposta de uma nova leitura.
+        self.state.load_started = None;
         self.state.search_progress = None;
-        self.state.load_started = Some(Instant::now());
+        self.state.last_search_result = None;
         release_results(
             &self.state.result_rows,
             std::mem::take(&mut self.state.all_items),
@@ -143,7 +134,15 @@ impl ExplorerController {
         self.state.dir_count = 0;
         self.state.file_count = 0;
         self.state.visible_bytes = 0;
+    }
 
+    fn start_load(&mut self, path: PathBuf, active: Option<(SearchRequest, CompiledSearchQuery)>) {
+        self.invalidate_load();
+        let cancel = CancelToken::new();
+        self.state.nav_cancel = Some(cancel.clone());
+        self.state.is_loading = true;
+        self.state.is_searching = active.is_some();
+        self.state.load_started = Some(Instant::now());
         let started = match active {
             Some((req, query)) => self.search_files(path, req, query, cancel),
             None => self.list_or_filter(path, cancel),

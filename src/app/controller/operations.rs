@@ -1,8 +1,11 @@
 //! Cópia, movimentação e exclusão em segundo plano, com ou sem elevação.
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::{EventSender, ExplorerController};
-use crate::app::file_operations::{CopyConflictMode, FileOperationService};
+use crate::app::file_operations::{
+    CopyConflictMode, FileOperationService, PermissionChange, PermissionTarget,
+};
 use crate::app::state::{
     OperationKind, OperationTask, Transfer, TransferChange, TransferConflict, UiEvent,
 };
@@ -169,6 +172,7 @@ impl ExplorerController {
             OperationKind::Copy => "gt-copy",
             OperationKind::Move => "gt-move",
             OperationKind::Delete => "gt-delete",
+            OperationKind::Permissions => "gt-permissions",
             OperationKind::RootCopy => "gt-root-copy",
             OperationKind::RootMove => "gt-root-move",
             OperationKind::RootDelete => "gt-root-delete",
@@ -356,6 +360,42 @@ impl ExplorerController {
         )
     }
 
+    pub fn start_permissions(
+        &mut self,
+        targets: Arc<Vec<PermissionTarget>>,
+        change: PermissionChange,
+    ) -> Option<u64> {
+        let first = targets.first()?;
+        let count = format_integer(targets.len() as u64);
+        let summary = if targets.len() == 1 {
+            tf!(
+                "Permissões de {}",
+                "Permissions for {}",
+                folder_display_name(&first.path)
+            )
+        } else {
+            tf!(
+                "Permissões de {count} itens",
+                "Permissions for {count} items"
+            )
+        };
+        self.run_local(
+            OperationKind::Permissions,
+            summary,
+            count,
+            move |id, service, cancel, progress| UiEvent::OperationFinished {
+                version: id,
+                result: service.change_permissions(
+                    &targets,
+                    change,
+                    &cancel,
+                    Some(progress.into()),
+                ),
+                change: None,
+            },
+        )
+    }
+
     fn run_local(
         &mut self,
         kind: OperationKind,
@@ -384,6 +424,9 @@ impl ExplorerController {
             },
         )?;
         self.state.status = match kind {
+            OperationKind::Permissions => {
+                t!("Alterando permissões…", "Changing permissions…").into()
+            }
             OperationKind::Move => tf!("Movendo {count} item(ns)…", "Moving {count} item(s)…"),
             OperationKind::Delete => tf!(
                 "Excluindo {count} item(ns) ({} scanners / {} workers)…",
@@ -438,10 +481,22 @@ impl ExplorerController {
 
     pub fn cancel_operation(&mut self, id: u64) {
         self.state.cancel_operation(id);
-        self.state.status = t!(
-            "Cancelando operação e limpando temporários…",
-            "Canceling the operation and cleaning up temporary files…"
-        )
+        self.state.status = if self
+            .state
+            .operations
+            .iter()
+            .any(|op| op.id == id && op.kind == OperationKind::Permissions)
+        {
+            t!(
+                "Cancelando. As permissões já aplicadas serão mantidas.",
+                "Canceling. Changes already applied will be kept."
+            )
+        } else {
+            t!(
+                "Cancelando operação e limpando temporários…",
+                "Canceling the operation and cleaning up temporary files…"
+            )
+        }
         .to_string();
     }
 }

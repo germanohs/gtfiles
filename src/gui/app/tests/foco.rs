@@ -435,7 +435,7 @@ fn muitas_abas_mantem_ativa_e_nova_aba_ao_alcance() {
         });
         settle(&mut rt);
         rest(&mut rt);
-        for key in ["tab23", "new-tab"] {
+        for key in ["tab23", "new-tab", "move-tab-left", "move-tab-right"] {
             let el = rt
                 .elements()
                 .into_iter()

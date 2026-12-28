@@ -2,6 +2,7 @@
 //! bloqueá-la, podem ser várias e são arrastadas pelo título.
 mod data;
 mod parts;
+mod permissions;
 mod selection;
 #[cfg(test)]
 pub(super) mod tests;
@@ -27,6 +28,7 @@ use crate::platform::StorageVolume;
 /// Largura da janela; maior na aba Compartilhar.
 const WIDTH: f32 = 460.0;
 const WIDTH_SHARE: f32 = 660.0;
+const WIDTH_PERMISSIONS: f32 = 540.0;
 /// Distância entre uma janela e a seguinte, na diagonal.
 const CASCADE: f32 = 28.0;
 
@@ -62,7 +64,7 @@ impl PropertiesState {
         self.window_mut(id)?.share.as_mut()
     }
 
-    fn open(&mut self, source: Source, workers: usize) {
+    fn open(&mut self, source: Source, workers: usize, tab: PropertyTab) {
         let id = self.next_id;
         self.next_id += 1;
         // O primeiro degrau da cascata que nenhuma janela ocupa.
@@ -71,8 +73,9 @@ impl PropertiesState {
             .map(|step| [f32::from(step) * CASCADE; 2])
             .find(|at| !taken(at))
             .unwrap_or_default();
-        self.windows
-            .push(PropertiesWindow::new(id, source, workers, at));
+        let mut window = PropertiesWindow::new(id, source, workers, at);
+        window.tab = tab;
+        self.windows.push(window);
         self.focus_next = Some(id);
     }
 
@@ -90,6 +93,13 @@ impl PropertiesState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PropertyTab {
+    General,
+    Permissions,
+    Share,
+}
+
 struct PropertiesWindow {
     id: u64,
     source: Option<Source>,
@@ -97,8 +107,8 @@ struct PropertiesWindow {
     scan: Option<FolderScan>,
     cancel: CancelToken,
     workers: usize,
-    /// A aba Compartilhar está à vista (senão, a Geral).
-    sharing: bool,
+    tab: PropertyTab,
+    permissions: Option<permissions::Form>,
     share: Option<ShareForm>,
     /// Distância do meio da janela do app, dada pela cascata e por quem arrasta.
     at: [f32; 2],
@@ -119,7 +129,8 @@ impl PropertiesWindow {
             scan: None,
             cancel: CancelToken::new(),
             workers,
-            sharing: false,
+            tab: PropertyTab::General,
+            permissions: None,
             share: None,
             at,
         }
@@ -133,7 +144,13 @@ impl PropertiesWindow {
             }
         }
         let mut changed = self.metadata.poll();
-        if changed
+        if self.tab == PropertyTab::Permissions
+            && self.permissions.is_none()
+            && let Request::Done(Ok(props)) = &self.metadata
+        {
+            self.permissions = Some(permissions::Form::new(&props.permissions));
+        }
+        if self.tab == PropertyTab::General
             && let Request::Done(Ok(props)) = &mut self.metadata
             && !props.dirs.is_empty()
             && !self.cancel.is_cancelled()
@@ -151,17 +168,17 @@ impl PropertiesWindow {
     }
 
     /// Troca de aba. O compartilhamento só é lido quando a aba dele aparece pela primeira vez.
-    fn pick_tab(&mut self, sharing: bool, waker: &Waker) {
+    fn pick_tab(&mut self, tab: PropertyTab, waker: &Waker) {
         let Request::Done(Ok(props)) = &self.metadata else {
             return;
         };
-        let Some(path) = props.share_path() else {
-            return;
-        };
-        self.sharing = sharing;
-        if sharing && self.share.is_none() {
+        if tab == PropertyTab::Share && self.share.is_none() {
+            let Some(path) = props.share_path() else {
+                return;
+            };
             self.share = Some(ShareForm::load(waker, path));
         }
+        self.tab = tab;
     }
 
     fn key(&self) -> String {
@@ -181,11 +198,15 @@ impl PropertiesWindow {
             .on_press(move |s: &mut GtApp| s.close_properties(id))
             .build(k)
             .key("close");
-        let width = if self.sharing { WIDTH_SHARE } else { WIDTH };
+        let width = match self.tab {
+            PropertyTab::General => WIDTH,
+            PropertyTab::Permissions => WIDTH_PERMISSIONS,
+            PropertyTab::Share => WIDTH_SHARE,
+        };
         let mut body = self.body(k, &mut popups);
-        if !self.sharing {
-            // Cada janela tem sua própria seleção. Os campos de Compartilhar
-            // continuam usando a seleção do editor, inclusive os de senha.
+        if self.tab != PropertyTab::Share {
+            // Cada janela tem sua própria seleção. Campos editáveis como o
+            // modo octal e as senhas de Compartilhar usam a seleção do editor.
             enable_copy(&mut body);
             body = body.selection_group(true);
         }
@@ -251,20 +272,38 @@ impl PropertiesWindow {
                     .child(build_stamp(k));
             }
         };
-        let tabs = props.share_path().map(|_| self.tabs(k));
+        let tabs = props
+            .volume
+            .is_none()
+            .then(|| self.tabs(k, props.share_path().is_some()));
         let content = match (&props.volume, &self.share) {
-            (_, Some(form)) if self.sharing => form.body(k, self.id, popups),
+            (_, Some(form)) if self.tab == PropertyTab::Share => form.body(k, self.id, popups),
+            _ if let Some(form) = &self.permissions
+                && self.tab == PropertyTab::Permissions =>
+            {
+                form.body(k, self.id, props)
+            }
             (Some(volume), _) => volume::body(k, volume),
             _ => selection::body(k, self.id, props, self.scan.as_ref(), self.workers),
         };
-        page.children(tabs).child(content).child(build_stamp(k))
+        let page = page.children(tabs).child(content);
+        if self.tab == PropertyTab::Permissions {
+            page
+        } else {
+            page.child(build_stamp(k))
+        }
     }
 
-    fn tabs(&self, k: &Kit) -> El {
+    fn tabs(&self, k: &Kit, share: bool) -> El {
         let id = self.id;
+        let labels = [
+            t!("Geral", "General"),
+            t!("Permissões", "Permissions"),
+            t!("Compartilhar", "Share"),
+        ];
         let tabs = SegmentedControl::new(
-            &[t!("Geral", "General"), t!("Compartilhar", "Share")],
-            Some(usize::from(self.sharing)),
+            &labels[..if share { 3 } else { 2 }],
+            Some(self.tab as usize),
         )
         .label(t!("Seção das propriedades", "Properties section"))
         .as_tabs()
@@ -272,7 +311,12 @@ impl PropertiesWindow {
         .on_pick(move |s: &mut GtApp, tab, _| {
             let waker = s.waker.clone();
             if let Some(window) = s.properties.window_mut(id) {
-                window.pick_tab(tab == 1, &waker);
+                let section = match tab {
+                    1 => PropertyTab::Permissions,
+                    2 => PropertyTab::Share,
+                    _ => PropertyTab::General,
+                };
+                window.pick_tab(section, &waker);
             }
         })
         .build(k);
@@ -280,7 +324,7 @@ impl PropertiesWindow {
         row().key("tabs").child(tabs)
     }
 
-    /// Os botões do pé da janela: os da aba Compartilhar, ou abrir a pasta e copiar o caminho.
+    /// Mostra as ações da aba ativa no rodapé fixo da janela.
     fn buttons(&self, k: &Kit) -> Option<El> {
         let Request::Done(Ok(props)) = &self.metadata else {
             return None;
@@ -291,7 +335,18 @@ impl PropertiesWindow {
             .items_center()
             .justify_end();
         let shown = shown.w_full().shrink();
-        if let Some(form) = self.share.as_ref().filter(|_| self.sharing) {
+        if let Some(form) = self
+            .permissions
+            .as_ref()
+            .filter(|_| self.tab == PropertyTab::Permissions)
+        {
+            return Some(shown.children(form.footer(k, self.id)));
+        }
+        if let Some(form) = self
+            .share
+            .as_ref()
+            .filter(|_| self.tab == PropertyTab::Share)
+        {
             return Some(shown.children(form.footer(k, self.id)));
         }
         let (path, is_directory) = props.action_path()?;
@@ -328,7 +383,10 @@ impl PropertiesWindow {
 
 /// Inclui os textos de avisos e indicadores gerados pelo kit, mas não os controles.
 fn enable_copy(node: &mut El) {
-    if matches!(node.role_name(), "button" | "tablist" | "tab") {
+    if matches!(
+        node.role_name(),
+        "button" | "tablist" | "tab" | "checkbox" | "textbox"
+    ) {
         return;
     }
     node.set_selectable(true);
@@ -344,6 +402,14 @@ fn panel_key(id: u64) -> String {
 impl GtApp {
     /// Propriedades de `paths`; vazio, da pasta atual.
     pub(super) fn open_properties(&mut self, paths: Vec<PathBuf>) {
+        self.open_selection(paths, PropertyTab::General);
+    }
+
+    pub(super) fn open_permissions(&mut self, paths: Vec<PathBuf>) {
+        self.open_selection(paths, PropertyTab::Permissions);
+    }
+
+    fn open_selection(&mut self, paths: Vec<PathBuf>, tab: PropertyTab) {
         let target = if paths.is_empty() {
             vec![self.ctrl.state.active_tab().current_path.clone()]
         } else {
@@ -351,11 +417,13 @@ impl GtApp {
         };
         let scanners = self.ctrl.state.settings.copy_scanners;
         let workers = scanners.max(self.io_threads);
-        self.properties.open(Source::Selection(target), workers);
+        self.properties
+            .open(Source::Selection(target), workers, tab);
     }
 
     pub(super) fn open_volume_properties(&mut self, volume: StorageVolume) {
-        self.properties.open(Source::Volume(volume), 0);
+        self.properties
+            .open(Source::Volume(volume), 0, PropertyTab::General);
     }
 
     /// Fecha a janela, o que cancela o que ela calcula. O foco vai para a que ficou na frente.

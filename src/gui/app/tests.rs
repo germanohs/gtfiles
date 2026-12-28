@@ -1,4 +1,5 @@
 //! Testes da janela, sem abri-la: usam o mouse e o teclado como uma pessoa.
+mod abas;
 mod acessibilidade;
 mod colunas;
 mod duplicar;

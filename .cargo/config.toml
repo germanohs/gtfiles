@@ -1,3 +1,8 @@
+[env]
+# O jemalloc devolve páginas livres ao Linux mesmo com a janela ociosa.
+# Limita a fragmentação entre as arenas dos leitores de conteúdo.
+JEMALLOC_SYS_WITH_MALLOC_CONF = "background_thread:true,dirty_decay_ms:500,muzzy_decay_ms:0,narenas:32"
+
 [target.x86_64-unknown-linux-gnu]
 linker = "clang"
 rustflags = [

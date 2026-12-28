@@ -93,7 +93,19 @@ impl ExplorerController {
                 result.final_progress.errors.max(result.errors.len() as u64) as usize;
             task.error_samples = result.errors.into_iter().take(200).collect();
             task.cancelled = result.final_progress.phase == OperationPhase::Cancelled;
-            let (label, status) = finished_labels(&result.final_progress, task.error_count);
+            let (mut label, mut status) = finished_labels(&result.final_progress, task.error_count);
+            if task.kind == OperationKind::Permissions {
+                label = if result.processed == 1 {
+                    tf!("{label} · 1 item processado", "{label} · 1 item processed")
+                } else {
+                    tf!(
+                        "{label} · {} itens processados",
+                        "{label} · {} items processed",
+                        format_integer(result.processed)
+                    )
+                };
+                status = format!("{} — {label}", task.summary);
+            }
             task.status_text = label;
             task.progress = Some(result.final_progress);
             self.state.status = status;

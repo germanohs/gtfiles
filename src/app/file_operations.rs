@@ -4,6 +4,7 @@ mod copy_schedule;
 mod created;
 mod delete;
 mod moving;
+mod permissions;
 mod plan;
 mod validate;
 
@@ -15,6 +16,7 @@ use std::sync::{Arc, Mutex};
 
 pub use self::copy::copy_planned_file;
 use self::created::CreatedRoots;
+pub use self::permissions::{PermissionBits, PermissionChange, PermissionTarget};
 use self::plan::OperationPlan;
 pub use self::plan::PlannedFile;
 pub use self::validate::capture_destination_file;
