@@ -4,33 +4,35 @@
 
 <p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v2.0.3](https://github.com/germanohs/gtfiles/releases/tag/v2.0.3) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.4](https://github.com/germanohs/gtfiles/releases/tag/v2.0.4) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 2.0.3** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-linux-x86_64.tar.gz)
+**Download GT Files 2.0.4** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-linux-x86_64.tar.gz)
 
-**New in 2.0.3** · Shorter rendering queue on Wayland. [See changes](#what-changed-in-203)
+**New in 2.0.4** · Content search without a fixed result limit and selectable text in Properties. [See changes](#what-changed-in-204)
 
 ![GT Files with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-203) · [What changed](#what-changed-in-203) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
+**On this page** · [Download](#download-204) · [What changed](#what-changed-in-204) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 2.0.3
+## Download 2.0.4
 
 To verify the download, put `SHA256SUMS` next to the archive and run `sha256sum --check --ignore-missing SHA256SUMS`. Then extract the package into a new folder.
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.3) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.4) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-source.zip)
 
 The Linux package includes English and Portuguese manuals.
 
-## What changed in 2.0.3
+## What changed in 2.0.4
 
-- GT Files requests one frame in flight to reduce presentation latency while scrolling. With VSync enabled, Rune prefers FIFO on Wayland.
+- Content searches now keep all matching files. Use **Stop** to keep the results found so far. Broad searches can use more memory.
+- Large result sets release memory in the background. Previews still show up to 200 lines per file.
+- Select and copy text in Properties and sharing details with **Ctrl+C**.
 
 ### Upgrading from 0.0.20
 
@@ -188,7 +190,7 @@ On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/
 
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-Open a terminal in the root of the extracted [2.0.3 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-source.zip).
+Open a terminal in the root of the extracted [2.0.4 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-source.zip).
 
 ```bash
 cargo test --locked

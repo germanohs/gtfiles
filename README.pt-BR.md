@@ -4,33 +4,35 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Linux</strong></p>
 
-[English](README.md) · **Português** · [v2.0.3](https://github.com/germanohs/gtfiles/releases/tag/v2.0.3) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v2.0.4](https://github.com/germanohs/gtfiles/releases/tag/v2.0.4) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Linux (Wayland)**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 2.0.3** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-linux-x86_64.tar.gz)
+**Baixar GT Files 2.0.4** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-linux-x86_64.tar.gz)
 
-**Novidades da 2.0.3** · Fila de renderização menor no Wayland. [Ver mudanças](#novidades-da-203)
+**Novidades da 2.0.4** · Busca por conteúdo sem limite fixo de resultados e texto selecionável em Propriedades. [Ver mudanças](#novidades-da-204)
 
 ![GT Files em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-203) · [Novidades](#novidades-da-203) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-204) · [Novidades](#novidades-da-204) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 2.0.3
+## Baixar 2.0.4
 
 Para conferir o download, coloque o arquivo `SHA256SUMS` na mesma pasta do pacote e execute `sha256sum --check --ignore-missing SHA256SUMS`. Em seguida, extraia o pacote em uma pasta nova.
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.3) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.4) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-source.zip)
 
 O pacote Linux inclui os manuais em português e inglês.
 
-## Novidades da 2.0.3
+## Novidades da 2.0.4
 
-- O GT Files solicita um quadro em voo para reduzir a latência de apresentação durante a rolagem. Com o VSync ativo, o Rune dá preferência ao modo FIFO no Wayland.
+- A busca por conteúdo mantém todos os arquivos encontrados. Clique em **Parar** para conservar os resultados obtidos até aquele momento. Buscas amplas podem usar mais memória.
+- O programa libera a memória de listas grandes em segundo plano. As prévias continuam mostrando até 200 linhas por arquivo.
+- Selecione e copie textos em Propriedades e nos detalhes de compartilhamento com **Ctrl+C**.
 
 ### Para quem vem da 0.0.20
 
@@ -188,7 +190,7 @@ No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/ta
 
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
-Abra um terminal na raiz do [código-fonte da 2.0.3](https://github.com/germanohs/gtfiles/releases/download/v2.0.3/GTFiles-2.0.3-source.zip) extraído.
+Abra um terminal na raiz do [código-fonte da 2.0.4](https://github.com/germanohs/gtfiles/releases/download/v2.0.4/GTFiles-2.0.4-source.zip) extraído.
 
 ```bash
 cargo test --locked
