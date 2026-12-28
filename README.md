@@ -50,6 +50,10 @@ GT Files can show the first frame on the CPU while Vulkan starts. This revision 
 
 To check which adapter draws the window, run `RUNE_GPU_LOG=1 ./GTFiles` in the executable folder. Look for `a surface draws with wgpu Vulkan` followed by the GPU name. To test CPU rendering, run `RUNE_CPU_FIRST=only ./GTFiles`.
 
+On a system with working Vulkan support, `RUNE_CPU_FIRST=off ./GTFiles` opens the window directly on the GPU and skips the initial CPU frame buffers. The window may take longer to appear with an empty shader cache. If GPU initialization fails, run `./GTFiles` again to restore automatic startup.
+
+On Linux with glibc, Rune can return unused pages from C libraries to the system after shader compilation and when the window becomes idle. To compare memory use without this cleanup, run `RUNE_MALLOC_TRIM=0 ./GTFiles`. Jemalloc continues to manage Rust allocations.
+
 [Linux navigation, search and transfer tests](docs/benchmark/README.md)
 
 ## Features

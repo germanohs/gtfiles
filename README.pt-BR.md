@@ -50,6 +50,10 @@ O GT Files pode exibir a janela pela CPU enquanto o Vulkan inicia. Esta revisão
 
 Para verificar qual placa desenha a janela, execute `RUNE_GPU_LOG=1 ./GTFiles` a partir da pasta do executável. Procure por `a surface draws with wgpu Vulkan` seguido do nome da placa. Para testar o desenho pela CPU, use `RUNE_CPU_FIRST=only ./GTFiles`.
 
+Em uma máquina com Vulkan confirmado, `RUNE_CPU_FIRST=off ./GTFiles` abre a janela diretamente na GPU e evita alocar os primeiros quadros na CPU. A janela pode demorar mais a aparecer com o cache de shaders vazio. Se a GPU falhar ao iniciar, abra novamente com `./GTFiles` para recuperar a inicialização automática.
+
+No Linux com glibc, o Rune pode devolver ao sistema páginas livres das bibliotecas C depois de compilar shaders e quando a janela fica ociosa. Para comparar o consumo sem essa limpeza, use `RUNE_MALLOC_TRIM=0 ./GTFiles`. O jemalloc continua gerenciando as alocações do Rust.
+
 [Testes de navegação, pesquisa e transferência no Linux](docs/benchmark/README.pt-BR.md)
 
 ## Funções
