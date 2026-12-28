@@ -1,5 +1,6 @@
 //! Alterações de permissões em uma árvore de teste, sem privilégios especiais.
 use std::fs;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::Arc;
@@ -85,8 +86,14 @@ fn recursao_opcional_separa_arquivos_de_pastas_e_nao_segue_links() {
     set(&sub, 0o750);
     symlink(&outside, root.join("atalho")).unwrap();
     symlink(dir.path(), sub.join("ciclo")).unwrap();
+    // O caminho de bind precisa caber em sun_path, mesmo com TMPDIR longo.
+    let folder = fs::File::open(&sub).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(format!(
+        "/proc/self/fd/{}/servico.sock",
+        folder.as_raw_fd()
+    ))
+    .unwrap();
     let socket = sub.join("servico.sock");
-    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let socket_mode = mode(&socket);
     let mut edit = PermissionChange {
         files: PermissionBits {
