@@ -345,3 +345,44 @@ fn completed_card_keeps_average_throughput_and_cancelling_disables_stop() {
         "botão cancelar deve ficar desabilitado enquanto cancela"
     );
 }
+
+#[test]
+fn issues_modal_wraps_long_unbroken_paths_inside_dialog_bounds() {
+    let folder = Folder::new("operacoes-ocorrencias-wrap");
+    let mut rt = open_operations(&folder, 900.0, true);
+    let long_path = "/home/germano/Documentos/Arquivos/Programacao/Rust/GTProcess/.git/objects/01/371afe620de4f4d31d7630b9b11beeddadca25";
+    rt.update(|s, _| {
+        if let Some(err_task) = s.ctrl.state.operations.iter_mut().find(|t| t.id == 5) {
+            err_task.error_count = 1;
+            err_task.error_samples = vec![format!("{long_path}: Permissão negada (os error 13)")];
+        }
+    });
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    rt.click("errors-5");
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+
+    let els = rt.elements();
+    let modal = els
+        .iter()
+        .find(|e| e.role == "alertdialog" || e.role == "dialog")
+        .unwrap_or_else(|| panic!("diálogo de ocorrências aberto; els={els:#?}"));
+    let body_el = els
+        .iter()
+        .find(|e| {
+            e.text
+                .as_deref()
+                .or(e.accessible_name.as_deref())
+                .is_some_and(|s| s.contains("371afe620de4f4d31d7630b9b11beeddadca25"))
+        })
+        .unwrap_or_else(|| panic!("texto com o caminho completo visível; els={els:#?}"));
+    let modal_right = modal.rect[0] + modal.rect[2];
+    let body_right = body_el.rect[0] + body_el.rect[2];
+    assert!(
+        body_right <= modal_right + 1.0 && body_el.rect[3] >= 54.0,
+        "caminho longo sem espaços não quebrou dentro do diálogo: body={:?} modal={:?}",
+        body_el.rect,
+        modal.rect
+    );
+}

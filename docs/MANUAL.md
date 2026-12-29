@@ -141,7 +141,7 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 - **Rename**: `F2`. The renamed item stays selected.
 - **Delete**: `Delete`.
 
-Deletion is **permanent**: items do not go to the trash and cannot be recovered. The program always asks for confirmation first. Read-only files, symbolic links and files changed after the inventory are preserved and appear in the operation's list of issues.
+Deletion is **permanent**: items do not go to the trash and cannot be recovered. The program always asks for confirmation first. Symbolic links and files changed after the inventory are preserved and appear in the operation's list of issues.
 
 ## 7. Undo
 

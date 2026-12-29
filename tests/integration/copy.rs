@@ -140,19 +140,70 @@ fn replace_merges_folders_and_keeps_the_extra_files() {
 }
 
 #[test]
-fn replace_refuses_a_read_only_destination() {
+fn replace_overwrites_read_only_files_like_git_objects_when_folder_is_writable() {
     let tmp = TempDir::new().unwrap();
-    let source = tmp.path().join("shared.txt");
-    fs::write(&source, "novo conteúdo").unwrap();
-    let ro_dst = tmp.path().join("ro-dst");
-    fs::create_dir_all(&ro_dst).unwrap();
-    let ro_file = ro_dst.join("shared.txt");
-    fs::write(&ro_file, "protegido").unwrap();
-    set_read_only(&ro_file, true);
-    let ro_res = copy(&[source], &ro_dst, CopyConflictMode::Replace);
-    assert_eq!(ro_res.errors.len(), 1);
-    assert_eq!(fs::read_to_string(&ro_file).unwrap(), "protegido");
-    set_read_only(&ro_file, false);
+    let src_repo = tmp.path().join("src/GTProcess");
+    let src_obj_dir = src_repo.join(".git/objects/01");
+    fs::create_dir_all(&src_obj_dir).unwrap();
+    let obj_name = "371afe620de4f4d31d7630b9b11beeddadca25";
+    let src_obj = src_obj_dir.join(obj_name);
+    fs::write(&src_obj, "objeto git v1").unwrap();
+    set_read_only(&src_obj, true);
+
+    let dst_root = tmp.path().join("kc3000");
+    fs::create_dir_all(&dst_root).unwrap();
+
+    // Primeira cópia preserva o modo 0444 dos objetos do Git no destino.
+    let first = copy(
+        std::slice::from_ref(&src_repo),
+        &dst_root,
+        CopyConflictMode::Rename,
+    );
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let dst_obj = dst_root.join("GTProcess/.git/objects/01").join(obj_name);
+    assert_eq!(
+        fs::metadata(&dst_obj).unwrap().permissions().mode() & 0o777,
+        0o444
+    );
+
+    // Segunda cópia com Substituir atualiza arquivos 0444 sem erro quando a pasta permite escrita.
+    set_read_only(&src_obj, false);
+    fs::write(&src_obj, "objeto git v2").unwrap();
+    set_read_only(&src_obj, true);
+
+    let second = copy(
+        std::slice::from_ref(&src_repo),
+        &dst_root,
+        CopyConflictMode::Replace,
+    );
+    assert!(second.errors.is_empty(), "{:?}", second.errors);
+    assert_eq!(fs::read_to_string(&dst_obj).unwrap(), "objeto git v2");
+    assert_eq!(
+        fs::metadata(&dst_obj).unwrap().permissions().mode() & 0o777,
+        0o444
+    );
+
+    // Se a própria pasta de destino não permite escrita (0555), o kernel continua bloqueando.
+    // SAFETY: `geteuid` não recebe ponteiros e apenas consulta o UID efetivo do processo.
+    if unsafe { libc::geteuid() } != 0 {
+        let locked_dst = tmp.path().join("locked-dst");
+        fs::create_dir_all(&locked_dst).unwrap();
+        let locked_file = locked_dst.join("shared.txt");
+        fs::write(&locked_file, "protegido pela pasta").unwrap();
+        fs::set_permissions(&locked_dst, fs::Permissions::from_mode(0o555)).unwrap();
+        let src_shared = tmp.path().join("shared.txt");
+        fs::write(&src_shared, "novo").unwrap();
+
+        let denied = copy(&[src_shared], &locked_dst, CopyConflictMode::Replace);
+        fs::set_permissions(&locked_dst, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(denied.errors.len(), 1);
+        assert_eq!(
+            fs::read_to_string(&locked_file).unwrap(),
+            "protegido pela pasta"
+        );
+    }
+    set_read_only(&src_obj, false);
+    set_read_only(&dst_obj, false);
 }
 
 #[test]

@@ -259,6 +259,6 @@ fn message(k: &Kit, title: &str, body: &str, error: bool) -> Dialog {
         .fit()
         .body_padded(true)
         .body_scrollable(true)
-        .child(text(body).font(k.ty.body).color(ink).wrap())
+        .child(text(body).font(k.ty.body).color(ink).wrap_anywhere())
         .footer(footer([dismiss(k, t!("Fechar", "Close"))]))
 }

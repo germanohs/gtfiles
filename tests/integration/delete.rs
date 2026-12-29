@@ -18,22 +18,38 @@ fn whole_tree_is_removed_and_the_neighbor_stays() {
 }
 
 #[test]
-fn read_only_file_and_its_folder_stay() {
-    let tmp = TempDir::new().unwrap();
-    let del_dir = tmp.path().join("del-guard");
-    fs::create_dir_all(&del_dir).unwrap();
-    fs::write(del_dir.join("normal.txt"), "ok").unwrap();
-    let ro_del = del_dir.join("readonly.txt");
-    fs::write(&ro_del, "protegido").unwrap();
-    set_read_only(&ro_del, true);
+fn delete_removes_read_only_files_in_writable_folders_and_preserves_locked_folders() {
+    use std::os::unix::fs::PermissionsExt;
 
-    let del_res = delete(std::slice::from_ref(&del_dir));
-    assert!(!del_dir.join("normal.txt").exists());
-    assert!(ro_del.exists()); // Read-only preserved!
-    assert!(del_dir.exists()); // Non-empty dir not force-deleted!
-    assert!(del_res.errors.len() >= 2);
-    assert!(del_res.final_progress.percent() < 100.0);
-    set_read_only(&ro_del, false);
+    let tmp = TempDir::new().unwrap();
+    let repo_dir = tmp.path().join("repo-git");
+    let obj_dir = repo_dir.join(".git/objects/01");
+    fs::create_dir_all(&obj_dir).unwrap();
+    fs::write(repo_dir.join("normal.txt"), "ok").unwrap();
+    let ro_obj = obj_dir.join("371afe620de4f4d31d7630b9b11beeddadca25");
+    fs::write(&ro_obj, "objeto git 0444").unwrap();
+    set_read_only(&ro_obj, true);
+
+    let del_res = delete(std::slice::from_ref(&repo_dir));
+    assert!(del_res.errors.is_empty(), "{:?}", del_res.errors);
+    assert!(!ro_obj.exists());
+    assert!(!repo_dir.exists());
+
+    // Pasta sem permissão de escrita (0555) continua impedindo a remoção pelo kernel.
+    // SAFETY: `geteuid` não recebe ponteiros e apenas consulta o UID efetivo do processo.
+    if unsafe { libc::geteuid() } != 0 {
+        let locked_dir = tmp.path().join("locked-dir");
+        fs::create_dir_all(&locked_dir).unwrap();
+        let locked_file = locked_dir.join("protegido.txt");
+        fs::write(&locked_file, "intacto").unwrap();
+        fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let denied = delete(std::slice::from_ref(&locked_dir));
+        fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(locked_file.exists());
+        assert!(locked_dir.exists());
+        assert!(!denied.errors.is_empty());
+    }
 }
 
 #[test]

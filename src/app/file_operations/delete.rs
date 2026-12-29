@@ -195,16 +195,7 @@ fn delete_planned_file(dir: Option<&fs::File>, file: &PlannedFile) -> io::Result
     if let Some(dir) = dir {
         return remove_file_at_checked(dir, source_name(&file.source)?, &file.snapshot);
     }
-    let current = file.validate_source()?;
-    if current.is_read_only() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            t!(
-                "O arquivo é somente leitura e foi preservado.",
-                "The file is read-only and was preserved."
-            ),
-        ));
-    }
+    file.validate_source()?;
     fs::remove_file(&file.source)
 }
 

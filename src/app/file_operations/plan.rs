@@ -393,7 +393,7 @@ impl Inventory<'_> {
             return Err(same_path_error());
         }
         if self.conflict_mode == CopyConflictMode::Replace {
-            return destination_snapshot(target, &meta).map(Some);
+            return Ok(Some(destination_snapshot(target, &meta)));
         }
         Ok(None)
     }

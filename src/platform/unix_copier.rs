@@ -177,7 +177,7 @@ fn remove_at(dir: &File, name: &OsStr, flags: libc::c_int) -> io::Result<()> {
 
 /// Removes the file `name` inside `dir` if it still is the one of the scan (`expected`): same
 /// inode, size and date (a file swapped for another with the same size and date is preserved
-/// too). Never a link, and a read-only file is preserved.
+/// too). Never a link; write permission on `dir` is enforced by the kernel.
 pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot) -> io::Result<()> {
     let st = stat_at(dir, name)?;
     if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
@@ -199,15 +199,6 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
             "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
             "File changed after the scan. Refresh the list and try again."
         )));
-    }
-    if st.st_mode & 0o200 == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            t!(
-                "O arquivo é somente leitura e foi preservado.",
-                "The file is read-only and was preserved."
-            ),
-        ));
     }
     unlink_at(dir, name)
 }

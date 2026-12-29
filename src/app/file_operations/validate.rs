@@ -152,7 +152,7 @@ impl PlannedFile {
         if self.conflict_mode != CopyConflictMode::Replace {
             return Ok(());
         }
-        let current = meta.map(|m| destination_snapshot(target, &m)).transpose()?;
+        let current = meta.map(|m| destination_snapshot(target, &m));
         // O mesmo arquivo do inventário: identidade, conteúdo e permissão. A data de acesso fica de
         // fora, porque uma simples leitura por outro programa a muda.
         let unchanged = match (&self.existing_target, &current) {
@@ -184,23 +184,11 @@ impl PlannedFile {
 }
 
 pub fn capture_destination_file(path: &Path) -> io::Result<Option<FileSnapshot>> {
-    probe_destination_leaf(path, false)?
-        .map(|m| destination_snapshot(path, &m))
-        .transpose()
+    Ok(probe_destination_leaf(path, false)?.map(|m| destination_snapshot(path, &m)))
 }
 
-pub(super) fn destination_snapshot(path: &Path, meta: &fs::Metadata) -> io::Result<FileSnapshot> {
-    let snap = file_snapshot_with_id(path, meta);
-    if snap.is_read_only() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            t!(
-                "O arquivo de destino é somente leitura e foi preservado.",
-                "The destination file is read-only and was preserved."
-            ),
-        ));
-    }
-    Ok(snap)
+pub(super) fn destination_snapshot(path: &Path, meta: &fs::Metadata) -> FileSnapshot {
+    file_snapshot_with_id(path, meta)
 }
 
 /// Validates every existing path component from `/` down to `path` to block symlink traversal

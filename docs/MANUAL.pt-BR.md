@@ -139,7 +139,7 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 - **Renomear**: `F2`. O item renomeado continua selecionado.
 - **Excluir**: `Delete`.
 
-A exclusão é **permanente**: os itens não vão para a lixeira e não podem ser recuperados. O programa sempre pede confirmação antes. Arquivos somente leitura, links simbólicos e arquivos alterados depois do inventário são preservados e aparecem na lista de ocorrências da operação.
+A exclusão é **permanente**: os itens não vão para a lixeira e não podem ser recuperados. O programa sempre pede confirmação antes. Links simbólicos e arquivos alterados depois do inventário são preservados e aparecem na lista de ocorrências da operação.
 
 ## 7. Desfazer
 

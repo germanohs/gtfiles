@@ -74,6 +74,42 @@ fn move_replace_merges_folders_then_removes_source() {
 }
 
 #[test]
+fn move_replace_handles_git_like_read_only_objects_and_removes_source() {
+    use crate::common::set_read_only;
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("GTProcess");
+    let src_obj_dir = src.join(".git/objects/01");
+    fs::create_dir_all(&src_obj_dir).unwrap();
+    let obj_name = "371afe620de4f4d31d7630b9b11beeddadca25";
+    let src_obj = src_obj_dir.join(obj_name);
+    fs::write(&src_obj, b"blob novo").unwrap();
+    set_read_only(&src_obj, true);
+
+    let dest = tmp.path().join("KC3000");
+    let dst_obj_dir = dest.join("GTProcess/.git/objects/01");
+    fs::create_dir_all(&dst_obj_dir).unwrap();
+    let dst_obj = dst_obj_dir.join(obj_name);
+    fs::write(&dst_obj, b"blob antigo").unwrap();
+    set_read_only(&dst_obj, true);
+
+    // Como `KC3000/GTProcess` já existe, `move_to` usa `copy_then_delete` (mesmo fluxo entre discos).
+    let res = mv(std::slice::from_ref(&src), &dest, CopyConflictMode::Replace);
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    assert!(
+        !src.exists(),
+        "a pasta de origem deve ser removida por completo"
+    );
+    assert_eq!(fs::read(&dst_obj).unwrap(), b"blob novo");
+    assert_eq!(
+        fs::metadata(&dst_obj).unwrap().permissions().mode() & 0o777,
+        0o444
+    );
+    set_read_only(&dst_obj, false);
+}
+
+#[test]
 fn move_into_itself_or_same_folder_is_refused() {
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("pasta");

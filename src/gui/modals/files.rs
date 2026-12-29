@@ -61,8 +61,8 @@ pub(super) fn confirm_delete_dialog(k: &Kit, paths: &[PathBuf], as_root: bool) -
         .child(note(
             k,
             t!(
-                "Inventário completo antes de apagar; arquivos alterados depois do inventário, somente leitura ou links simbólicos são preservados.",
-                "Full inventory before deleting; files changed after the inventory, read-only files and symbolic links are preserved."
+                "Inventário completo antes de apagar; arquivos alterados depois do inventário ou links simbólicos são preservados.",
+                "Full inventory before deleting; files changed after the inventory and symbolic links are preserved."
             ),
         ))
         .child(path_list(k, shown, paths.len()))
