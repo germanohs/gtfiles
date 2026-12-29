@@ -4,34 +4,34 @@
 
 <p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v2.0.8](https://github.com/germanohs/gtfiles/releases/tag/v2.0.8) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.9](https://github.com/germanohs/gtfiles/releases/tag/v2.0.9) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 2.0.8** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-linux-x86_64.tar.gz)
+**Download GT Files 2.0.9** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-linux-x86_64.tar.gz)
 
-**New in 2.0.8** · Faster topology-aware copy engine and live operation progress tracking. [See changes](#what-changed-in-208)
+**New in 2.0.9** · Replace, cross-disk move, and delete support read-only (`0444`) files like `.git/objects/` in writable folders, and long issue paths wrap cleanly. [See changes](#what-changed-in-209)
 
 ![GT Files with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-208) · [What changed](#what-changed-in-208) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
+**On this page** · [Download](#download-209) · [What changed](#what-changed-in-209) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 2.0.8
+## Download 2.0.9
 
 To verify the download, put `SHA256SUMS` next to the archive and run `sha256sum --check --ignore-missing SHA256SUMS`. Then extract the package into a new folder.
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.8) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.9) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-source.zip)
 
 The Linux package includes English and Portuguese manuals.
 
-## What changed in 2.0.8
+## What changed in 2.0.9
 
-- **Topology-aware copy engine.** GT Files inspects the source and destination filesystems and physical drives, splitting transfers into Bandwidth (`>= 16 MiB`), Balanced, and IOPS (`<= 128 KiB`) lanes. Large non-reflink files use striped parallel chunks or 3×2 MiB streams, small files use folder-coherent inode-ordered workers with cross-folder `POSIX_FADV_WILLNEED` lookahead (or decoupled L2 slabs on Btrfs), and HDD/USB transfers stay ordered to avoid seeks.
-- **Live operation tracking.** Progress cards refresh every 200 ms with a 1–2 s sliding speed window, keep actual progress on cancelled or failed tasks, preserve continuous elapsed time and add a `Syncing` phase on cross-disk moves, show average throughput on completed tasks, and update the status bar live.
+- **Git & read-only (`0444`) files.** Replacing, moving across disks, and deleting folders containing `0444` files (such as `.git/objects/`) now follows Linux directory write permissions instead of failing on read-only files inside writable folders, while keeping post-inventory checks and OS enforcement on `0555` or foreign folders.
+- **Issues dialog wrapping.** Long unbroken file paths in the operation **Issues** dialog wrap cleanly inside the modal bounds instead of clipping at the right edge.
 
 ### Upgrading from 0.0.20
 
@@ -194,7 +194,7 @@ On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/
 
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-Open a terminal in the root of the extracted [2.0.8 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-source.zip).
+Open a terminal in the root of the extracted [2.0.9 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-source.zip).
 
 ```bash
 cargo test --locked

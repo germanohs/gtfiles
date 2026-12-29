@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 2.0.8** no Linux com Wayland.
+Este manual cobre o **GT Files 2.0.9** no Linux com Wayland.
 
 ## Sumário
 
@@ -26,7 +26,7 @@ Este manual cobre o **GT Files 2.0.8** no Linux com Wayland.
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 2.0.8](https://github.com/germanohs/gtfiles/releases/download/v2.0.8/GTFiles-2.0.8-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.9](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang e LLD. Na raiz do código-fonte, execute os comandos abaixo.
 
