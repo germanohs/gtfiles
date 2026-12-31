@@ -63,6 +63,59 @@ fn destination_changed_during_the_copy_is_kept() {
 }
 
 #[test]
+fn replace_rechecks_the_parent_and_leaves_no_temp_in_a_moved_folder() {
+    for link_to_outside in [false, true] {
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("src");
+        let dest = tmp.path().join("dest");
+        let moved = tmp.path().join("moved");
+        let outside = tmp.path().join("outside");
+        fs::create_dir(&dest).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(&source, b"new data").unwrap();
+        fs::write(dest.join("file"), b"original").unwrap();
+        fs::write(outside.join("file"), b"outside").unwrap();
+        let plan = PlannedFile {
+            source: source.clone(),
+            target: Some(dest.join("file")),
+            snapshot: FileSnapshot::from_metadata(&fs::metadata(&source).unwrap()),
+            conflict_mode: CopyConflictMode::Replace,
+            existing_target: capture_destination_file(&dest.join("file")).unwrap(),
+        };
+        let mut swapped = false;
+        let result = copy_planned_file(
+            &plan,
+            &mut NativeCopier::new(),
+            &CancelToken::new(),
+            &mut |_| {
+                if !swapped {
+                    swapped = true;
+                    fs::rename(&dest, &moved).unwrap();
+                    if link_to_outside {
+                        symlink(&outside, &dest).unwrap();
+                    } else {
+                        // O mesmo inode em outra pasta passaria pela verificação só do arquivo.
+                        fs::create_dir(&dest).unwrap();
+                        fs::hard_link(moved.join("file"), dest.join("file")).unwrap();
+                    }
+                }
+                Ok(())
+            },
+        );
+        assert!(swapped && result.is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"new data");
+        assert_eq!(fs::read(moved.join("file")).unwrap(), b"original");
+        assert_eq!(fs::read(outside.join("file")).unwrap(), b"outside");
+        if !link_to_outside {
+            assert_eq!(fs::read(dest.join("file")).unwrap(), b"original");
+        }
+        for folder in [&outside, &moved, &dest] {
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
 fn cancelling_continuous_write_before_publication_preserves_both_paths() {
     let tmp = TempDir::new().unwrap();
     let source = tmp.path().join("origem");
@@ -343,4 +396,67 @@ fn invalid_destination_after_inventory_stops_before_copy() {
     assert_eq!(result.processed, 0);
     assert_eq!(fs::read_to_string(source).unwrap(), "dados");
     assert_eq!(fs::read_to_string(dest).unwrap(), "preservar");
+}
+
+#[test]
+fn copy_rejects_a_different_source_with_matching_length_and_time() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("origem");
+    let old = tmp.path().join("anterior");
+    let target = tmp.path().join("copia");
+    fs::write(&source, b"abcd").unwrap();
+    let plan = PlannedFile {
+        source: source.clone(),
+        target: Some(target.clone()),
+        snapshot: FileSnapshot::from_metadata(&fs::metadata(&source).unwrap()),
+        conflict_mode: CopyConflictMode::Rename,
+        existing_target: None,
+    };
+    fs::rename(&source, &old).unwrap();
+    same_size_and_date(&old, &source);
+    let result = copy_planned_file(
+        &plan,
+        &mut NativeCopier::new(),
+        &CancelToken::new(),
+        &mut |_| Ok(()),
+    );
+    assert!(result.is_err());
+    assert!(!target.exists());
+    assert_eq!(fs::read(&old).unwrap(), b"abcd");
+    assert_eq!(fs::read(&source).unwrap(), b"xxxx");
+}
+
+#[test]
+fn new_copy_is_never_published_to_a_folder_moved_during_the_transfer() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("src");
+    let dest = tmp.path().join("dest");
+    let moved = tmp.path().join("moved");
+    fs::create_dir(&dest).unwrap();
+    fs::write(&source, b"new data").unwrap();
+    let plan = PlannedFile {
+        source: source.clone(),
+        target: Some(dest.join("file")),
+        snapshot: FileSnapshot::from_metadata(&fs::metadata(&source).unwrap()),
+        conflict_mode: CopyConflictMode::Rename,
+        existing_target: None,
+    };
+    let mut swapped = false;
+    let result = copy_planned_file(
+        &plan,
+        &mut NativeCopier::new(),
+        &CancelToken::new(),
+        &mut |_| {
+            if !swapped {
+                swapped = true;
+                fs::rename(&dest, &moved).unwrap();
+                fs::create_dir(&dest).unwrap();
+            }
+            Ok(())
+        },
+    );
+    assert!(swapped && result.is_err());
+    assert_eq!(fs::read(&source).unwrap(), b"new data");
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&moved).unwrap().count(), 0);
 }

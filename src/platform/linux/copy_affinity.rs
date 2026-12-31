@@ -1,5 +1,5 @@
-//! Prefer performance cores for large local transfers and metadata-heavy Btrfs
-//! copies on hybrid Linux CPUs. Only the copy worker pool changes affinity.
+//! Prefer performance cores for file transfers and metadata-heavy deletions
+//! on hybrid Linux CPUs. A guard restores the calling thread's affinity.
 //! Never widen the caller's CPU mask or change the process-wide scheduler.
 use libc::cpu_set_t;
 use std::mem::size_of;
@@ -24,6 +24,28 @@ pub(crate) fn performance_cpus() -> Option<Vec<usize>> {
     }
     let list = std::fs::read_to_string("/sys/bus/event_source/devices/cpu_core/cpus").ok()?;
     parse_cpus(&list)
+}
+
+/// As pastas são processadas por nível. Em árvores locais grandes, todas as
+/// threads esperam pela última de cada nível. Use os núcleos rápidos só nessa
+/// etapa e conserve o orçamento normal se a afinidade não puder ser aplicada.
+pub(crate) fn directory_pool(
+    parent: Option<&std::path::Path>,
+    directories: usize,
+    workers: usize,
+) -> (usize, Option<Restore>) {
+    if directories >= 1024
+        && workers > 4
+        && parent.is_some_and(super::fs_ops::local_disk_path)
+        && let Some(cpus) = performance_cpus()
+        && cpus.len() >= 4
+    {
+        let count = workers.min(cpus.len());
+        if let Some(guard) = prefer(&cpus, count) {
+            return (count, Some(guard));
+        }
+    }
+    (workers, None)
 }
 
 // The fallback for a failed thread spawn runs on the caller, so restoring
@@ -75,6 +97,28 @@ mod tests {
         for bad in ["", "2-1", "2-", "1,invalid", "0-99999999"] {
             assert_eq!(parse_cpus(bad), None);
         }
+    }
+
+    #[test]
+    fn directory_pool_keeps_the_budget_unless_affinity_was_applied() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = Some(tmp.path());
+        for (path, dirs, budget) in [(None, 4096, 32), (parent, 32, 32), (parent, 4096, 4)] {
+            let (count, restore) = directory_pool(path, dirs, budget);
+            assert_eq!(count, budget);
+            assert!(restore.is_none());
+        }
+        let before = std::thread::available_parallelism().ok();
+        {
+            let (count, restore) = directory_pool(parent, 4096, 32);
+            if restore.is_some() {
+                assert!((4..=32).contains(&count));
+                assert!(count <= performance_cpus().unwrap().len());
+            } else {
+                assert_eq!(count, 32);
+            }
+        }
+        assert_eq!(std::thread::available_parallelism().ok(), before);
     }
 
     #[test]

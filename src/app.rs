@@ -8,6 +8,7 @@ pub mod export;
 pub mod file_operations;
 pub mod find_text_worker;
 pub mod folder_stats;
+pub mod history;
 mod regex_stream;
 pub mod search_service;
 pub mod settings_store;

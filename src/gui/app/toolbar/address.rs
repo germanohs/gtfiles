@@ -1,7 +1,9 @@
 //! Linha de endereço: navegação, terminal, caminho e busca rápida.
 use std::time::Instant;
 
+use crate::gui::pages::Page;
 use kit_rune::prelude::*;
+use kit_rune::rune_kit::Spinner;
 
 use crate::core::models::{Crumb, build_breadcrumbs};
 use crate::gui::app::GtApp;
@@ -28,7 +30,7 @@ impl GtApp {
             .child(self.terminal_button(k, width))
             .child(self.address_bar(k, width).ml(8.0));
         if width >= SEARCH_MIN_W {
-            let w = (width * 0.24).clamp(180.0, 320.0);
+            let w = (width * 0.25).clamp(180.0, 320.0) + 76.0;
             line.child(self.search_box(k).w(w).ml(8.0))
         } else {
             col()
@@ -223,18 +225,29 @@ impl GtApp {
     }
 
     fn search_box(&self, k: &Kit) -> El {
-        let hint = if self.ctrl.state.settings.search_subfolders {
-            t!(
-                "Buscar nesta pasta e subpastas",
-                "Search this folder and subfolders"
-            )
+        let st = &self.ctrl.state;
+        let advanced = st.active_tab().active_search_request.is_some();
+        let subfolders = self.ctrl.searches_subfolders();
+        let hint = if advanced {
+            t!("Filtrar resultados", "Filter results")
+        } else if subfolders {
+            t!("Buscar em subpastas", "Search subfolders")
         } else {
-            t!("Filtrar nesta pasta", "Filter this folder")
+            t!("Buscar nesta pasta", "Search this folder")
+        };
+        let leading = if st.is_loading || st.is_searching {
+            Spinner::new()
+                .size(16.0)
+                .color(k.c.text_accent)
+                .build(k)
+                .key("search-spinner")
+        } else {
+            icon(&icon::MAGNIFYING_GLASS, 15.0).color(k.c.text_muted)
         };
         let input = TextInput::new(&self.search)
-            .label(t!("Pesquisar", "Search"))
+            .label(shortcut!("Pesquisar", "Search", "F"))
             .placeholder(hint)
-            .leading(icon(&icon::MAGNIFYING_GLASS, 15.0).color(k.c.text_muted))
+            .leading(leading)
             .width(None)
             .on_edit(|s: &mut GtApp| &mut s.search)
             .on_change(|s: &mut GtApp, _: &mut Tx| s.search_debounce = Some(Instant::now()))
@@ -251,13 +264,68 @@ impl GtApp {
             })
             .grow(1.0)
             .min_w(0.0);
-        let clear = (!self.search.text.is_empty()).then(|| {
-            tool(&icon::X, t!("Limpar pesquisa", "Clear search"))
+        let clear = (advanced || !self.search.text.is_empty()).then(|| {
+            let label = if advanced {
+                t!("Sair da pesquisa", "Exit search")
+            } else {
+                t!("Limpar pesquisa", "Clear search")
+            };
+            tool(&icon::X, label)
+                .side(30.0)
                 .on_press(|s: &mut GtApp| s.exit_search())
                 .build(k)
-                .key("clear-search")
+                .key(if advanced {
+                    "exit-search"
+                } else {
+                    "clear-search"
+                })
                 .keyboard_focus_only()
         });
-        row().gap(2.0).items_center().child(input).children(clear)
+        let stop = st.is_searching.then(|| {
+            tool(&icon::STOP, t!("Parar pesquisa", "Stop search"))
+                .side(30.0)
+                .on_press(|s: &mut GtApp| s.cancel_search_input())
+                .build(k)
+                .key("stop-search")
+                .keyboard_focus_only()
+        });
+        let scope = tool(
+            &icons::TREE_STRUCTURE,
+            t!(
+                "Pesquisar também nas subpastas",
+                "Also search in subfolders"
+            ),
+        )
+        .pressed(subfolders)
+        .side(32.0)
+        .on_press(move |s: &mut GtApp| s.ctrl.set_search_subfolders(!subfolders))
+        .build(k)
+        .key("search-subfolders")
+        .keyboard_focus_only();
+        let more = if advanced {
+            tool(&icons::ROWS, t!("Resultados da pesquisa", "Search results"))
+        } else {
+            tool(
+                &icon::FUNNEL,
+                shortcut!("Pesquisa avançada", "Advanced search", "Shift+F"),
+            )
+        }
+        .side(32.0)
+        .on_press(|s: &mut GtApp| s.select_page(Page::Search))
+        .build(k)
+        .key(if advanced {
+            "search-results"
+        } else {
+            "advanced-search"
+        })
+        .keyboard_focus_only();
+        row()
+            .gap(2.0)
+            .items_center()
+            .child(input)
+            .children(stop)
+            .children(clear)
+            .child(scope)
+            .child(more)
     }
 }

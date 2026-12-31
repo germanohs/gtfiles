@@ -64,6 +64,15 @@ pub struct ExplorerSettings {
     pub copy_workers: usize,
     #[serde(default)]
     pub continuous_write: bool,
+    /// Guardar os resultados localmente, inclusive depois de fechar a janela.
+    #[serde(default = "default_true")]
+    pub record_history: bool,
+    /// Ausência usa os comandos padrão. Uma lista vazia é uma escolha explícita.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolbar_commands: Option<Vec<String>>,
+    /// Ordem dos comandos, inclusive os ocultos. Vazia mantém a ordem do catálogo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toolbar_order: Vec<String>,
     #[serde(default = "default_scanners")]
     pub delete_scanners: usize,
     #[serde(default = "default_workers")]
@@ -285,6 +294,9 @@ impl Default for ExplorerSettings {
             copy_scanners: 32,
             copy_workers: 8,
             continuous_write: false,
+            record_history: true,
+            toolbar_commands: None,
+            toolbar_order: Vec::new(),
             delete_scanners: 32,
             delete_workers: 8,
             refresh_interval_seconds: 1,

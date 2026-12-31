@@ -13,6 +13,20 @@ pub fn is_btrfs(path: &Path) -> bool {
     fs_type(path) == Some(libc::BTRFS_SUPER_MAGIC as u32)
 }
 
+pub(crate) fn local_disk_path(path: &Path) -> bool {
+    fs_type(path).is_some_and(disk_fs)
+}
+
+/// Alguns servidores de rede atribuem outro inode a cada abertura do arquivo.
+/// Consultado só se a identidade obtida pelo descritor divergir do inventário.
+pub(crate) fn stable_file_ids(path: &Path) -> bool {
+    fs_type(path).is_some_and(|kind| {
+        disk_fs(kind)
+            || kind == libc::TMPFS_MAGIC as u32
+            || kind == libc::OVERLAYFS_SUPER_MAGIC as u32
+    })
+}
+
 /// Indício de leitura em disco desde a criação deste executor.
 pub(crate) fn thread_read_from_disk() -> bool {
     thread_input_blocks().is_some_and(|n| n > 0)

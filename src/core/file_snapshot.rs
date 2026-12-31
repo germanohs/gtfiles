@@ -50,6 +50,12 @@ impl FileSnapshot {
             && self.mtime_nsec == other.mtime_nsec
     }
 
+    /// Um bloco de 4 KiB pode estar ausente. Arquivos menores costumam estar
+    /// embutidos no inode no Btrfs e não precisam da leitura por extensões.
+    pub(crate) fn may_be_sparse(&self, blocks: u64) -> bool {
+        self.len >= 4096 && blocks.saturating_mul(512) < self.len
+    }
+
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }

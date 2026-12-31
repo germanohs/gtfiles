@@ -4,6 +4,7 @@ mod operations;
 mod search;
 mod settings;
 
+pub(super) use self::operations::HistoryView;
 pub(super) use self::search::SearchForm;
 pub(super) use self::settings::SettingsState;
 

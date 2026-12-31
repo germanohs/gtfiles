@@ -357,7 +357,7 @@ impl PropertiesWindow {
                 s.copy_path_text(tx, std::slice::from_ref(&copied));
             })
             .build(k)
-            .key("copy-path");
+            .key("properties-copy-path");
         let target = if is_directory {
             Some(path)
         } else {

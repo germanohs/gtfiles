@@ -28,8 +28,15 @@ fn note(k: &Kit, shown: &str) -> El {
     text(shown).font(k.ty.small).color(k.c.text_muted).wrap()
 }
 
-pub(super) fn confirm_delete_dialog(k: &Kit, paths: &[PathBuf], as_root: bool) -> Dialog {
-    let title = if as_root {
+pub(super) fn confirm_delete_dialog(
+    k: &Kit,
+    paths: &[PathBuf],
+    as_root: bool,
+    undo: bool,
+) -> Dialog {
+    let title = if undo {
+        t!("Desfazer e excluir a cópia?", "Undo and delete the copy?").to_string()
+    } else if as_root {
         let elev = crate::platform::elevation::elevation_label();
         tf!(
             "Excluir permanentemente como {elev}?",
@@ -58,13 +65,17 @@ pub(super) fn confirm_delete_dialog(k: &Kit, paths: &[PathBuf], as_root: bool) -
         .fit()
         .body_padded(true)
         .body_scrollable(true)
-        .child(note(
-            k,
+        .child(note(k, if undo {
             t!(
-                "Inventário completo antes de apagar; arquivos alterados depois do inventário ou links simbólicos são preservados.",
-                "Full inventory before deleting; files changed after the inventory and symbolic links are preserved."
-            ),
-        ))
+                "Confira os caminhos abaixo. Se o GT Files detectar uma alteração posterior à cópia, ele interromperá a exclusão antes de começar.",
+                "Check the paths below. If GT Files detects changes made after copying, it will stop before deleting anything."
+            )
+        } else {
+            t!(
+                "O GT Files faz um inventário antes de apagar e preserva links simbólicos e arquivos alterados depois do inventário.",
+                "GT Files scans first and preserves symbolic links and files changed after the scan."
+            )
+        }))
         .child(path_list(k, shown, paths.len()))
         .footer(footer([
             dismiss(k, t!("Cancelar", "Cancel")),
@@ -145,7 +156,12 @@ impl GtApp {
             self.ctrl.start_root_delete(paths);
         } else {
             let parents = undo_position.map(|_| self.tree_parents(&paths));
-            if let (Some(id), Some(parents)) = (self.ctrl.start_delete(paths), parents) {
+            let operation = if let Some((_, completed)) = undo_position {
+                self.ctrl.undo_copy(paths, completed)
+            } else {
+                self.ctrl.start_delete(paths)
+            };
+            if let (Some(id), Some(parents)) = (operation, parents) {
                 self.refresh_tree_after(id, parents);
             }
         }

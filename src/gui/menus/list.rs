@@ -5,7 +5,7 @@ use kit_rune::prelude::*;
 use kit_rune::rune_kit::MenuEntry;
 
 use super::entry;
-use crate::app::archive::{ArchiveAction, CompressionOptions, SevenZipIntegration};
+use crate::app::archive::{ArchiveAction, SevenZipIntegration};
 use crate::core::models::folder_display_name;
 use crate::gui::app::GtApp;
 use crate::gui::desktop::DialogPurpose;
@@ -103,7 +103,7 @@ impl GtApp {
                 t!("Copiar caminho", "Copy path"),
                 shortcut!("Shift+C"),
                 target.any,
-                |s, tx| s.copy_path_text(tx, &s.selected_paths()),
+                |s, tx| s.copy_selected_paths(tx),
             ),
             entry(
                 Some(&icon::STAR),
@@ -382,9 +382,7 @@ fn archive_entries(target: &Target) -> Vec<MenuEntry> {
         let path = archive.cloned();
         entry(None, label, "", path.is_some(), move |s, _| {
             if let Some(path) = &path {
-                s.ctrl
-                    .start_archive(action, vec![path.clone()], CompressionOptions::default());
-                s.show_ops_panel();
+                s.extract_archive(path.clone(), action);
             }
         })
     };

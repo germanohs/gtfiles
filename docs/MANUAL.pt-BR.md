@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual cobre o **GT Files 2.0.9** no Linux com Wayland.
+Este manual descreve o **GT Files 2.0.10** no Linux com Wayland.
 
 ## Sumário
 
@@ -26,7 +26,7 @@ Este manual cobre o **GT Files 2.0.9** no Linux com Wayland.
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 2.0.9](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.10](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang e LLD. Na raiz do código-fonte, execute os comandos abaixo.
 
@@ -72,8 +72,11 @@ A página Explorador tem estas partes:
 
 - **Abas**, no topo. Cada aba é uma pasta. As abas abertas são lembradas ao fechar o programa.
 - **Barra de endereço**, com o caminho em partes clicáveis. O botão direito sobre ela oferece **Copiar caminho** e **Editar endereço**.
-- **Caixa de busca**, à direita do endereço.
-- **Barra de comandos**: Nova pasta, Recortar, Copiar, Colar, Renomear, Excluir, Compactar e Propriedades. À direita ficam Pesquisa avançada, Pesquisar também nas subpastas, Mostrar ocultos, Detalhes, Operações em andamento e Preferências.
+- **Caixa de busca**, à direita do endereço. Ao lado dela ficam os controles para incluir subpastas e abrir a pesquisa avançada.
+- **Barra de comandos**. Clique com o botão direito numa área livre da barra ou abra **Configurações → Barra de comandos**. Marque os botões desejados entre os 20 disponíveis. As mudanças são salvas no perfil e valem imediatamente. Quem ainda não personalizou a barra recebe 14 comandos. **Ordenar botões** mostra os comandos visíveis da esquerda para a direita. Use as setas para avançar ou recuar uma posição e as setas com traço para ir ao início ou ao fim. **Escolher botões** volta à seleção. **Restaurar ordem** mantém os botões escolhidos. **Restaurar padrão** repõe a seleção e a ordem originais da barra. É possível desmarcar todos e voltar pelas Configurações. Esconder um botão mantém seu atalho de teclado. Em janelas estreitas, passe o ponteiro sobre um ícone para ler a ação.
+  - **Permissões** abre a aba de permissões dos itens selecionados ou, sem seleção, da pasta atual.
+  - **Extrair para pasta** usa o 7-Zip com um arquivo compactado selecionado. Por exemplo, `Projeto.v2.zip` vai para `Projeto.v2/`. O GT Files também reconhece extensões compostas como `.tar.gz` ao formar o nome da pasta.
+  - **Copiar caminho** (`Ctrl+Shift+C`) copia como texto o caminho completo, com o nome e a extensão. Com vários itens, cada caminho ocupa uma linha na ordem da lista.
 - **Painel esquerdo**, com quatro grupos: **Árvore de pastas** (Início e Sistema de arquivos), **Favoritos**, **Este computador** (discos e partições) e **Rede**. A seta de cada grupo expande ou recolhe.
 - **Lista de arquivos**, com as colunas Nome, Modificado em, Tipo e Tamanho. Clique no título de uma coluna para ordenar por ela; clique de novo para inverter. O primeiro clique traz os maiores em Tamanho, os mais recentes em Modificado em e a ordem alfabética em Nome e Tipo. Arraste um título para mudar a coluna de lugar e a divisória entre dois títulos para mudar a largura; dois cliques na divisória voltam às larguras padrão. O botão direito no título faz o mesmo sem arrastar. Pelo teclado, chegue aos títulos com `Tab`, escolha um com as setas, ordene com `Enter` e use a tecla Menu ou `Shift+F10` para mudar o lugar ou a largura. As pastas ficam sempre antes dos arquivos.
 - **Painel de detalhes**, à direita, com as informações do item selecionado e uma prévia de arquivos de texto. Ele aparece em janelas largas.
@@ -150,7 +153,7 @@ A exclusão é **permanente**: os itens não vão para a lixeira e não podem se
 - mover (os itens voltam para a pasta de origem);
 - copiar (as cópias criadas são excluídas, com confirmação).
 
-O desfazer age só sobre os itens da própria operação. Exclusões não podem ser desfeitas.
+Ao desfazer uma cópia ou duplicação, confira os caminhos antes de confirmar. Se o inventário detectar alterações posteriores à cópia, o GT Files preserva o lote e informa o motivo em Operações. Essa verificação depende da precisão do horário de alteração de metadados do sistema de arquivos. Exclusões não podem ser desfeitas. O histórico salvo serve para consulta e o comando Desfazer vale apenas para a sessão atual.
 
 ## 8. Buscar e pesquisar
 
@@ -190,7 +193,21 @@ Os bitmaps podem revelar fragmentos do conteúdo. Ficam no diretório privado `$
 
 ## 9. Operações e desempenho
 
-A página **Operações** mostra o percentual, os arquivos e bytes já processados, a velocidade, os arquivos por segundo e o tempo restante estimado. Depois do inventário, **Cópia · 4 de 8 workers** indica que a fila pode copiar até quatro arquivos ao mesmo tempo, com um limite configurado de oito. Várias operações podem rodar ao mesmo tempo e cada uma pode ser cancelada. **Ver detalhes…** lista os arquivos que não puderam ser copiados ou excluídos.
+Em **Operações → Sessão**, as tarefas em andamento aparecem primeiro, seguidas das que têm erros e das concluídas. O painel mostra percentual, contagens, velocidade e estimativa de tempo. Depois do inventário, **Cópia · 4 de 8 workers** indica que a fila pode copiar até quatro arquivos ao mesmo tempo com um limite configurado de oito. **Ver detalhes…** lista as ocorrências. **Limpar concluídas** remove tarefas da sessão e mantém os registros salvos.
+
+### Consultar o histórico
+
+Abra **Operações → Histórico** ou use `Ctrl+Shift+H`. O botão **Histórico** também pode ser adicionado à barra de comandos. Por padrão, o GT Files grava o resultado quando a operação termina, inclusive se houver erros ou cancelamento. Isso vale para cópia, movimentação, exclusão, duplicação, renomeação, criação de arquivos e pastas, alteração de permissões, compactação e extração. O histórico começa quando você usa uma versão com esse recurso.
+
+- Digite termos separados por espaços, como `relatorio KC3000`. Os termos podem estar em campos diferentes do mesmo registro. A busca ignora maiúsculas e acentos.
+- Em **Filtros**, combine operação, resultado, campo pesquisado, tipo de execução (normal, administrador ou desfazer), período de conclusão e tamanho mínimo processado em MiB. As datas incluem os dois dias no horário local. Ordene por data, tamanho, duração ou taxa média.
+- Abra a seta de um registro para ver os horários, as métricas disponíveis e os caminhos. `Ctrl+F` busca dentro da operação aberta. **Copiar página** inclui os dados das linhas visíveis na página atual, com até 25 campos. O botão ao lado de cada campo copia só o valor.
+- Ficam registrados os itens selecionados, o destino solicitado, os caminhos criados informados pelo motor e até 200 mensagens de erro por operação. Ao copiar uma pasta, o histórico guarda a pasta selecionada. O conteúdo dos arquivos e a lista recursiva de todos os descendentes ficam de fora.
+- Desligue **Gravar histórico** para pausar novos registros e continuar consultando os anteriores. A opção também fica em **Configurações → Histórico de operações**. **Remover registro** e **Limpar todo o histórico** pedem confirmação e mantêm os arquivos no disco. A limpeza geral inclui os registros fora do filtro. `F5` atualiza a consulta, inclusive após operações feitas em outra janela.
+
+Uma thread grava o histórico e outra lê as consultas. Nos lotes grandes, várias threads preparam os caminhos para a busca. Só uma página de resultados por vez é enviada à janela.
+
+### Desempenho
 
 Em **Configurações → Desempenho (threads de E/S)** ficam quatro ajustes, cada um de 1 a 64:
 
@@ -235,7 +252,7 @@ O GT Files usa a quantidade e os tamanhos dos arquivos para calcular quanto trab
 
 No Linux, ao copiar de um único volume entre sistemas de arquivos locais conhecidos, o GT Files pode usar menos threads em lotes pequenos. Para uma única pasta de destino, usa até oito executores, respeitando o número de processadores lógicos disponíveis. Com várias pastas, pode usar até dois por processador lógico. As cópias internas do Btrfs seguem o limite próprio de quatro. Veja as [medições da fila de cópia](https://github.com/germanohs/gtfiles/blob/v2.0.1/docs/benchmark/estudos/fila-copia-2026-12-19.md).
 
-No Linux com processador híbrido e `cpu_core` disponível, o GT Files prefere os núcleos de desempenho para a cópia em paralelo. No mesmo volume Btrfs, a preferência começa em 4.096 arquivos. Nas demais cópias entre sistemas locais reconhecidos, ela começa em 32 MiB no total, desde que as origens estejam no mesmo volume entre si. A varredura e as outras operações continuam com a afinidade normal. Se o sistema não expõe a topologia ou restringe os núcleos disponíveis, a cópia continua com a afinidade permitida. Para comparar o comportamento sem essa preferência, inicie com `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
+No Linux com processador híbrido e `cpu_core` disponível, o GT Files pode preferir os núcleos de desempenho em cópias paralelas, na preparação de muitas pastas e na exclusão de lotes grandes com poucos executores. A preferência respeita os núcleos permitidos pelo sistema. Para desativá-la, inicie com `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
 
 [Medições no Linux](benchmark/README.pt-BR.md) · [Comparações anteriores](https://github.com/germanohs/gtfiles/blob/v2.0.1/docs/benchmark/README.pt-BR.md)
 
@@ -321,6 +338,7 @@ O GT Files lembra o tamanho da janela. No Wayland, o compositor decide a posiç�
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | próxima aba, aba anterior |
 | `Ctrl+Shift+PageUp`, `Ctrl+Shift+PageDown` | mover a aba ativa para a esquerda ou para a direita |
 | `Ctrl+Shift+C` | copiar caminhos como texto |
+| `Ctrl+Shift+H` | consultar o histórico de operações |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copiar, recortar, colar |
 | `Ctrl+Z` | desfazer |
 | `Ctrl+A` | selecionar tudo |
@@ -337,7 +355,10 @@ Os atalhos do explorador só agem quando a página Explorador está na tela e ne
 
 ## 16. Arquivos do programa
 
+No arquivo de preferências, `ToolbarCommands` guarda a lista dos botões visíveis. A ausência dessa chave aplica o padrão e uma lista vazia oculta todos os botões. `ToolbarOrder` guarda a ordem, inclusive dos botões ocultos. A ausência dessa chave mantém a ordem original. `RecordHistory` controla a gravação de novas operações. Os três ajustes ficam disponíveis pela interface.
+
 - **Preferências**: `GTFiles.conf`, na mesma pasta do executável. Em **Configurações → Arquivo de configuração** dá para escolher a pasta corrente ou uma pasta informada. Se a pasta do executável não aceitar gravação, é usado `~/.config/gt-files/settings.json`. A variável de ambiente `GT_CONFIG` aponta para outro arquivo.
+- **Histórico de operações**. Cada perfil de configuração tem um banco SQLite em `$XDG_STATE_HOME/gt-files/history/` ou `~/.local/state/gt-files/history/`. O caminho completo aparece nas Configurações. Os registros ficam neste computador até você removê-los. A pasta é privada e os dados são legíveis pela sua conta.
 - **Registro de erros inesperados**: `~/.local/state/gt-files/last-error.log`.
 - **Atalho do menu**: `~/.local/share/applications/br.gt.Files.desktop`.
 

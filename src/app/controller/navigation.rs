@@ -146,8 +146,26 @@ impl ExplorerController {
         self.load_directory(path);
     }
 
+    pub fn visible_hidden(&self) -> bool {
+        self.state
+            .active_tab()
+            .active_search_request
+            .as_ref()
+            .map_or(self.state.show_hidden, |q| q.show_hidden)
+    }
+
+    pub fn searches_subfolders(&self) -> bool {
+        self.state
+            .active_tab()
+            .active_search_request
+            .as_ref()
+            .map_or(self.state.settings.search_subfolders, |q| {
+                q.search_subfolders
+            })
+    }
+
     pub fn set_show_hidden(&mut self, show: bool) {
-        if self.state.show_hidden != show {
+        if self.state.show_hidden != show || self.visible_hidden() != show {
             self.state.show_hidden = show;
             // O botão vale também para a pesquisa avançada ativa; recarregar não mistura o global.
             if let Some(req) = self.state.active_tab_mut().active_search_request.as_mut() {
@@ -158,7 +176,8 @@ impl ExplorerController {
     }
 
     pub fn set_search_subfolders(&mut self, enabled: bool) {
-        if self.state.settings.search_subfolders != enabled {
+        if self.state.settings.search_subfolders != enabled || self.searches_subfolders() != enabled
+        {
             self.state.settings.search_subfolders = enabled;
             if let Some(req) = self.state.active_tab_mut().active_search_request.as_mut() {
                 req.search_subfolders = enabled;

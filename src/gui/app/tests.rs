@@ -5,6 +5,7 @@ mod colunas;
 mod duplicar;
 mod foco;
 mod ponteiro;
+mod usabilidade;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

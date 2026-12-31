@@ -82,6 +82,12 @@ fn override_path() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// A mudança do local das preferências conserva o histórico da mesma instalação.
+/// Uma substituição por --config ou GT_CONFIG tem seu próprio perfil.
+pub fn history_path() -> PathBuf {
+    super::history::history_path(&override_path().unwrap_or_else(anchor_path))
+}
+
 /// Pasta onde o arquivo fica para um dado modo.
 pub fn dir_for(location: ConfigLocation, manual: Option<&str>) -> PathBuf {
     match location {

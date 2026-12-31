@@ -1,4 +1,7 @@
 //! Página e painel das operações de arquivo.
+mod history;
+pub(in crate::gui) use history::HistoryView;
+
 use kit_rune::prelude::*;
 use kit_rune::rune::ScrollSpec;
 use kit_rune::rune_kit::{ButtonVariant, ControlSize, Progress, ScrollBar, StateColors};
@@ -15,10 +18,37 @@ use crate::gui::icons;
 use crate::gui::modals::Modal;
 
 impl GtApp {
-    pub(in crate::gui) fn operations_page(&self, k: &Kit) -> Page {
+    pub(in crate::gui) fn operations_page(&self, k: &Kit, width: f32, layer: &mut Vec<El>) -> Page {
         Page::new(t!("Operações", "Operations"))
             .fixed()
-            .child(self.operations_list(k))
+            .child(self.operations_header(k, width))
+            .child(if self.history_view.visible {
+                self.history_content(k, width, layer)
+            } else {
+                self.operations_list(k)
+            })
+    }
+
+    pub(in crate::gui) fn clear_session_button(&self, k: &Kit) -> Option<El> {
+        self.ctrl
+            .state
+            .operations
+            .iter()
+            .any(|task| !task.is_running)
+            .then(|| {
+                Button::new(t!("Limpar concluídas", "Clear completed"))
+                    .icon(&icons::BROOM)
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut GtApp| s.ctrl.state.clear_finished_operations())
+                    .build(k)
+                    .key("clear-operations")
+                    .help(t!(
+                        "Remove desta sessão e mantém o histórico salvo.",
+                        "Remove from this session and keep saved history."
+                    ))
+                    .keyboard_focus_only()
+            })
     }
 
     /// A lista de operações, que também aparece no painel embaixo do explorador. Ocupa a altura
@@ -42,19 +72,17 @@ impl GtApp {
                 .padding(8.0),
             )
         } else {
-            let clear = ops.iter().any(|task| !task.is_running).then(|| {
-                row().w_full().child(
-                    Button::new(t!("Limpar concluídas", "Clear completed"))
-                        .icon(&icons::BROOM)
-                        .control_size(ControlSize::Small)
-                        .on_press(|s: &mut GtApp| s.ctrl.state.clear_finished_operations())
-                        .build(k)
-                        .key("clear-operations")
-                        .keyboard_focus_only(),
-                )
-            });
-            list.children(clear)
-                .children(ops.iter().rev().map(|task| operation_card(k, task)))
+            let group = |running, issues| {
+                ops.iter()
+                    .rev()
+                    .filter(move |task| {
+                        task.is_running == running && (running || (task.error_count > 0) == issues)
+                    })
+                    .map(|task| operation_card(k, task))
+            };
+            list.children(group(true, false))
+                .children(group(false, true))
+                .children(group(false, false))
         };
         list.scroll(ScrollSpec {
             stick_bottom: false,

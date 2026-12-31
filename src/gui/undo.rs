@@ -6,6 +6,7 @@ use super::app::{GtApp, ToastKind};
 use super::background::Request;
 use super::modals::{Modal, PromptKind};
 use crate::app::controller::EntryEdit;
+use crate::app::history::{Context, Kind};
 use crate::app::state::TransferChange;
 
 enum UndoAction {
@@ -66,10 +67,14 @@ impl UndoStack {
         self.insert(self.actions.len(), UndoAction::Transfer(change));
     }
 
-    pub(super) fn restore_copy(&mut self, position: usize, paths: Vec<PathBuf>) {
+    pub(super) fn restore_copy(
+        &mut self,
+        (position, completed): (usize, jiff::Timestamp),
+        paths: Vec<PathBuf>,
+    ) {
         self.insert(
             position,
-            UndoAction::Transfer(TransferChange::Copied(paths)),
+            UndoAction::Transfer(TransferChange::Copied { paths, completed }),
         );
     }
 }
@@ -91,15 +96,42 @@ impl GtApp {
 
     fn run_edit(&mut self, edit: EntryEdit, undo_position: Option<usize>) {
         let action = edit.clone();
+        let undo = undo_position.is_some();
+        let ticket = self.ctrl.history_ticket(match (&action, undo) {
+            (EntryEdit::Rename { .. }, _) => Kind::Rename,
+            (_, true) => Kind::Delete,
+            (EntryEdit::Folder(_), false) => Kind::Folder,
+            (EntryEdit::File(_), false) => Kind::File,
+        });
         let tab = self.ctrl.state.active_tab();
         self.undo.pending = Some(PendingEdit {
             edit,
             result: Request::start(&self.waker, move || {
-                if undo_position.is_some() {
+                let result = if undo {
                     action.revert()
                 } else {
                     action.apply()
+                };
+                if let Some(ticket) = ticket {
+                    let (paths, target) = match action {
+                        EntryEdit::Rename { from, to } if undo => (vec![to], Some(from)),
+                        EntryEdit::Rename { from, to } => (vec![from], Some(to)),
+                        EntryEdit::Folder(p) | EntryEdit::File(p) if undo => (vec![p], None),
+                        EntryEdit::Folder(p) | EntryEdit::File(p) => (vec![], Some(p)),
+                    };
+                    let ticket = if undo {
+                        ticket.context(Context::Undo)
+                    } else {
+                        ticket
+                    };
+                    ticket.finish_simple(
+                        paths,
+                        target,
+                        result.as_ref().err().map(String::as_str),
+                        false,
+                    );
                 }
+                result
             }),
             undo_position,
             tab: tab.id,
@@ -215,11 +247,11 @@ impl GtApp {
         let position = self.undo.actions.len();
         match action {
             UndoAction::Edit(edit) => self.run_edit(edit, Some(position)),
-            UndoAction::Transfer(TransferChange::Copied(paths)) => {
+            UndoAction::Transfer(TransferChange::Copied { paths, completed }) => {
                 self.modal = Some(Modal::ConfirmDelete {
                     paths,
                     as_root: false,
-                    undo_position: Some(position),
+                    undo_position: Some((position, completed)),
                 });
             }
             UndoAction::Transfer(TransferChange::Moved(groups)) => {
@@ -241,10 +273,14 @@ mod tests {
     #[test]
     fn cancelled_deletion_keeps_newer_actions_above_the_copy() {
         let mut history = UndoStack::default();
-        history.record_transfer(TransferChange::Copied(vec!["B".into()]));
-        history.restore_copy(0, vec!["A".into()]);
+        history.record_transfer(TransferChange::Copied {
+            paths: vec!["B".into()],
+            completed: jiff::Timestamp::now(),
+        });
+        history.restore_copy((0, jiff::Timestamp::now()), vec!["A".into()]);
         for expected in ["B", "A"] {
-            let Some(UndoAction::Transfer(TransferChange::Copied(paths))) = history.actions.pop()
+            let Some(UndoAction::Transfer(TransferChange::Copied { paths, .. })) =
+                history.actions.pop()
             else {
                 panic!()
             };

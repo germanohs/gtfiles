@@ -106,10 +106,17 @@ fn controller_emits_only_undoable_transfers_and_does_not_undo_the_undo() {
         )
         .unwrap();
     let changes = finish(&mut ctrl, id);
-    let [TransferChange::Copied(copies)] = changes.as_slice() else {
+    let [
+        TransferChange::Copied {
+            paths: copies,
+            completed,
+        },
+    ] = changes.as_slice()
+    else {
         panic!("{changes:?}");
     };
     assert_eq!(copies, &[target.join("example.txt")]);
+    assert!(*completed <= jiff::Timestamp::now());
 
     fs::write(&path, b"2").unwrap();
     let id = ctrl
@@ -225,7 +232,7 @@ fn transfer_checks_run_before_writing_and_conflicts_survive_a_tab_change() {
     let out = drain(&mut ctrl);
     assert!(matches!(
         out.transfers.as_slice(),
-        [TransferChange::Copied(_)]
+        [TransferChange::Copied { .. }]
     ));
     assert!(out.conflicts.is_empty());
     assert_eq!(fs::read(other.join("note.txt")).unwrap(), b"already here");

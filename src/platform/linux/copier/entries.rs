@@ -3,10 +3,14 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::platform::unix_copier::{entry_name, path_to_cstring};
+use crate::core::file_snapshot::FileSnapshot;
+use crate::platform::unix_copier::{
+    check_file_at, entry_name, path_to_cstring, remove_file_at_checked,
+};
 
 /// Em kernels antigos sem `linkat(AT_EMPTY_PATH)` para usuário comum, pula direto para `/proc/self/fd`.
 static LINKAT_EMPTY_PATH_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
@@ -149,6 +153,163 @@ pub fn publish_tmpfile(file: &File, dir: &File, name: &OsStr) -> io::Result<()> 
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Se openat2 não existe, caminha pelos componentes a partir da pasta
+/// anterior já aberta. Nunca reabre o prefixo por um link simbólico.
+fn open_parent(parent: &Path) -> io::Result<File> {
+    if let Some(dir) = open_dir_no_symlinks(parent)? {
+        return Ok(dir);
+    }
+    let mut previous: Option<File> = None;
+    for component in parent.components() {
+        let part = entry_name(component.as_os_str())?;
+        let base = previous.as_ref().map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd);
+        // SAFETY: o descritor anterior ainda está aberto, e part termina em NUL.
+        let fd = unsafe {
+            libc::openat(
+                base,
+                part.as_ptr(),
+                libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: o novo descritor pertence exclusivamente ao File.
+        previous = Some(unsafe { File::from_raw_fd(fd) });
+    }
+    previous.ok_or_else(|| io::ErrorKind::InvalidInput.into())
+}
+
+pub(crate) fn check_parent(dir: &File, parent: &Path) -> io::Result<()> {
+    let current = open_parent(parent)?.metadata()?;
+    let original = dir.metadata()?;
+    if (current.dev(), current.ino()) != (original.dev(), original.ino()) {
+        return Err(io::Error::other(t!(
+            "A pasta de destino mudou durante a cópia.",
+            "The destination folder changed during the copy."
+        )));
+    }
+    Ok(())
+}
+
+/// Publica apenas o arquivo que o descritor identifica. O temporário, o nome
+/// final e a limpeza são relativos à mesma pasta, mesmo se ela mudar de lugar.
+fn publish_named(
+    file: &File,
+    dir: &File,
+    temp: &OsStr,
+    name: &OsStr,
+    replace: bool,
+) -> io::Result<()> {
+    let expected = FileSnapshot::from_metadata(&file.metadata()?);
+    let from = entry_name(temp)?;
+    let to = entry_name(name)?;
+    let fd = dir.as_raw_fd();
+    check_file_at(dir, temp, &expected)?;
+    if replace {
+        // SAFETY: o descritor continua aberto e os dois nomes terminam em NUL.
+        if unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    } else {
+        // SAFETY: o descritor continua aberto e os dois nomes terminam em NUL.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                fd,
+                from.as_ptr(),
+                fd,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc != 0 {
+            let err = io::Error::last_os_error();
+            if !matches!(
+                err.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+            ) {
+                return Err(err);
+            }
+            // Sem renameat2, o link falha se o destino já existir.
+            // SAFETY: mesmo descritor e nomes válidos da chamada anterior.
+            if unsafe { libc::linkat(fd, from.as_ptr(), fd, to.as_ptr(), 0) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            remove_file_at_checked(dir, temp, &expected)?;
+        }
+    }
+    check_file_at(dir, name, &expected)
+}
+
+fn cleanup(file: &File, dir: &File, temp: &OsStr) {
+    if let Ok(meta) = file.metadata() {
+        let _ = remove_file_at_checked(dir, temp, &FileSnapshot::from_metadata(&meta));
+    }
+}
+
+/// Dá nome ao O_TMPFILE apenas para a substituição atômica.
+pub(crate) fn replace_tmpfile(
+    file: &File,
+    dir: &File,
+    parent: &Path,
+    name: &OsStr,
+    verify: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let temp = format!(".gt-{}.tmp", uuid::Uuid::new_v4().simple());
+    let temp = OsStr::new(&temp);
+    publish_tmpfile(file, dir, temp)?;
+    let result = (|| {
+        verify()?;
+        check_parent(dir, parent)?;
+        publish_named(file, dir, temp, name, true)
+    })();
+    if result.is_err() {
+        cleanup(file, dir, temp);
+    }
+    result
+}
+
+/// Para sistemas sem O_TMPFILE. Cria com O_EXCL, grava e valida sem fechar
+/// o descritor. Nenhum caminho temporário é seguido ao ajustar permissões.
+pub(crate) fn with_named_temp(
+    target: &Path,
+    replace: bool,
+    write: impl FnOnce(&mut File, &Path) -> io::Result<()>,
+    verify: impl FnOnce(&File, &OsStr) -> io::Result<()>,
+) -> io::Result<()> {
+    let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let dir = open_parent(parent)?;
+    let temp = format!(".gt-{}.tmp", uuid::Uuid::new_v4().simple());
+    let temp = OsStr::new(&temp);
+    let from = entry_name(temp)?;
+    // SAFETY: a pasta está aberta e o nome é uma string C com um só componente.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            from.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: o descritor acabou de ser aberto e pertence a file.
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    let result = (|| {
+        write(&mut file, &parent.join(temp))?;
+        check_parent(&dir, parent)?;
+        verify(&dir, name)?;
+        publish_named(&file, &dir, temp, name, replace)
+    })();
+    if result.is_err() {
+        cleanup(&file, &dir, temp);
+    }
+    result
 }
 
 /// Atomically renames `src` to `dst` WITHOUT overwriting an existing file at `dst`.

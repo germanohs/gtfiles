@@ -3,7 +3,6 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use uuid::Uuid;
 
 use super::copy_schedule::{CopySchedule, ScheduleMode};
 use super::small_coupled::run_small_coupled;
@@ -17,10 +16,9 @@ use crate::core::parallel::for_each_batched;
 use crate::core::paths::normalize_lexical;
 use crate::platform::DirCache;
 use crate::platform::copier::{
-    NativeCopier, cancelled_error, make_dir_at, open_dir_no_symlinks, publish_tmpfile,
-    rename_noreplace,
+    NativeCopier, cancelled_error, check_parent, make_dir_at, open_dir_no_symlinks,
+    publish_tmpfile, replace_tmpfile, with_named_temp,
 };
-use crate::platform::fs_ops::{atomic_replace, is_link_or_reparse, set_owner_rw_permissions};
 use crate::platform::linux::copy_affinity;
 use crate::platform::linux::storage_topology::CopyTopology;
 
@@ -46,13 +44,19 @@ impl FileOperationService {
         }
         // Os pais são criados antes dos filhos, em paralelo dentro do mesmo nível.
         // Cada thread mantém o último descritor `O_PATH` da pasta-mãe aberta sem seguir links.
+        let parent = match dest {
+            Destination::Folder(path) => Some(path),
+            Destination::BesideSource => plan.directories.first().and_then(|d| d.source.parent()),
+        };
+        let (dir_workers, affinity) =
+            copy_affinity::directory_pool(parent, plan.directories.len(), workers);
         for level in plan.directory_levels(|d| d.target.as_deref()).into_values() {
             if cancel.is_cancelled() {
                 break;
             }
             for_each_batched(
                 &level,
-                workers,
+                dir_workers,
                 16,
                 cancel,
                 "gt-mkdir",
@@ -78,6 +82,7 @@ impl FileOperationService {
                 },
             );
         }
+        drop(affinity);
         if !cancel.is_cancelled() {
             let folder = match dest {
                 Destination::Folder(path) => Some(path),
@@ -502,7 +507,7 @@ fn drain_slice(
 }
 
 /// Copia um arquivo da fila e atualiza o painel e o registro do desfazer.
-fn copy_and_count(
+pub(super) fn copy_and_count(
     file: &PlannedFile,
     selected: bool,
     copier: &mut NativeCopier,
@@ -562,36 +567,34 @@ where
     if cancel.is_cancelled() {
         return Err(cancelled_error());
     }
-    if file.existing_target.is_none()
-        && copy_planned_file_unnamed(file, target, parent, copier, cancel, on_written)?
-    {
+    if copy_planned_file_unnamed(file, target, parent, copier, cancel, on_written)? {
         return Ok(());
     }
     file.validate_source()?;
     file.check_copy_paths(target)?;
     let mut src_file = file.open_source()?;
-    let temp = parent.join(format!(".gt-{}.tmp", Uuid::new_v4().simple()));
-    let result: io::Result<()> = (|| {
-        copier.copy_to_new_file(&mut src_file, &file.snapshot, &temp, cancel, on_written)?;
-        file.finish_read(src_file, cancel)?;
-        file.validate_target(target)?;
-        if file.conflict_mode == CopyConflictMode::Replace && file.existing_target.is_some() {
-            atomic_replace(&temp, target)
-        } else {
-            rename_noreplace(&temp, target)
-        }
-    })();
-
-    // Preserve o erro original se a remoção do temporário falhar.
-    if result.is_err()
-        && let Ok(meta) = fs::symlink_metadata(&temp)
-        && !is_link_or_reparse(&meta)
-    {
-        set_owner_rw_permissions(&temp);
-        let _ = fs::remove_file(&temp);
-    }
-
-    result
+    let replace = file.conflict_mode == CopyConflictMode::Replace && file.existing_target.is_some();
+    with_named_temp(
+        target,
+        replace,
+        |dst, temp| {
+            copier.fill(
+                &mut src_file,
+                &file.snapshot,
+                dst,
+                cancel,
+                on_written,
+                Some(temp),
+            )?;
+            file.finish_read(src_file, cancel)
+        },
+        |dir, name| {
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
+            file.validate_replacement_at(dir, name)
+        },
+    )
 }
 
 /// A pasta já existente foi conferida. Só é preciso conferir de novo após criar.
@@ -643,11 +646,8 @@ fn create_destination_dir(target: &Path, dir_cache: &mut DirCache) -> io::Result
     }
 }
 
-/// Caminho rápido da cópia quando não há arquivo a substituir. As garantias são as do caminho
-/// comum, cobradas pelo sistema: a pasta de destino é aberta com recusa de link em qualquer
-/// componente (no lugar de uma consulta por componente, duas vezes por arquivo) e o arquivo só
-/// aparece com o nome final quando está pronto, sem nunca substituir outro. Cada sistema faz isso
-/// do seu jeito, em `platform::copier`.
+/// A pasta é aberta sem seguir links. Um nome novo nunca substitui algo que apareceu depois
+/// da varredura. A substituição explícita confere o arquivo antes e depois da transferência.
 /// `Ok(false)`: sem suporte aqui (sistema ou sistema de arquivos); nada foi feito.
 fn copy_planned_file_unnamed<F>(
     file: &PlannedFile,
@@ -684,6 +684,10 @@ where
             }
         }
     };
+    let replace = file.conflict_mode == CopyConflictMode::Replace && file.existing_target.is_some();
+    if replace {
+        file.validate_replacement_at(&dir, name)?;
+    }
     // Sem `lstat` antes: abrir sem seguir link e conferir o descritor (tipo, tamanho, data) cobre o mesmo.
     let (mut src_file, src_blocks) = file.open_source_with_blocks()?;
     // O nome já em uso é detectado na publicação, sem sobrescrever nada.
@@ -709,7 +713,23 @@ where
         return Ok(false);
     };
     file.finish_read(src_file, cancel)?;
-    publish_tmpfile(&unnamed, &dir, name).map_err(name_taken)?;
+    if replace {
+        // O descritor em cache pode ter sido renomeado durante a leitura. Resolva a
+        // pasta novamente sem seguir links, depois confira e troque o nome nela.
+        replace_tmpfile(&unnamed, &dir, parent, name, || {
+            file.validate_replacement_at(&dir, name)?;
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
+            Ok(())
+        })?;
+    } else {
+        check_parent(&dir, parent)?;
+        if cancel.is_cancelled() {
+            return Err(cancelled_error());
+        }
+        publish_tmpfile(&unnamed, &dir, name).map_err(name_taken)?;
+    }
     copier.keep_dest_dir(parent, dir);
     Ok(true)
 }

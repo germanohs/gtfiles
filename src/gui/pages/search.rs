@@ -98,7 +98,7 @@ impl Default for SearchForm {
 }
 
 /// A data digitada, `None` se o campo está vazio. Pela metade ou fora do calendário é erro.
-fn date_of(field: &TextEdit) -> Result<Option<Date>, String> {
+pub(super) fn date_of(field: &TextEdit) -> Result<Option<Date>, String> {
     let typed = field.text.trim();
     if typed.is_empty() {
         return Ok(None);

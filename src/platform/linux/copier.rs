@@ -12,6 +12,7 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 
+pub(crate) use self::entries::{check_parent, replace_tmpfile, with_named_temp};
 pub use self::entries::{
     open_dir_beneath, open_dir_no_symlinks, publish_tmpfile, rename_noreplace,
 };
@@ -55,8 +56,8 @@ enum BtrfsBatch {
 /// - Optional early writeback and data sync for large local transfers
 /// - `posix_fadvise(POSIX_FADV_DONTNEED)` cache hint for >= 1 GiB files
 /// - Nanosecond timestamp (`futimens`), permission (`fchmod`), and `user.*` xattr preservation
-/// - New files written unnamed (`O_TMPFILE`) and named with `linkat` only when complete; the
-///   classic path (other filesystems, replacing a file) uses a temporary name and `renameat2`
+/// - Files written unnamed (`O_TMPFILE`) and linked only when complete. Replacements use
+///   a temporary link followed by an atomic rename in the checked destination directory.
 pub struct LinuxNativeCopier {
     /// A cópia sequencial usa o primeiro. A leitura antecipada usa dois ou três.
     buffers: pipeline::Buffers,
@@ -203,38 +204,20 @@ impl LinuxNativeCopier {
         }
         // SAFETY: descritor recém-aberto passa a pertencer a `File`.
         let dst_file = unsafe { File::from_raw_fd(fd) };
-        if !data.is_empty() {
-            dst_file.write_all_at(data, 0)?;
-        }
-        if cancel.is_cancelled() {
-            return Err(cancelled_error());
-        }
-        if !xattrs.is_empty() {
-            write_user_xattrs(dst_file.as_raw_fd(), xattrs);
-        }
-        preserve_metadata(dst_file.as_raw_fd(), src_meta, src_meta.mode & 0o777)?;
+        Self::fill_preloaded(&dst_file, data, xattrs, src_meta, cancel)?;
         Ok(Some(dst_file))
     }
 
-    /// Grava bytes já lidos em um caminho temporário comum (fallback quando `O_TMPFILE` não existe).
-    pub(crate) fn write_preloaded_to_new_file(
-        &mut self,
+    pub(crate) fn fill_preloaded(
+        dst_file: &File,
         data: &[u8],
         xattrs: &[(CString, Vec<u8>)],
         src_meta: &FileSnapshot,
-        path: &Path,
         cancel: &CancelToken,
     ) -> io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
         if cancel.is_cancelled() {
             return Err(cancelled_error());
         }
-        let dst_file = File::options()
-            .write(true)
-            .create_new(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .mode(0o600)
-            .open(path)?;
         if !data.is_empty() {
             dst_file.write_all_at(data, 0)?;
         }
@@ -319,7 +302,7 @@ impl LinuxNativeCopier {
     }
 
     /// Content, `user.*` xattrs, timestamps and permission bits of `src_file` into the new, empty `dst_file`.
-    pub(in crate::platform) fn fill<F>(
+    pub(crate) fn fill<F>(
         &mut self,
         src_file: &mut File,
         src_meta: &FileSnapshot,
@@ -431,10 +414,12 @@ impl LinuxNativeCopier {
                 fs_ops::is_local_disk(src_file) && fs_ops::is_local_disk(dst_file)
             });
         // Check if the file is sparse (allocated blocks < logical length).
-        let is_sparse = length >= SEQUENTIAL_MIN
+        let is_sparse = length >= 4096
             && match src_blocks {
                 Some(blocks) => blocks.saturating_mul(512) < length,
-                None => src_file.metadata().is_ok_and(|m| m.blocks() * 512 < length),
+                None => src_file
+                    .metadata()
+                    .is_ok_and(|m| m.blocks().saturating_mul(512) < length),
             };
 
         if is_sparse {

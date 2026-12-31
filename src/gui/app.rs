@@ -9,6 +9,7 @@ mod status_bar;
 #[cfg(test)]
 pub(super) mod tests;
 mod toolbar;
+pub(super) use toolbar::Action as ToolbarAction;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
@@ -88,14 +89,14 @@ pub struct GtApp {
     pub(super) properties: super::properties::PropertiesState,
     pub(super) sidebar: super::sidebar::SidebarState,
     pub(super) details: super::details::DetailsState,
-    pub details_open: bool,
     pub(super) adv_search: super::pages::SearchForm,
     pub(super) settings_view: super::pages::SettingsState,
     panes: explorer::Panes,
     pub ops_open: bool,
+    pub(super) history_view: super::pages::HistoryView,
     /// O painel de operações foi aberto por uma operação (e não pelo usuário): fecha sozinho
-    /// quando tudo terminar. Guarda quantas operações com erro havia ao abrir.
-    pub ops_auto_close: Option<usize>,
+    /// quando tudo terminar. Guarda quais operações já tinham erro ao abrir.
+    pub ops_auto_close: Option<Vec<u64>>,
     pub dialogs: NativeDialogs,
     /// Avisos à espera do próximo [`View::poll`], que é quem tem o `Tx` para mostrá-los.
     toasts: Vec<Notice>,
@@ -109,6 +110,7 @@ pub struct GtApp {
     /// A última cópia/recorte daqui também foi publicada na área de transferência do sistema.
     clipboard_on_system: bool,
     paste_request: Request<actions::Paste>,
+    path_text_request: Request<(String, usize)>,
     conflicts: VecDeque<TransferConflict>,
     /// Pilha de desfazer (Ctrl+Z).
     pub undo: super::undo::UndoStack,
@@ -130,8 +132,8 @@ pub struct GtApp {
     close_after_edit: bool,
     /// Último lugar da janela solta. No Wayland o sistema não informa.
     position: Option<(i32, i32)>,
-    /// Tamanho da janela no último quadro, em pontos.
-    window_size: Cell<(f32, f32)>,
+    /// Largura efetiva do explorador, descontando o menu do aplicativo.
+    explorer_width: Cell<f32>,
     /// O último tamanho com ela solta, nem maximizada nem em tela cheia.
     normal_size: Cell<(f32, f32)>,
 }
@@ -146,7 +148,6 @@ impl GtApp {
         ctrl.start_settings_writer();
         let ui = saved_appearance(&ctrl.state.settings);
         let settings = &ctrl.state.settings;
-        let details_open = settings.show_details_panel && settings.window_width >= 1200;
         let list = super::filelist::ListView::new(settings);
         let mut app = Self {
             ui,
@@ -176,11 +177,11 @@ impl GtApp {
             properties: Default::default(),
             sidebar: Default::default(),
             details: Default::default(),
-            details_open,
             adv_search: Default::default(),
             settings_view: Default::default(),
             panes: Default::default(),
             ops_open: false,
+            history_view: Default::default(),
             ops_auto_close: None,
             dialogs: NativeDialogs::default(),
             toasts: Vec::new(),
@@ -190,6 +191,7 @@ impl GtApp {
             clipboard_cut: false,
             clipboard_on_system: false,
             paste_request: Request::Idle,
+            path_text_request: Request::Idle,
             conflicts: Default::default(),
             undo: Default::default(),
             nav_focus: None,
@@ -204,7 +206,7 @@ impl GtApp {
             io_threads: recommended_io_threads(),
             close_after_edit: false,
             position: None,
-            window_size: Cell::default(),
+            explorer_width: Cell::default(),
             normal_size: Cell::default(),
         };
         app.apply_sidebar_start_state();
@@ -217,7 +219,7 @@ impl GtApp {
         self.ctrl.set_notifier(move || waker());
     }
 
-    fn select_page(&mut self, page: Page) {
+    pub(super) fn select_page(&mut self, page: Page) {
         // "Mostrar no Explorador" abre a lista diretamente. Pelo menu, sair
         // da pesquisa descarta as prévias e mantém os critérios para repetir.
         if self.page == Page::Search && page != Page::Search {
@@ -247,7 +249,6 @@ impl View for GtApp {
 
     fn view(&self, k: &Kit, cx: &mut Cx<Self>, layer: &mut Vec<El>) -> El {
         let size = (cx.window_width(), cx.window_height());
-        self.window_size.set(size);
         if !cx.is_maximized() && !cx.is_full_screen() {
             self.normal_size.set(size);
         }
@@ -273,6 +274,7 @@ impl View for GtApp {
         .footer(Page::About, &icon::INFO, t!("Sobre", "About"))
         .collapsible(self);
         let width = nav.content_width(cx);
+        self.explorer_width.set(width + 48.0);
         let page = match self.page {
             Page::Explorer => {
                 // O explorador ocupa também as margens de uma página comum.
@@ -280,7 +282,7 @@ impl View for GtApp {
                 self.explorer_page(k, size, layer)
             }
             Page::Search => self.search_page(k, width, layer).build(k),
-            Page::Operations => self.operations_page(k).build(k),
+            Page::Operations => self.operations_page(k, width, layer).build(k),
             Page::Settings => self.settings_page(k, layer).build(k),
             Page::About => self.about_page(k).build(k),
         };
@@ -299,6 +301,7 @@ impl View for GtApp {
         changed |= self.poll_network(tx);
         changed |= self.poll_details(tx);
         changed |= self.poll_settings(tx);
+        changed |= self.poll_history(tx);
         changed |= self.poll_search_input(tx);
         changed |= self.poll_result_sort(tx);
         changed |= self.watch_drag_out(tx);

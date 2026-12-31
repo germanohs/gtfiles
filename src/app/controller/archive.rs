@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use super::ExplorerController;
 use crate::app::archive::{ArchiveAction, CompressionOptions, SevenZipIntegration};
+use crate::app::history::Kind;
 use crate::app::state::{OperationKind, UiEvent};
 use crate::core::models::folder_display_name;
 use crate::core::operation_progress::CancelToken;
@@ -41,6 +42,11 @@ impl ExplorerController {
             tf!("{label}: {} itens", "{label}: {} items", paths.len())
         };
         self.state.status = format!("{label}…");
+        let ticket = self.history_ticket(if action == ArchiveAction::Compress {
+            Kind::Compress
+        } else {
+            Kind::Extract
+        });
         self.push_task(kind, summary, Some(cancel.clone()), move |id, tx, _| {
             let on_percent = move |percent| {
                 let _ = tx.send(UiEvent::ArchiveProgress {
@@ -49,7 +55,17 @@ impl ExplorerController {
                     label: format!("{label} ({percent}%)"),
                 });
             };
-            run_archive(id, action, &paths, &options, &cancel, on_percent)
+            let (event, target) = run_archive(id, action, &paths, &options, &cancel, on_percent);
+            if let Some(ticket) = ticket
+                && let UiEvent::ArchiveFinished {
+                    cancelled,
+                    dialog_error,
+                    ..
+                } = &event
+            {
+                ticket.finish_simple(paths, target, dialog_error.as_deref(), *cancelled);
+            }
+            event
         })
         .map(|(id, _)| id)
     }
@@ -63,7 +79,7 @@ fn run_archive(
     options: &CompressionOptions,
     cancel: &CancelToken,
     on_percent: impl FnMut(u8),
-) -> UiEvent {
+) -> (UiEvent, Option<PathBuf>) {
     let finished = |status: String, dialog_error: Option<String>| UiEvent::ArchiveFinished {
         id,
         status,
@@ -84,9 +100,12 @@ fn run_archive(
     let job = match prepared {
         Ok(job) => job,
         Err(err) => {
-            return finished(
-                tf!("Erro 7-Zip: {err}", "7-Zip error: {err}"),
-                Some(err.to_string()),
+            return (
+                finished(
+                    tf!("Erro 7-Zip: {err}", "7-Zip error: {err}"),
+                    Some(err.to_string()),
+                ),
+                None,
             );
         }
     };
@@ -96,7 +115,7 @@ fn run_archive(
     if action == ArchiveAction::Compress && matches!(result, Ok(code) if code >= 2) {
         let _ = std::fs::remove_file(&job.destination);
     }
-    match result {
+    let event = match result {
         Ok(0) => finished(
             tf!(
                 "7-Zip concluído: {}",
@@ -128,5 +147,6 @@ fn run_archive(
             ),
             Some(err.to_string()),
         ),
-    }
+    };
+    (event, Some(job.destination.clone()))
 }

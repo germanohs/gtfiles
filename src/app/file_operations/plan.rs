@@ -12,11 +12,11 @@ use super::validate::{
 use super::{CopyConflictMode, Destination, FileSnapshot, OperationLog, TransferNames};
 use crate::core::file_snapshot::EntryKind;
 use crate::core::operation_progress::CancelToken;
-use crate::core::parallel::walk_jobs;
+use crate::core::parallel::{available_threads, walk_jobs};
 use crate::core::paths::{RootSet, indexed_roots, unique_path};
 use crate::platform::fs_ops::{
-    check_exact_path, file_mode, file_snapshot_from_metadata, file_snapshot_with_id, same_path,
-    scan_dir,
+    check_exact_path, file_mode, file_snapshot_from_metadata, file_snapshot_with_id,
+    local_disk_path, same_path, scan_dir,
 };
 use crate::platform::paths::name_key;
 
@@ -43,7 +43,7 @@ pub(super) struct OperationPlan {
     pub(super) directories: Vec<PlannedDirectory>,
     /// The selected items, normalized (the delete opens folders beneath them).
     pub(super) roots: Vec<PathBuf>,
-    /// Antes de ordenar para a exclusão, o início de `files` contém os arquivos selecionados.
+    /// O início de `files` contém os arquivos selecionados individualmente na transferência.
     pub(super) root_files: usize,
 }
 
@@ -113,13 +113,26 @@ impl OperationPlan {
             cancel,
         };
         let mut plan = Self::default();
-        let jobs = inventory.add_roots(&roots, destination, names, &mut plan)?;
+        let mut jobs = inventory.add_roots(&roots, destination, names, &mut plan)?;
         // Neste ponto só as raízes estão no plano e na fila, antes da visita aos filhos.
         if destination.is_some() {
             plan.root_files = plan.files.len();
             plan.track_roots(&jobs, &mut inventory.log.created);
         }
-        let partial = walk_jobs(jobs, scanners, cancel, |local, job, enqueue| {
+        // Uma pasta plana só dá trabalho a um leitor. Descobrir primeiro as subpastas evita
+        // abrir dezenas de threads que ficariam esperando a mesma leitura terminar.
+        let mut readers = scanners;
+        if scanners > 1 && jobs.len() == 1 && local_disk_path(&jobs[0].source) {
+            let first = jobs.pop().unwrap();
+            if let Err(err) = inventory.scan_directory(&first, &mut plan, &mut |job| jobs.push(job))
+            {
+                inventory.log.record_error(&first.source, &err);
+            }
+            if !jobs.is_empty() {
+                readers = scanners.min(available_threads().clamp(4, 32));
+            }
+        }
+        let partial = walk_jobs(jobs, readers, cancel, |local, job, enqueue| {
             if let Err(err) = inventory.scan_directory(&job, local, enqueue) {
                 inventory.log.record_error(&job.source, &err);
             }

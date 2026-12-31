@@ -4,9 +4,9 @@
 //! os pequenos com baixa utilização do barramento), os itens são classificados em camadas físicas:
 //! - **Banda (Grandes ≥ 16 MiB)**: ordenados do maior para o menor (LPT) para evitar cauda ociosa,
 //!   com faixas paralelas ou pipeline dedicado quando há um arquivo dominante.
-//! - **Equilibrados (128 KiB .. 16 MiB e substituições)**: agrupados por pasta em ordem de inode.
-//! - **IOPS (Pequenos ≤ 128 KiB novos)**: divididos em blocos coerentes por pasta e ordenados por
-//!   inode na origem, alimentando um pipeline desacoplado de leitores/escritores.
+//! - **Equilibrados (128 KiB .. 16 MiB)**: agrupados por pasta em ordem de inode.
+//! - **IOPS (Pequenos ≤ 128 KiB)**: blocos por pasta. No ext4, também mantemos os
+//!   arquivos a substituir junto dos novos, sem mudar a forma de publicação de cada um.
 //!
 //! Em SSD/NVMe locais com carga mista, as pistas de Banda e de IOPS rodam **simultaneamente**
 //! com roubo dinâmico de trabalho; em HDD/USB o motor serializa em ordem de inode para evitar
@@ -17,7 +17,7 @@ use std::path::Path;
 
 use super::PlannedFile;
 use super::small_pipeline::{SLAB_CAPACITY, SmallChunk, build_small_chunks};
-use crate::platform::linux::storage_topology::CopyTopology;
+use crate::platform::linux::storage_topology::{CopyTopology, FsKind};
 
 /// Trabalho aproximado para abrir, criar e publicar um arquivo, inclusive se vazio.
 const PER_FILE: u64 = 32 << 10;
@@ -27,10 +27,11 @@ pub(super) const LARGE_TIER_MIN: u64 = 16 << 20;
 pub(super) const SMALL_TIER_MAX: u64 = 128 << 10;
 /// Mínimo de arquivos pequenos para compensar o pipeline dedicado de leitores/escritores.
 const SMALL_PIPELINE_MIN_FILES: usize = 128;
+/// Só o volume da fila de pequenos decide se vale priorizar os lotes mais pesados.
+const BULK_SMALL_BYTES: u128 = 1 << 30;
 /// Limite de arquivos e carga útil por bloco do pipeline de pequenos:
 /// - Desacoplado (Btrfs): 256 KiB cabe no cache L2 dos P-cores.
-/// - Acoplado (ext4/XFS/F2FS): sem slabs em RAM, mantém pastas inteiras de até 256 arquivos
-///   para eliminar reinícios de janela e manter 100% de acerto no cache de `dirfd`.
+/// - Acoplado (ext4/XFS/F2FS): até 64 arquivos por abertura da pasta de origem.
 const SMALL_CHUNK_MAX_FILES: usize = 64;
 const SMALL_CHUNK_MAX_PAYLOAD: usize = SLAB_CAPACITY;
 const COUPLED_CHUNK_MAX_FILES: usize = 64;
@@ -318,7 +319,8 @@ impl<'a> CopySchedule<'a> {
             };
         }
 
-        // Classificação física em 3 camadas: Banda (grandes), Equilibrados (médios/replace) e IOPS (pequenos).
+        // O destino ext4 pode processar as substituições no próprio executor da pasta.
+        let ext4 = topo.dst.fs == FsKind::Ext4;
         let mut large: Vec<&'a PlannedFile> = Vec::new();
         let mut medium_raw: Vec<&'a PlannedFile> = Vec::new();
         let mut small_raw: Vec<&'a PlannedFile> = Vec::new();
@@ -330,7 +332,7 @@ impl<'a> CopySchedule<'a> {
             if len >= LARGE_TIER_MIN {
                 large.push(file);
                 large_bytes += u128::from(len);
-            } else if len <= SMALL_TIER_MAX && file.existing_target.is_none() {
+            } else if len <= SMALL_TIER_MAX && (file.existing_target.is_none() || ext4) {
                 small_raw.push(file);
             } else {
                 medium_raw.push(file);
@@ -350,16 +352,30 @@ impl<'a> CopySchedule<'a> {
         // vazão sem criar threads extras de leitura nem copiar slabs entre núcleos.
         let sm_decoupled = btrfs_dst && effective_budget > 4;
 
-        let (chunk_max_files, chunk_max_payload) = if sm_decoupled {
-            (SMALL_CHUNK_MAX_FILES, SMALL_CHUNK_MAX_PAYLOAD)
-        } else {
-            (COUPLED_CHUNK_MAX_FILES, usize::MAX)
+        let small_batches = |files| {
+            if ext4 && topo.is_btrfs_src() {
+                let small_bytes = total_bytes - large_bytes - medium_bytes;
+                scan_order_chunks(files, small_bytes >= BULK_SMALL_BYTES)
+            } else if sm_decoupled {
+                build_small_chunks(files, SMALL_CHUNK_MAX_FILES, SMALL_CHUNK_MAX_PAYLOAD)
+            } else {
+                build_small_chunks(files, COUPLED_CHUNK_MAX_FILES, usize::MAX)
+            }
         };
 
         // 1. Lote puramente pequeno (ou pequenos + poucos médios leves) -> pool de IOPS.
         if use_small_pipeline && large.is_empty() && medium_bytes < u128::from(AFFINITY_MIN_BYTES) {
-            let chunks = build_small_chunks(small_raw, chunk_max_files, chunk_max_payload);
-            let write_workers = small_writer_count(effective_budget, btrfs_dst, one_folder);
+            // Cada substituição passa também pela revalidação e pela troca atômica.
+            // Em pastas independentes, preserve a concorrência da fila de substituições.
+            let replacing =
+                ext4 && !one_folder && small_raw.iter().all(|f| f.existing_target.is_some());
+            let chunks = small_batches(small_raw);
+            let write_workers = if replacing {
+                effective_budget.min(32)
+            } else {
+                small_writer_count(effective_budget, btrfs_dst, one_folder)
+            }
+            .min(chunks.len());
             let read_workers =
                 small_reader_count(effective_budget, scanners_budget, write_workers, topo);
             let reported = write_workers.clamp(1, budget.min(files.len()));
@@ -381,7 +397,7 @@ impl<'a> CopySchedule<'a> {
         if use_small_pipeline
             && (!large.is_empty() || medium_bytes >= u128::from(AFFINITY_MIN_BYTES))
         {
-            let chunks = build_small_chunks(small_raw, chunk_max_files, chunk_max_payload);
+            let chunks = small_batches(small_raw);
             // Entre discos distintos, as pistas de Banda e IOPS rodam juntas!
             // No mesmo disco físico (ex.: ext4 → ext4), duas fases especializadas (Banda → IOPS)
             // evitam a disputa do journal JBD2 e preservam a velocidade de sincronização.
@@ -406,7 +422,8 @@ impl<'a> CopySchedule<'a> {
                     sm_budget_rem.min(3)
                 } else {
                     sm_budget_rem.min(if one_folder { 6 } else { 8 })
-                };
+                }
+                .min(chunks.len());
                 let sm_read_workers = small_reader_count_cosched(
                     effective_budget,
                     scanners_budget,
@@ -439,7 +456,8 @@ impl<'a> CopySchedule<'a> {
             };
             let (dominant_stripes, dominant_parallel) =
                 dominant_boost(&large, large_bytes, budget, bw_workers, topo);
-            let sm_write_workers = small_writer_count(effective_budget, btrfs_dst, one_folder);
+            let sm_write_workers =
+                small_writer_count(effective_budget, btrfs_dst, one_folder).min(chunks.len());
             let sm_read_workers =
                 small_reader_count(effective_budget, scanners_budget, sm_write_workers, topo);
             let reported = bw_workers
@@ -550,7 +568,7 @@ fn small_writer_count(budget: usize, btrfs_dst: bool, one_folder: bool) -> usize
     if btrfs_dst {
         budget.clamp(1, 4)
     } else if one_folder {
-        budget.clamp(1, 8)
+        budget.clamp(1, 6)
     } else {
         budget.clamp(1, 16)
     }
@@ -629,6 +647,34 @@ fn priority_cutoff(bytes: u128, count: usize, workers: usize) -> u64 {
 
 fn target_parent(file: &PlannedFile) -> Option<&Path> {
     file.target.as_deref().unwrap_or(&file.source).parent()
+}
+
+/// Btrfs → ext4. Os filhos de uma pasta já chegam juntos do inventário.
+/// Mesmo numa seleção intercalada, um lote nunca mistura dois pares de pastas.
+fn scan_order_chunks(files: Vec<&PlannedFile>, by_size: bool) -> Vec<SmallChunk<'_>> {
+    let mut batches = Vec::new();
+    for run in files.chunk_by(|a, b| {
+        a.source.parent().map(Path::as_os_str) == b.source.parent().map(Path::as_os_str)
+            && target_parent(a).map(Path::as_os_str) == target_parent(b).map(Path::as_os_str)
+    }) {
+        for (part, slice) in run.chunks(COUPLED_CHUNK_MAX_FILES).enumerate() {
+            batches.push((
+                part,
+                SmallChunk {
+                    files: slice.to_vec(),
+                    payload_bytes: slice.iter().map(|f| f.snapshot.len as usize).sum(),
+                },
+            ));
+        }
+    }
+    // Em árvores volumosas, comece pelos lotes com mais bytes. Nas demais,
+    // alterne as pastas. A ordem de leitura dentro de cada lote é preservada.
+    if by_size {
+        batches.sort_unstable_by_key(|(_, batch)| Reverse(batch.payload_bytes));
+    } else {
+        batches.sort_by_key(|(part, _)| *part);
+    }
+    batches.into_iter().map(|(_, batch)| batch).collect()
 }
 
 /// Agrupa por pasta de destino, ordena cada pasta por `ino` na origem, fatiando em blocos de
@@ -777,6 +823,118 @@ mod tests {
             }
             _ => panic!("expected Flat single-file striped mode"),
         }
+    }
+
+    #[test]
+    fn one_ext4_folder_does_not_use_the_whole_copy_pool() {
+        let files: Vec<_> = (0..4096)
+            .map(|i| file(&format!("flat/{i}"), 1, i, 4096))
+            .collect();
+        let topo = nvme_topo(FsKind::Btrfs, FsKind::Ext4, false);
+        let schedule = CopySchedule::new(&files, 32, 64, Some(topo));
+        assert!((1..=6).contains(&schedule.reported_workers));
+    }
+
+    #[test]
+    fn small_folder_reports_only_workers_with_a_batch() {
+        let files: Vec<_> = (0..128)
+            .map(|i| file(&format!("flat/{i}"), 1, i, 4096))
+            .collect();
+        let topo = nvme_topo(FsKind::Btrfs, FsKind::Ext4, false);
+        let schedule = CopySchedule::new(&files, 32, 64, Some(topo));
+        // Dois lotes de 64 arquivos. Um sistema com apenas uma CPU usa a fila serial.
+        assert_eq!(
+            schedule.reported_workers,
+            2.min(crate::core::parallel::available_threads())
+        );
+    }
+
+    #[test]
+    fn btrfs_to_ext4_preserves_scan_order_inside_each_small_folder_batch() {
+        let mut files: Vec<_> = (0..130)
+            .map(|i| file(&format!("tree/{i}"), 1, 200 - i, 4096))
+            .collect();
+        // Seleção com uma pasta de destino diferente e um nome igual ao da primeira pasta.
+        files[128].target = Some("other/0".into());
+        files[129].source = "different/0".into();
+        let topo = nvme_topo(FsKind::Btrfs, FsKind::Ext4, false);
+        let schedule = CopySchedule::new(&files, 8, 32, Some(topo));
+        let ScheduleMode::SmallPool { chunks, .. } = schedule.mode else {
+            panic!("esperada uma fila de arquivos pequenos");
+        };
+        let batches: Vec<_> = chunks
+            .iter()
+            .map(|c| (c.files[0].snapshot.ino, c.files.len()))
+            .collect();
+        assert_eq!(batches, [(200, 64), (72, 1), (71, 1), (136, 64)]);
+        for chunk in chunks {
+            assert_eq!(chunk.payload_bytes, 4096 * chunk.files.len());
+            assert!(
+                chunk
+                    .files
+                    .windows(2)
+                    .all(|w| w[0].snapshot.ino == w[1].snapshot.ino + 1)
+            );
+        }
+    }
+
+    #[test]
+    fn bulk_copy_prioritizes_heavy_batches_without_reordering_their_files() {
+        // Apenas metadados. Mais de 1 GiB de arquivos pequenos, parte já no destino.
+        const COUNT: u64 = 12 * 1024;
+        let mut files: Vec<_> = (0..COUNT)
+            .map(|i| {
+                let mut f = file(&format!("folder-{}/f{i}", i / 32), 1, i, (80 << 10) + i * 2);
+                f.conflict_mode = CopyConflictMode::Replace;
+                if i % 4 != 0 {
+                    f.existing_target = Some(FileSnapshot {
+                        dev: 2,
+                        ..f.snapshot
+                    });
+                }
+                f
+            })
+            .collect();
+        files.push(file("a", 1, COUNT, 20 << 20));
+        files.push(file("b", 1, COUNT + 1, 1024 << 20));
+        let topo = nvme_topo(FsKind::Btrfs, FsKind::Ext4, false);
+        let schedule = CopySchedule::new(&files, 8, 32, Some(topo));
+        let ScheduleMode::CoScheduled {
+            large,
+            small_chunks,
+            medium,
+            ..
+        } = schedule.mode
+        else {
+            panic!("a carga mista deve dividir o trabalho por tamanho");
+        };
+        assert_eq!(
+            large.iter().map(|f| f.snapshot.ino).collect::<Vec<_>>(),
+            [COUNT + 1, COUNT]
+        );
+        assert!(medium.is_empty());
+        assert!(
+            small_chunks
+                .windows(2)
+                .all(|pair| pair[0].payload_bytes >= pair[1].payload_bytes)
+        );
+        let mut seen = Vec::new();
+        for chunk in small_chunks {
+            let first = chunk.files[0];
+            assert!(
+                chunk
+                    .files
+                    .windows(2)
+                    .all(|w| w[0].snapshot.ino + 1 == w[1].snapshot.ino)
+            );
+            for f in chunk.files {
+                assert_eq!(f.source.parent(), first.source.parent());
+                assert_eq!(target_parent(f), target_parent(first));
+                seen.push(f.snapshot.ino);
+            }
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, (0..COUNT).collect::<Vec<_>>());
     }
 
     #[test]

@@ -241,10 +241,11 @@ impl GtApp {
 
     /// Ocultos valem também para a árvore: as pastas já lidas nela são relidas com o filtro novo.
     pub(in crate::gui) fn set_show_hidden(&mut self, show: bool) {
-        if self.ctrl.state.show_hidden == show {
+        let changed = self.ctrl.state.show_hidden != show;
+        self.ctrl.set_show_hidden(show);
+        if !changed {
             return;
         }
-        self.ctrl.set_show_hidden(show);
         // Os nós abertos mantêm a lista até a nova chegar; pedidos com o filtro antigo são descartados.
         // shortcut: nós fechados perdem a lista e mostram a seta até serem abertos, reler também esses se incomodar.
         let tree = &mut self.sidebar.tree;

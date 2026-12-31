@@ -124,6 +124,7 @@ enum Operation<'a> {
     Duplicate,
     Move(&'a Path, TransferNames),
     Delete,
+    UndoCopy(jiff::Timestamp),
 }
 
 /// Uma busca recursiva pode selecionar itens de pastas diferentes.
@@ -254,6 +255,25 @@ impl FileOperationService {
         .0
     }
 
+    /// Desfazer só vale para uma cópia sem edições posteriores. A exclusão
+    /// comum, escolhida explicitamente, continua com o seu próprio inventário.
+    pub(crate) fn undo_copy(
+        &self,
+        paths: &[PathBuf],
+        completed: jiff::Timestamp,
+        cancel: CancelToken,
+        progress: ProgressCallback,
+    ) -> OperationResult {
+        self.run(
+            paths,
+            Operation::UndoCopy(completed),
+            &cancel,
+            CopyConflictMode::Rename,
+            Some(progress),
+        )
+        .0
+    }
+
     /// A movimentação reutiliza o inventário da cópia. Os nomes ocupados por
     /// renomeações anteriores da mesma operação ficam reservados.
     fn run(
@@ -266,10 +286,16 @@ impl FileOperationService {
     ) -> (OperationResult, Option<OperationPlan>) {
         let duplicate = matches!(operation, Operation::Duplicate);
         let keep_source = duplicate || matches!(operation, Operation::Copy(_));
+        let undo_since = match operation {
+            Operation::UndoCopy(time) => Some(time),
+            _ => None,
+        };
         let (destination, names) = match operation {
             Operation::Copy(dest) => (Some(dest), TransferNames::default()),
             Operation::Move(dest, names) => (Some(dest), names),
-            Operation::Duplicate | Operation::Delete => (None, TransferNames::default()),
+            Operation::Duplicate | Operation::Delete | Operation::UndoCopy(_) => {
+                (None, TransferNames::default())
+            }
         };
         let job = IoJob::start();
         let profile = self.profile;
@@ -298,6 +324,11 @@ impl FileOperationService {
 
         // Nenhuma escrita, nem mesmo temporária, antes do fim do inventário.
         if let Some(plan) = &mut plan {
+            if let Some(since) = undo_since
+                && !plan.can_undo_copy(since, job.budget(profile.scanners), &log, cancel)
+            {
+                return (log.finish(cancel), None);
+            }
             log.phase(OperationPhase::Preparing);
             if !cancel.is_cancelled() {
                 let workers = job.budget(profile.workers);

@@ -5,6 +5,38 @@ use std::os::unix::fs::FileExt;
 use super::*;
 
 #[test]
+fn failed_replace_preserves_a_foreign_file_under_the_temporary_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let parent = temp.path();
+    let Some(dir) = open_dir_no_symlinks(parent).unwrap() else {
+        return;
+    };
+    let target = parent.join("target");
+    fs::write(&target, b"original").unwrap();
+    let snapshot = FileSnapshot::from_metadata(&fs::metadata(&target).unwrap());
+    let Some(ready) = LinuxNativeCopier::new()
+        .write_preloaded_to_tmpfile(b"new data", &[], &snapshot, &dir, &CancelToken::new())
+        .unwrap()
+    else {
+        return;
+    };
+    let mut foreign = None;
+    let result = replace_tmpfile(&ready, &dir, parent, OsStr::new("target"), || {
+        let path = fs::read_dir(parent)?
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path != &target)
+            .unwrap();
+        fs::remove_file(&path)?;
+        fs::write(&path, b"other")?;
+        foreign = Some(path);
+        Err(io::ErrorKind::Interrupted.into())
+    });
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert_eq!(fs::read(target).unwrap(), b"original");
+    assert_eq!(fs::read(foreign.unwrap()).unwrap(), b"other");
+}
+
+#[test]
 fn btrfs_pair_needs_two_spare_slots_and_two_large_files() {
     let mut copier = LinuxNativeCopier::new();
     let pair = [PIPELINE_MIN, PIPELINE_MIN];
@@ -224,4 +256,83 @@ fn positional_ranges_are_exact_and_cancellable() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn never_publish_a_foreign_file_under_the_temporary_name() {
+    let parent = tempfile::tempdir().unwrap();
+    let dir = File::open(parent.path()).unwrap();
+    let target = parent.path().join("destino");
+    fs::write(&target, b"original").unwrap();
+    let meta = FileSnapshot::from_metadata(&fs::metadata(&target).unwrap());
+    let Some(file) = LinuxNativeCopier::new()
+        .write_preloaded_to_tmpfile(b"new data", &[], &meta, &dir, &CancelToken::new())
+        .unwrap()
+    else {
+        return;
+    };
+    let mut other = None;
+    let outcome = replace_tmpfile(&file, &dir, parent.path(), OsStr::new("destino"), || {
+        let path = fs::read_dir(parent.path())?
+            .map(|entry| entry.unwrap().path())
+            .find(|p| p != &target)
+            .unwrap();
+        fs::remove_file(&path)?;
+        fs::write(&path, b"anything")?;
+        other = Some(path);
+        Ok(())
+    });
+    assert!(outcome.is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"original");
+    assert_eq!(fs::read(other.unwrap()).unwrap(), b"anything");
+}
+
+#[test]
+fn named_temporary_cleanup_stays_in_the_original_directory() {
+    use crate::app::file_operations::{
+        CopyConflictMode, PlannedFile, capture_destination_file, copy_planned_file,
+    };
+    for replace in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("dest");
+        let moved = root.path().join("moved");
+        let source = root.path().join("source");
+        let target = dest.join("file");
+        fs::create_dir(&dest).unwrap();
+        fs::write(&source, b"new").unwrap();
+        if replace {
+            fs::write(&target, b"old").unwrap();
+        }
+        let plan = PlannedFile {
+            source: source.clone(),
+            target: Some(target.clone()),
+            existing_target: capture_destination_file(&target).unwrap(),
+            snapshot: FileSnapshot::from_metadata(&fs::metadata(&source).unwrap()),
+            conflict_mode: CopyConflictMode::Replace,
+        };
+        let mut copier = NativeCopier::new();
+        copier.tmpfile = false;
+        let mut foreign = None;
+        let result = copy_planned_file(&plan, &mut copier, &CancelToken::new(), &mut |_| {
+            if foreign.is_none() {
+                let tmp = fs::read_dir(&dest)?
+                    .map(|e| e.unwrap().path())
+                    .find(|p| p != &target)
+                    .unwrap();
+                fs::rename(&dest, &moved)?;
+                fs::create_dir(&dest)?;
+                fs::write(&tmp, b"other")?;
+                foreign = Some(tmp);
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(foreign.unwrap()).unwrap(), b"other");
+        assert!(!target.exists());
+        assert_eq!(fs::read_dir(&moved).unwrap().count(), usize::from(replace));
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+        if replace {
+            assert_eq!(fs::read(moved.join("file")).unwrap(), b"old");
+        }
+    }
 }

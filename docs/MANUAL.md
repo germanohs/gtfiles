@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 2.0.9** on Linux with Wayland.
+This manual covers **GT Files 2.0.10** on Linux with Wayland.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -28,7 +28,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [2.0.9 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [2.0.10 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 To build from source on Linux, install stable Rust, Clang and LLD. Run these commands in the source directory.
 
@@ -74,8 +74,11 @@ The Explorer page has these parts:
 
 - **Tabs**, at the top. Each tab is a folder. Open tabs are remembered when the program closes.
 - **Address bar**, with the path in clickable parts. Right-clicking it offers **Copy path** and **Edit address**.
-- **Search box**, to the right of the address.
-- **Command bar**: New folder, Cut, Copy, Paste, Rename, Delete, Compress and Properties. On the right are Advanced search, Also search in subfolders, Show hidden files, Details, Operations in progress and Settings.
+- **Search box**, to the right of the address. The controls to include subfolders and open Advanced search sit next to it.
+- **Command bar**. Right-click an empty area of the bar or open **Settings → Command bar**. Choose from 20 buttons. Changes take effect immediately and are saved to your profile. The default selection has 14 commands. **Reorder buttons** lists visible buttons from left to right. Use the arrows to move one position or the arrows with a bar to move to the start or end. **Choose buttons** returns to the selection. **Reset order** keeps the current selection. **Restore defaults** resets both the selection and the order of the command bar. You can hide all buttons and use Settings to bring them back. Keyboard shortcuts keep working. In a narrow window, hover over an icon to see its action.
+  - **Permissions** opens the permissions tab for the selection or for the current folder when nothing is selected.
+  - **Extract to folder** uses 7-Zip when you select one archive. For example, `Project.v2.zip` extracts into `Project.v2/`. GT Files also recognizes compound extensions such as `.tar.gz` when naming the folder.
+  - **Copy path** (`Ctrl+Shift+C`) copies the full path as text, including the file name and extension. With multiple items, you get one path per line in list order.
 - **Left pane**, with four groups: **Folder tree** (with Home, your home folder, and File system, the root), **Favorites**, **This computer** (disks and partitions) and **Network**. The arrow of each group expands or collapses it.
 - **File list**, with the columns Name, Date modified, Type and Size. Click a column header to sort by it; click again to reverse. The first click puts the largest first in Size, the most recent first in Date modified, and alphabetical order in Name and Type. Drag a header to move its column, and the divider between two headers to change the width; double-click a divider to restore the default widths. Right-click a header to do the same without dragging. From the keyboard, press `Tab` to reach the headers, use the arrows to choose one, `Enter` to sort and the Menu key or `Shift+F10` to move or resize it. Folders always come before files.
 - **Details pane**, on the right, with information about the selected item and a preview of text files. It appears in wide windows.
@@ -152,7 +155,7 @@ Deletion is **permanent**: items do not go to the trash and cannot be recovered.
 - move (the items go back to the source folder);
 - copy (the copies created are deleted, with confirmation).
 
-Undo acts only on the items of that operation. Deletions cannot be undone.
+When undoing a copy or duplication, check the paths before confirming. If the scan detects changes since the copy finished, GT Files preserves the batch and reports the issue in Operations. This check depends on the precision of the file system's metadata change time. Deletions cannot be undone. Saved history is for reference and Undo applies only to the current session.
 
 ## 8. Quick search and advanced search
 
@@ -192,7 +195,21 @@ Bitmaps can reveal content fragments. They reside in the private directory `$XDG
 
 ## 9. Operations and performance
 
-The **Operations** page shows progress, file and byte counts, speed, files per second and estimated time remaining. After the scan, **Copy · 4 of 8 workers** means the queue can copy up to four files at once under a configured limit of eight. Several operations can run at the same time and you can cancel each one separately. **View details…** lists files that could not be copied or deleted.
+**Operations → Session** shows active tasks first, followed by tasks with errors and finished tasks. The panel shows progress, counts, speed and estimated time remaining. After the scan, **Copy · 4 of 8 workers** means the queue can copy up to four files at once under a configured limit of eight. **View details…** lists issues. **Clear completed** removes finished tasks from this session and keeps their saved history.
+
+### Search operation history
+
+Open **Operations → History** or press `Ctrl+Shift+H`. You can also add **History** to the command bar. By default, GT Files saves a record when an operation finishes, including errors and cancellations. This covers copies, moves, deletions, duplicates, renames, new files and folders, permission changes, compression and extraction. Recording begins when you use a version with this feature.
+
+- Enter words separated by spaces, such as `report KC3000`. Words can match different fields of the same record. Search ignores case and accents.
+- Use **Filters** to combine operation type, outcome, search field, execution context (normal, administrator or undo), completion dates and minimum processed size in MiB. Dates include both days in local time. Sort by date, size, duration or average transfer rate.
+- Click the arrow on a record to see timestamps, available metrics and paths. Use `Ctrl+F` to search within that operation. **Copy page** includes the current page of up to 25 fields. The button beside each field copies just its value.
+- Each record includes selected items, the requested destination, created paths reported by the file engine and up to 200 error messages. A folder operation records the selected folder. File contents and recursive lists of every descendant are excluded.
+- Turn off **Record history** to pause new records while keeping earlier entries available. The same option is in **Settings → Operation history**. **Remove record** and **Clear all history** ask for confirmation and leave your files in place. Clearing all history includes records outside the current filters. `F5` refreshes results, including changes from another window.
+
+Separate threads handle recording and queries. Large batches use multiple threads to prepare paths for search. The window receives one page at a time.
+
+### Performance
 
 **Settings → Performance (I/O threads)** has four settings, each from 1 to 64:
 
@@ -237,7 +254,7 @@ GT Files uses file count and size to estimate each worker's share of the copy. F
 
 On Linux, copies from a single source volume between known local file systems can use fewer workers for small batches. For a single destination folder, the queue uses up to eight workers, capped at the number of available logical CPUs. With multiple folders it can use up to two workers per logical CPU. Copies within the same Btrfs volume retain their separate four-worker limit. See the [copy queue measurements in Portuguese](https://github.com/germanohs/gtfiles/blob/v2.0.1/docs/benchmark/estudos/fila-copia-2026-12-19.md).
 
-On hybrid Linux systems that expose `cpu_core`, GT Files prefers performance cores for parallel copies. Within a Btrfs volume, this applies to at least 4,096 files. Other copies between known local file systems qualify when all files come from one volume and total at least 32 MiB. This applies only to copy workers. Scanning and other operations keep their normal CPU affinity. If the topology is unavailable or the allowed CPU set is too small, workers keep their inherited affinity. To disable this preference run `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
+On hybrid Linux systems that expose `cpu_core`, GT Files can prefer performance cores for parallel copies, preparing many folders and deleting large batches with few workers. This preference respects the allowed CPU set. To disable it, run `GT_DISABLE_COPY_AFFINITY=1 ./GTFiles`.
 
 [Linux benchmarks](benchmark/README.md) · [Earlier comparisons](https://github.com/germanohs/gtfiles/blob/v2.0.1/docs/benchmark/README.md)
 
@@ -323,6 +340,7 @@ GT Files remembers the window size. On Wayland, the compositor determines window
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | next tab, previous tab |
 | `Ctrl+Shift+PageUp`, `Ctrl+Shift+PageDown` | move the active tab left or right |
 | `Ctrl+Shift+C` | copy paths as text |
+| `Ctrl+Shift+H` | search operation history |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copy, cut, paste |
 | `Ctrl+Z` | undo |
 | `Ctrl+A` | select all |
@@ -339,7 +357,10 @@ The explorer shortcuts only act when the Explorer page is on screen and no dialo
 
 ## 16. Program files
 
+In the settings file, `ToolbarCommands` lists the visible buttons. Omitting the key applies the defaults. An empty list hides every button. `ToolbarOrder` saves the order, including hidden buttons. Omitting it preserves the original order. `RecordHistory` controls recording of new operations. All three options are available in Settings.
+
 - **Preferences**: `GTFiles.conf`, in the same folder as the executable. In **Settings → Configuration file** you can choose the current folder or a folder you enter. If the executable's folder is not writable, `~/.config/gt-files/settings.json` is used. The `GT_CONFIG` environment variable points to another file.
+- **Operation history**. Each settings profile has a SQLite database under `$XDG_STATE_HOME/gt-files/history/` or `~/.local/state/gt-files/history/`. Settings shows the exact path. Records remain on this computer until you remove them. The directory is private and your account can read the data.
 - **Log of unexpected errors**: `~/.local/state/gt-files/last-error.log`.
 - **Menu shortcut**: `~/.local/share/applications/br.gt.Files.desktop`.
 

@@ -74,7 +74,7 @@ fn sem_o_painel_na_tela_nenhum_arquivo_e_lido() {
     let dir = sample("detalhes-fechado");
     for (width, open_panel) in [(1200.0, false), (900.0, true)] {
         let mut rt = open(&dir.0, (width, 700.0), true);
-        rt.update(|s, _| s.details_open = open_panel);
+        rt.update(|s, _| s.ctrl.state.settings.show_details_panel = open_panel);
         press(&mut rt, Key::End, Mods::NONE);
         rt.update(|s, tx| {
             s.poll_details(tx);

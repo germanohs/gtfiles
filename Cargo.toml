@@ -1,6 +1,6 @@
 [package]
 name = "GTFiles"
-version = "2.0.9"
+version = "2.0.10"
 edition = "2024"
 license = "MIT"
 default-run = "GTFiles"
@@ -21,6 +21,7 @@ gui = ["dep:kit-rune", "dep:wl-clipboard-rs"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rayon = "1.12.0"
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "fallible_uint"] }
 crossbeam-channel = "0.5.17"
 encoding_rs = { version = "0.8.44", features = ["std"] }
 flate2 = { version = "1.1.11", default-features = false, features = [

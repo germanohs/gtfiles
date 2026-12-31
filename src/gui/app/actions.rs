@@ -2,8 +2,10 @@
 use std::path::PathBuf;
 
 use kit_rune::prelude::{TextEdit, Tx};
+use rayon::prelude::*;
 
 use super::{GtApp, Request, ToastKind, Transfer};
+use crate::app::archive::{ArchiveAction, CompressionOptions};
 use crate::app::file_operations::CopyConflictMode;
 use crate::core::paths::normalize_lexical;
 use crate::gui::desktop::{self, DialogOutcome, DialogPurpose};
@@ -16,20 +18,105 @@ pub(super) struct Paste {
 }
 
 impl GtApp {
-    pub fn copy_path_text(&mut self, tx: &mut Tx, paths: &[PathBuf]) {
-        if paths.is_empty() {
-            return;
+    pub(in crate::gui) fn extract_archive(&mut self, path: PathBuf, action: ArchiveAction) {
+        if self
+            .ctrl
+            .start_archive(action, vec![path], CompressionOptions::default())
+            .is_some()
+        {
+            self.show_ops_panel();
+        } else {
+            self.toast(self.ctrl.state.status.clone(), ToastKind::Error);
         }
+    }
+
+    /// Uma nova cópia de texto também invalida uma leitura ou um recorte anterior.
+    pub(in crate::gui) fn copy_text(&mut self, tx: &mut Tx, text: String) {
+        self.path_text_request = Request::Idle;
         self.paste_request = Request::Idle;
         self.ctrl.state.clipboard_paths.clear();
         self.clipboard_cut = false;
         self.clipboard_on_system = false;
+        tx.copy(text);
+    }
+
+    pub fn copy_path_text(&mut self, tx: &mut Tx, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
         let lines: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
-        tx.copy(lines.join("\n"));
-        self.toast(
-            t!("Caminho copiado como texto", "Path copied as text"),
-            ToastKind::Info,
-        );
+        self.publish_paths(tx, lines.join("\n"), paths.len());
+    }
+
+    /// Com vários itens, conserva a ordem visível. Em listas extensas os índices
+    /// e os itens do clique permanecem válidos mesmo se a pessoa trocar de aba.
+    pub(in crate::gui) fn copy_selected_paths(&mut self, tx: &mut Tx) {
+        let count = self.selected.len();
+        if count < 2 {
+            self.copy_path_text(tx, &self.selected_paths());
+            return;
+        }
+        let state = &self.ctrl.state;
+        let visible = state.visible.clone();
+        let items = state.all_items.clone();
+        let subset = (count != visible.len()).then(|| self.selected.clone());
+        let prepare = move || {
+            let chunk = |indices: &[usize]| {
+                let mut lines = String::new();
+                for &index in indices {
+                    if subset.as_ref().is_none_or(|s| s.contains(&index))
+                        && let Some(item) = items.get(index)
+                    {
+                        lines.push_str(&item.full_path.to_string_lossy());
+                        lines.push('\n');
+                    }
+                }
+                lines
+            };
+            let mut lines = if visible.len() < 1024 {
+                chunk(&visible)
+            } else {
+                visible
+                    .par_chunks(visible.len().div_ceil(8).max(256))
+                    .map(chunk)
+                    .collect::<Vec<_>>()
+                    .concat()
+            };
+            lines.pop();
+            (lines, count)
+        };
+        if state.visible.len() < 1024 {
+            let (lines, count) = prepare();
+            self.publish_paths(tx, lines, count);
+        } else {
+            self.paste_request = Request::Idle;
+            self.path_text_request = Request::start(&self.waker, move || Ok(prepare()));
+        }
+    }
+
+    pub(super) fn poll_path_text(&mut self, tx: &mut Tx) -> bool {
+        let Some(result) = self.path_text_request.take_result() else {
+            return false;
+        };
+        match result {
+            Ok((text, count)) => self.publish_paths(tx, text, count),
+            Err(message) => self.toast(message, ToastKind::Error),
+        }
+        true
+    }
+
+    fn publish_paths(&mut self, tx: &mut Tx, lines: String, count: usize) {
+        self.copy_text(tx, lines);
+        let notice = if count == 1 {
+            t!("Caminho copiado como texto", "Path copied as text").into()
+        } else {
+            tf!(
+                "{} caminhos copiados, um por linha.",
+                "{} paths copied, one per line.",
+                crate::core::models::format_integer(count as u64)
+            )
+        };
+        self.toast(notice, ToastKind::Info);
     }
 
     pub fn copy_selection_to_clipboard(&mut self) {
@@ -51,6 +138,7 @@ impl GtApp {
             return;
         }
         let n = paths.len();
+        self.path_text_request = Request::Idle;
         self.paste_request = Request::Idle;
         let system = desktop::clipboard_copy_paths(&paths, cut);
         self.ctrl.state.clipboard_paths = paths;
@@ -83,7 +171,7 @@ impl GtApp {
     /// Cola na pasta atual (ou em `into`, quando colado sobre uma pasta).
     /// Recortado aqui (Ctrl+X) ou no Dolphin/Nautilus → MOVE; copiado → COPIA.
     pub(in crate::gui) fn paste_into(&mut self, into: Option<PathBuf>, as_root: bool) {
-        if self.paste_request.pending() {
+        if self.paste_request.pending() || self.path_text_request.pending() {
             return;
         }
         // A pasta é a do clique, mesmo se a resposta chegar após uma troca de aba.

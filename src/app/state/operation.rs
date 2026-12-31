@@ -86,7 +86,11 @@ pub struct TransferConflict {
 /// Raízes publicadas pelo motor, prontas para uma única ação de desfazer.
 #[derive(Debug)]
 pub enum TransferChange {
-    Copied(Vec<PathBuf>),
+    /// A conclusão é a do executor, mesmo quando a janela demora a ler o evento.
+    Copied {
+        paths: Vec<PathBuf>,
+        completed: Timestamp,
+    },
     /// Pasta de origem → pares (caminho original, destino efetivo).
     Moved(std::collections::BTreeMap<PathBuf, Vec<(PathBuf, PathBuf)>>),
 }

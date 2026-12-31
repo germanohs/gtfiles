@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::{CopyConflictMode, FileSnapshot, PlannedFile};
 use crate::core::operation_progress::CancelToken;
 use crate::core::paths::{is_filesystem_root, is_same_or_child, normalize_lexical};
-use crate::platform::copier::{cancelled_error, open_source_at, open_source_guarded};
+use crate::platform::copier::{cancelled_error, open_source_at, open_source_guarded, snapshot_at};
 use crate::platform::fs_ops::{
     check_exact_path, file_snapshot_from_metadata, file_snapshot_with_id, is_link_or_reparse,
     same_path,
@@ -85,7 +85,18 @@ fn check_source(file: &PlannedFile, meta: &fs::Metadata) -> io::Result<FileSnaps
         return Err(special_file_error());
     }
     let current = file_snapshot_from_metadata(&file.source, meta);
-    if !current.matches_content(&file.snapshot) {
+    if let Some(old) = file.existing_target
+        && (old.dev, old.ino) != (0, 0)
+        && (old.dev, old.ino) == (current.dev, current.ino)
+    {
+        return Err(same_path_error());
+    }
+    let expected = (file.snapshot.dev, file.snapshot.ino);
+    if !current.matches_content(&file.snapshot)
+        || (expected != (0, 0)
+            && (current.dev, current.ino) != expected
+            && crate::platform::fs_ops::stable_file_ids(&file.source))
+    {
         return Err(changed_error());
     }
     Ok(current)
@@ -152,7 +163,19 @@ impl PlannedFile {
         if self.conflict_mode != CopyConflictMode::Replace {
             return Ok(());
         }
-        let current = meta.map(|m| destination_snapshot(target, &m));
+        self.check_destination_snapshot(meta.map(|m| destination_snapshot(target, &m)))
+    }
+
+    pub(super) fn validate_replacement_at(&self, dir: &fs::File, name: &OsStr) -> io::Result<()> {
+        let current = match snapshot_at(dir, name) {
+            Ok(s) => Some(s),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        self.check_destination_snapshot(current)
+    }
+
+    fn check_destination_snapshot(&self, current: Option<FileSnapshot>) -> io::Result<()> {
         // O mesmo arquivo do inventário: identidade, conteúdo e permissão. A data de acesso fica de
         // fora, porque uma simples leitura por outro programa a muda.
         let unchanged = match (&self.existing_target, &current) {

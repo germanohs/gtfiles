@@ -47,7 +47,7 @@ impl GtApp {
     pub(in crate::gui::app) fn tab_strip(&self, k: &Kit, width: f32) -> El {
         let st = &self.ctrl.state;
         let (active, count) = (st.active_tab_index(), st.tabs().len());
-        let version = width > 720.0 && count < 4;
+        let version = width >= 1000.0 && count < 4;
         let moves = count > 1;
         // Mesmo na largura mínima, deixe duas abas lado a lado para o arraste.
         let button = if width < 480.0 { 30.0 } else { 36.0 };
@@ -55,7 +55,7 @@ impl GtApp {
         let room = width
             - 20.0
             - slot
-            - if version { 230.0 } else { 0.0 }
+            - if version { 260.0 } else { 0.0 }
             - if moves { 2.0 * slot + 13.0 } else { 0.0 };
         // Reserva o botão +, as setas e os intervalos antes de dividir o espaço.
         // Com muitas abas, mantém uma faixa em torno da aba ativa.

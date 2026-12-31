@@ -16,6 +16,7 @@ use std::thread;
 pub(crate) use self::entry::EntryEdit;
 pub use self::events::EventOutcome;
 use self::navigation::PendingNavigation;
+use crate::app::history::{History, Kind, Ticket};
 use crate::app::settings_store::{SettingsWriter, save_with_path};
 use crate::app::state::{AppState, UiEvent};
 
@@ -66,6 +67,7 @@ impl EventSender {
 /// 7-Zip archives, storage volumes, and network shares for any UI frontend.
 pub struct ExplorerController {
     pub state: AppState,
+    pub history: Option<History>,
     tx: EventSender,
     rx: mpsc::Receiver<UiEvent>,
     cache: super::directory::Cache,
@@ -94,6 +96,7 @@ impl ExplorerController {
         };
         let mut ctrl = Self {
             state,
+            history: None,
             tx,
             rx,
             pending_nav: None,
@@ -105,6 +108,26 @@ impl ExplorerController {
         ctrl.reload();
         ctrl.refresh_sidebar_data();
         ctrl
+    }
+
+    /// Somente a janela ou um cliente explícito opta pela persistência.
+    pub fn start_history(&mut self, path: std::path::PathBuf) -> std::io::Result<()> {
+        let notifier = self.tx.notifier.clone();
+        self.history = Some(History::start(path, move || {
+            if let Ok(guard) = notifier.read()
+                && let Some(n) = guard.as_ref()
+            {
+                n();
+            }
+        })?);
+        Ok(())
+    }
+
+    pub(crate) fn history_ticket(&self, kind: Kind) -> Option<Ticket> {
+        if !self.state.settings.record_history {
+            return None;
+        }
+        Some(self.history.as_ref()?.ticket(kind))
     }
 
     /// Registers a callback invoked (from any thread) whenever a background event is queued.

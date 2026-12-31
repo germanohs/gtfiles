@@ -157,7 +157,7 @@ fn addresses_dialog(k: &Kit, id: u64, addresses: &[(String, String)]) -> Dialog 
         let copied = address.clone();
         let copy = tool(&icon::COPY, &tf!("Copiar {address}", "Copy {address}"))
             .help(t!("Copiar", "Copy"))
-            .on_press(move |_: &mut GtApp, tx: &mut Tx| tx.copy(&copied))
+            .on_press(move |s: &mut GtApp, tx: &mut Tx| s.copy_text(tx, copied.clone()))
             .build(k)
             .key(format!("share-copy-{i}"));
         let words = row()

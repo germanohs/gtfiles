@@ -96,7 +96,17 @@ pub fn run() -> Result<(), String> {
     }
     let settings = crate::app::settings_store::load_with_path();
     let state = crate::app::state::AppState::with_settings(settings);
-    let app = window(GtApp::from_state(state));
+    let mut app = GtApp::from_state(state);
+    if let Err(e) = app
+        .ctrl
+        .start_history(crate::app::settings_store::history_path())
+    {
+        app.toast(
+            tf!("Histórico indisponível. {e}", "History unavailable. {e}"),
+            app::ToastKind::Error,
+        );
+    }
+    let app = window(app);
     // O Rune mantém a abertura pela CPU e valida a compatibilidade com o Wayland.
     // Sem a 4070, ou com preferência explícita do usuário, vale a seleção do Rune.
     let app = if std::env::var_os("WGPU_POWER_PREF").is_none()

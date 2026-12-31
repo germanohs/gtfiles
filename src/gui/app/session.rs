@@ -57,6 +57,8 @@ impl GtApp {
         }
         // O processo termina logo depois: espera a última gravação.
         self.ctrl.state.finish_settings_writer();
+        // A fila do histórico inclui o resultado que provocou o fechamento.
+        drop(self.ctrl.history.take());
     }
 
     pub(in crate::gui) fn on_placement(&mut self, at: WindowPlacement, _tx: &mut Tx) -> bool {

@@ -67,9 +67,8 @@ fn cada_controle_muda_a_sua_preferencia() {
         p.search_subfolders,
     ];
     assert_eq!(on, [false; 6]);
-    assert!(!rt.state.details_open);
     rt.click("details-pane");
-    assert!(prefs(&rt).show_details_panel && rt.state.details_open);
+    assert!(prefs(&rt).show_details_panel);
 
     pick(&mut rt, "row-height", "36 px");
     assert_eq!(prefs(&rt).file_row_height, 36);
@@ -287,6 +286,12 @@ fn a_pagina_passa_na_auditoria_de_acessibilidade() {
             );
         };
         check(&mut rt, "página");
+        rt.click("toolbar-order");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("first-new-folder").is_some());
+        check(&mut rt, "ordem dos botões");
+        rt.click("toolbar-order");
+        rt.frame(1.0 / 60.0);
         rt.click("preset-dev");
         rt.frame(1.0 / 60.0);
         check(&mut rt, "Maquina DEV");

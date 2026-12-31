@@ -30,7 +30,14 @@ impl Default for Panes {
 impl GtApp {
     /// O painel de detalhes está na tela: só então a prévia do item é lida.
     pub(in crate::gui) fn details_visible(&self) -> bool {
-        self.page == Page::Explorer && self.details_open && self.window_size.get().0 > DETAILS_MIN_W
+        self.page == Page::Explorer
+            && self.ctrl.state.settings.show_details_panel
+            && self.details_available()
+    }
+
+    pub(super) fn details_available(&self) -> bool {
+        self.explorer_width.get()
+            >= DETAILS_MIN_W.max(self.panes.sidebar + self.panes.details + 450.0)
     }
 
     pub(super) fn explorer_page(&self, k: &Kit, size: (f32, f32), layer: &mut Vec<El>) -> El {
@@ -143,8 +150,23 @@ impl GtApp {
                 row()
                     .w_full()
                     .items_center()
-                    .justify_between()
+                    .gap(4.0)
                     .child(text(t!("Operações", "Operations")).font(kit_rune::theme::HEADING))
+                    .child(el().grow(1.0))
+                    .children(self.clear_session_button(k))
+                    .child(
+                        Button::new(t!("Histórico", "History"))
+                            .variant(kit_rune::rune_kit::ButtonVariant::Ghost)
+                            .control_size(kit_rune::rune_kit::ControlSize::Small)
+                            .on_press(|s: &mut GtApp| s.open_history())
+                            .build(k)
+                            .help(shortcut!(
+                                "Histórico de operações",
+                                "Operation history",
+                                "Shift+H"
+                            ))
+                            .key("panel-history"),
+                    )
                     .child(close),
             )
             .child(self.operations_list(k));

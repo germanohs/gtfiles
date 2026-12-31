@@ -4,34 +4,36 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Linux</strong></p>
 
-[English](README.md) · **Português** · [v2.0.9](https://github.com/germanohs/gtfiles/releases/tag/v2.0.9) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v2.0.10](https://github.com/germanohs/gtfiles/releases/tag/v2.0.10) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
 
 O GT Files roda no **Linux (Wayland)**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 2.0.9** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-linux-x86_64.tar.gz)
+**Baixar GT Files 2.0.10** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-linux-x86_64.tar.gz)
 
-**Novidades da 2.0.9** · Substituir, mover entre discos e excluir aceitam arquivos `0444` (como `.git/objects/`) em pastas graváveis, com quebra de caminhos longos em Ocorrências. [Ver mudanças](#novidades-da-209)
+**Novidades da 2.0.10** · Escolha e ordene os botões da barra de comandos. Consulte o histórico local de operações com `Ctrl+Shift+H`.
 
 ![GT Files em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
 **Nesta página** · [Baixar](#baixar-209) · [Novidades](#novidades-da-209) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 2.0.9
+## Baixar 2.0.10
 
 Para conferir o download, coloque o arquivo `SHA256SUMS` na mesma pasta do pacote e execute `sha256sum --check --ignore-missing SHA256SUMS`. Em seguida, extraia o pacote em uma pasta nova.
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.9) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.10) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-source.zip)
 
 O pacote Linux inclui os manuais em português e inglês.
 
-## Novidades da 2.0.9
+## Novidades da 2.0.10
 
-- **Repositórios Git e arquivos somente leitura (`0444`).** Substituir, mover entre discos e excluir pastas que contêm arquivos `0444` (como `.git/objects/`) agora respeitam as permissões reais de escrita da pasta no Linux, mantendo a conferência pós-inventário e o bloqueio do sistema em pastas `0555` ou de outro usuário.
-- **Quebra de caminhos em Ocorrências.** Caminhos longos sem espaços no diálogo de **Ocorrências** agora quebram dentro da janela em vez de cortar na borda direita.
+- **Barra personalizável.** Clique com o botão direito na barra ou abra **Configurações → Barra de comandos**. Escolha entre 20 funções e use **Ordenar botões** para mudar a sequência. Os 14 comandos padrão incluem **Permissões**, **Extrair para pasta** e **Copiar caminho** com nome e extensão (`Ctrl+Shift+C`).
+- **Histórico local ativado por padrão.** Use `Ctrl+Shift+H` para pesquisar por nome, origem, destino, erro, tipo de operação, resultado, data ou tamanho. O histórico guarda caminhos e mensagens de erro no perfil local. Em **Operações → Histórico**, você pode pausar a gravação ou remover registros sem alterar os arquivos.
+- **Operações em paralelo.** O motor agrupa arquivos pequenos por pasta e distribui a exclusão em lotes. A gravação e a consulta do histórico usam threads separadas.
+- **Proteção dos arquivos.** A cópia verifica mudanças na origem e no destino durante a transferência. Desfazer uma cópia ou duplicação pede confirmação e verifica alterações antes de excluir os itens.
 
 ### Para quem vem da 0.0.20
 
@@ -194,7 +196,7 @@ No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/ta
 
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
-Abra um terminal na raiz do [código-fonte da 2.0.9](https://github.com/germanohs/gtfiles/releases/download/v2.0.9/GTFiles-2.0.9-source.zip) extraído.
+Abra um terminal na raiz do [código-fonte da 2.0.10](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-source.zip) extraído.
 
 ```bash
 cargo test --locked

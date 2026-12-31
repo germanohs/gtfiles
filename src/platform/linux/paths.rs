@@ -17,12 +17,16 @@ pub fn settings_path() -> PathBuf {
     base.join("gt-files").join("settings.json")
 }
 
-pub fn error_log_path() -> PathBuf {
+pub fn state_dir() -> PathBuf {
     let base = env::var_os("XDG_STATE_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join(".local").join("state"));
-    base.join("gt-files").join("last-error.log")
+    base.join("gt-files")
+}
+
+pub fn error_log_path() -> PathBuf {
+    state_dir().join("last-error.log")
 }
 
 pub fn xdg_data_home() -> PathBuf {

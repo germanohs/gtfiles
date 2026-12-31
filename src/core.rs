@@ -1,6 +1,7 @@
 //! Tipos e algoritmos sem dependência do sistema nem da interface.
 pub mod binary_filter;
 pub mod file_snapshot;
+pub(crate) mod fold;
 pub mod matcher;
 pub mod models;
 pub mod network_models;

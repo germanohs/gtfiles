@@ -10,7 +10,7 @@ pub(super) type Pref<T> = fn(&mut ExplorerSettings) -> &mut T;
 
 impl GtApp {
     /// Muda uma preferência e grava.
-    pub(super) fn set_pref(&mut self, change: impl FnOnce(&mut ExplorerSettings)) {
+    pub(in crate::gui) fn set_pref(&mut self, change: impl FnOnce(&mut ExplorerSettings)) {
         change(&mut self.ctrl.state.settings);
         // A falha da vez anterior sai da tela; se esta gravação falhar, o aviso volta.
         if self.save_error().is_some() {

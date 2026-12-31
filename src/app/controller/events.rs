@@ -375,6 +375,7 @@ mod tests {
                 )
                 .unwrap()
                 .0;
+            ctrl.state.operation_mut(id).unwrap().simple_percent = Some(37);
             let event = UiEvent::ArchiveFinished {
                 id,
                 status: "Operação 7-Zip cancelada.".into(),
@@ -385,6 +386,7 @@ mod tests {
             let task = ctrl.state.operation_mut(id).unwrap();
             assert!(!task.is_running);
             assert_eq!(task.cancelled, cancelled);
+            assert_eq!(task.simple_percent, Some(if cancelled { 37 } else { 100 }));
         }
     }
 }

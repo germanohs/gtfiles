@@ -19,6 +19,10 @@ impl GtApp {
         {
             return false;
         }
+        let command = command_of(ev);
+        if self.history_key(ev, command) {
+            return true;
+        }
         // Com uma prévia na tela os itens ainda vão mudar. Com a lista vazia (uma pasta lenta, uma
         // pesquisa) dá para voltar, trocar de aba ou desistir.
         let state = &self.ctrl.state;
@@ -26,7 +30,6 @@ impl GtApp {
             return false;
         }
         let mods = ev.mods;
-        let command = command_of(ev);
         match (command, mods.shift) {
             ('f', true) => {
                 self.select_page(Page::Search);
@@ -79,7 +82,10 @@ impl GtApp {
         }
         match command {
             'l' => self.edit_address(),
-            'f' => self.focus = Some("search"),
+            'f' => {
+                self.search.set_selection(0, self.search.text.len());
+                self.focus = Some("search");
+            }
             't' => {
                 let path = self.ctrl.state.active_tab().current_path.clone();
                 self.open_tab(path);
@@ -105,7 +111,7 @@ impl GtApp {
             (Key::Function(5), _) => self.reload_keep_selection(),
             (Key::Function(4), _) if shift => self.open_terminal_here(),
             (_, 'h') => {
-                let shown = self.ctrl.state.show_hidden;
+                let shown = self.ctrl.visible_hidden();
                 self.set_show_hidden(!shown);
             }
             (_, 'n') if shift => self.open_prompt(PromptKind::NewFolder),
@@ -125,10 +131,8 @@ impl GtApp {
     fn clipboard_key(&mut self, command: char, shift: bool, tx: &mut Tx) -> bool {
         let folder = self.nav_focus.clone();
         match (command, folder) {
-            ('c', folder) if shift => {
-                let paths = folder.map_or_else(|| self.selected_paths(), |p| vec![p]);
-                self.copy_path_text(tx, &paths);
-            }
+            ('c', Some(folder)) if shift => self.copy_path_text(tx, &[folder]),
+            ('c', None) if shift => self.copy_selected_paths(tx),
             ('c', Some(folder)) => self.put_paths_on_clipboard(vec![folder], false),
             ('c', None) => self.copy_selection_to_clipboard(),
             ('x', Some(folder)) => self.put_paths_on_clipboard(vec![folder], true),
@@ -196,12 +200,16 @@ impl GtApp {
             return false;
         }
         let cur = self.cursor_row.unwrap_or(0).min(last);
+        // Uma linha de contexto entre páginas, também com o painel de operações aberto.
+        let page = ((self.list.height / self.row_height()).floor() as usize)
+            .saturating_sub(1)
+            .max(1);
         let row = match ev.key {
             Key::Down if self.cursor_row.is_none() => 0,
             Key::Down => (cur + 1).min(last),
             Key::Up => cur.saturating_sub(1),
-            Key::PageDown => (cur + 20).min(last),
-            Key::PageUp => cur.saturating_sub(20),
+            Key::PageDown => cur.saturating_add(page).min(last),
+            Key::PageUp => cur.saturating_sub(page),
             Key::Home => 0,
             Key::End => last,
             _ => return false,

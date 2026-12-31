@@ -104,7 +104,10 @@ fn cards_cancel_show_errors_and_leave_the_list() {
     let folder = Folder::new("operacoes");
     let mut rt = open_operations(&folder, 1200.0, true);
     let place = |id: u64| rt.find(&format!("op-{id}")).unwrap().1;
-    assert!(place(5) < place(1), "a mais nova em cima");
+    assert!(
+        place(2) < place(1) && place(1) < place(5) && place(5) < place(4),
+        "ativas primeiro, mais novas por grupo"
+    );
     assert!(
         rt.find("cancel-2").is_none(),
         "a que não aceita cancelamento não tem o botão"
@@ -385,4 +388,77 @@ fn issues_modal_wraps_long_unbroken_paths_inside_dialog_bounds() {
         body_el.rect,
         modal.rect
     );
+}
+
+#[test]
+fn limpar_o_historico_durante_a_copia_nao_esconde_um_erro_novo() {
+    let dir = Folder::new("ops-erro-apos-limpar");
+    let mut rt = open(&dir.0, (800., 560.), true);
+    rt.update(|s, _| {
+        s.ctrl.state.operations = tasks();
+        s.show_ops_panel();
+    });
+    rt.frame(1. / 60.);
+    rt.click("clear-operations");
+    rt.update(|s, _| {
+        let ops = &mut s.ctrl.state.operations;
+        for task in ops.iter_mut() {
+            task.is_running = false;
+        }
+        ops[0].error_count = 1;
+        ops[0].error_samples = vec!["Falha ao copiar o arquivo.".into()];
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("operations-panel").is_some());
+    rt.click("errors-1");
+    assert!(matches!(
+        rt.state.modal,
+        Some(Modal::Message { error: true, .. })
+    ));
+}
+
+#[test]
+fn a_copia_ativa_e_seu_cancelamento_ficam_visiveis_acima_do_historico() {
+    let dir = Folder::new("ops-copia-primeiro");
+    for (width, height, all) in [
+        (480., 420., false),
+        (480., 420., true),
+        (630., 420., true),
+        (800., 540., false),
+        (1200., 720., false),
+    ] {
+        let mut rt = open(&dir.0, (width, height), true);
+        rt.update(|s, _| {
+            if all {
+                s.ctrl.state.settings.toolbar_commands = Some(
+                    crate::gui::app::ToolbarAction::GROUPS
+                        .into_iter()
+                        .flatten()
+                        .map(|cmd| cmd.info().0.to_owned())
+                        .collect(),
+                );
+            }
+            s.ops_open = true;
+            s.ctrl.state.operations = tasks();
+            s.ctrl.state.operations.remove(1);
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        let [_, top, _, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("operations-panel"))
+            .unwrap()
+            .rect;
+        let (x, y) = rt.find("cancel-1").unwrap();
+        assert!(
+            y >= top && y < top + h,
+            "Cancelar fora do painel de {width} px: {y}, {top} + {h}"
+        );
+        assert!(rt.find("op-1").unwrap().1 < rt.find("op-5").unwrap().1);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(rt.state.ctrl.state.operations[0].is_cancelling());
+    }
 }

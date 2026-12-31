@@ -15,36 +15,34 @@ impl GtApp {
     pub fn show_ops_panel(&mut self) {
         if !self.ops_open {
             self.ops_open = true;
-            self.ops_auto_close = Some(self.failed_operation_count());
+            self.ops_auto_close = Some(self.failed_operations().collect());
         }
     }
 
-    fn failed_operation_count(&self) -> usize {
+    fn failed_operations(&self) -> impl Iterator<Item = u64> + '_ {
         self.ctrl
             .state
             .operations
             .iter()
             .filter(|t| t.error_count > 0)
-            .count()
+            .map(|t| t.id)
     }
 
     /// Fecha o painel aberto por `show_ops_panel` quando não há mais operação em andamento.
     /// Se alguma terminou com erro, o painel fica aberto para o erro ser visto.
     fn auto_close_ops_panel(&mut self) {
-        let Some(failed_before) = self.ops_auto_close else {
-            return;
-        };
-        if self.ctrl.state.has_running_operations() {
+        if self.ops_auto_close.is_none() || self.ctrl.state.has_running_operations() {
             return;
         }
-        self.ops_auto_close = None;
-        if self.failed_operation_count() <= failed_before {
+        let before = self.ops_auto_close.take().unwrap();
+        if self.failed_operations().all(|id| before.contains(&id)) {
             self.ops_open = false;
         }
     }
 
     /// Aplica o que chegou das threads de trabalho desde o quadro anterior.
     pub(super) fn pump_events(&mut self, tx: &mut Tx) -> bool {
+        let copied = self.poll_path_text(tx);
         let pasted = self.modal.is_none() && self.poll_paste();
         let (count, out) = self.ctrl.poll_events();
         self.auto_close_ops_panel();
@@ -116,7 +114,7 @@ impl GtApp {
         {
             self.modal = Some(Modal::CopyConflict(request));
         }
-        count > 0 || edited || pasted
+        count > 0 || edited || pasted || copied
     }
 
     fn on_directory_loaded(&mut self) {

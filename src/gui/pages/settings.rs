@@ -14,7 +14,7 @@ use crate::app::settings_store::config_file_name;
 use crate::core::settings::{
     ConfigLocation, FILE_ROW_HEIGHT_OPTIONS, TERMINAL_MENU, sidebar_groups, terminal_menu_label,
 };
-use crate::gui::app::GtApp;
+use crate::gui::app::{GtApp, ToolbarAction};
 use crate::gui::background::Request;
 use crate::gui::desktop::{self, KwinRule};
 use crate::gui::pages::Page as Shown;
@@ -25,6 +25,7 @@ const CHOICE_W: f32 = 200.0;
 /// O que a página guarda entre um quadro e outro.
 #[derive(Default)]
 pub struct SettingsState {
+    ordering_toolbar: bool,
     /// A lista de opções aberta.
     open_list: Option<&'static str>,
     /// Situação da regra do KDE, lida na primeira visita à página.
@@ -54,13 +55,18 @@ impl GtApp {
 
     pub(in crate::gui) fn settings_page(&self, k: &Kit, layer: &mut Vec<El>) -> Page {
         let column = |cards: Vec<El>| col().grow(1.0).min_w(340.0).gap(16.0).children(cards);
-        let mut left = vec![self.appearance(k, layer), self.details_card(k)];
+        let mut left = vec![
+            self.appearance(k, layer),
+            self.toolbar_card(k),
+            self.details_card(k),
+        ];
         if crate::app::update_check::SUPPORTED {
             left.push(self.updates(k));
         }
         left.push(self.list_columns(k));
         left.push(self.window_card(k));
         left.push(self.search_card(k));
+        left.push(self.history_card(k));
         let right = vec![
             self.performance(k, layer),
             self.sidebar_start(k),
@@ -76,6 +82,109 @@ impl GtApp {
                 .child(column(left))
                 .child(column(right)),
         )
+    }
+
+    fn toolbar_card(&self, k: &Kit) -> El {
+        let settings = &self.ctrl.state.settings;
+        let groups = ToolbarAction::GROUPS
+            .into_iter()
+            .zip([
+                t!("Criar", "Create"),
+                t!("Editar", "Edit"),
+                t!("Arquivos", "Files"),
+                t!("Exibição", "View"),
+            ])
+            .map(|(group, title)| {
+                col()
+                    .w_full()
+                    .gap(6.0)
+                    .child(text(title).font(k.ty.small_medium).color(k.c.text_muted))
+                    .child(grid(162.0).gap(6.0).children(group.iter().map(|&action| {
+                        let (key, _, label) = action.info();
+                        check(
+                            k,
+                            format!("toolbar-{key}"),
+                            label,
+                            "",
+                            action.shown(settings),
+                            move |s| s.set_pref(|p| action.toggle(p)),
+                        )
+                    })))
+            });
+        let ordering = self.settings_view.ordering_toolbar;
+        let visible = ToolbarAction::visible(settings);
+        let switch = Button::new(if ordering {
+            t!("Escolher botões", "Choose buttons")
+        } else {
+            t!("Ordenar botões", "Reorder buttons")
+        })
+        .disabled(!ordering && visible.len() < 2)
+        .on_press(|s: &mut GtApp, tx: &mut Tx| {
+            s.settings_view.ordering_toolbar = !s.settings_view.ordering_toolbar;
+            tx.scroll_center_unless_visible_in_instant("body", "toolbar-order");
+        })
+        .build(k)
+        .key("toolbar-order");
+        let mut card = card(k, t!("Barra de comandos", "Command bar"), "")
+            .key("toolbar-settings")
+            .gap(12.0);
+        if ordering {
+            let reset = Button::new(t!("Restaurar ordem", "Reset order"))
+                .disabled(settings.toolbar_order.is_empty())
+                .on_press(|s: &mut GtApp| s.set_pref(|p| p.toolbar_order.clear()))
+                .build(k)
+                .key("toolbar-reset-order");
+            let count = visible.len();
+            return card
+                .child(row().w_full().flex_wrap().gap(8.0).child(switch).child(reset))
+                .child(note(k, t!("A lista segue a barra da esquerda para a direita. Use as setas para mudar a posição.",
+                    "The list follows the toolbar from left to right. Use the arrows to move a button.")))
+                .child(col().w_full().gap(4.0).children(visible.into_iter().enumerate().map(|(i,a)| {
+                    toolbar_order_row(k,a,i,count)
+                })));
+        }
+        let defaults = Button::new(t!("Restaurar padrão", "Restore defaults"))
+            .disabled(settings.toolbar_commands.is_none() && settings.toolbar_order.is_empty())
+            .on_press(|s: &mut GtApp| {
+                s.set_pref(|p| {
+                    p.toolbar_commands = None;
+                    p.toolbar_order.clear();
+                })
+            })
+            .build(k)
+            .key("toolbar-defaults");
+        card = card.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .child(switch)
+                .child(defaults),
+        );
+        card.child(note(k, if visible.len() < 2 {
+            t!("Marque pelo menos dois botões para mudar a ordem.", "Select at least two buttons to change their order.")
+        } else {
+            t!("Marque os botões que deseja no Explorador. Em janelas estreitas, os rótulos dão lugar aos ícones.",
+                "Choose the buttons to show in Explorer. Narrow windows show icons without labels.")
+        })).children(groups)
+    }
+
+    fn history_card(&self, k: &Kit) -> El {
+        let location = self
+            .ctrl
+            .history
+            .as_ref()
+            .map(|h| h.path.display().to_string());
+        card(k, t!("Histórico de operações", "Operation history"), "")
+            .gap(12.0)
+            .child(toggle(k, "save-operation-history", t!("Gravar novas operações", "Record new operations"),
+                t!("Guarda caminhos, resultados e métricas neste computador até você limpar o histórico. Desativar mantém os registros anteriores.",
+                   "Keep paths, outcomes and metrics on this computer until you clear history. Turning this off keeps earlier records."),
+                self.ctrl.state.settings.record_history,
+                |s| s.set_pref(|p| p.record_history = !p.record_history)))
+            .children(location.map(|path| text(path).font(k.ty.small).color(k.c.text_muted).wrap_anywhere()))
+            .child(row().child(Button::new(t!("Consultar histórico", "View history"))
+                .on_press(|s: &mut GtApp| s.open_history()).build(k).key("settings-history")))
     }
 
     fn appearance(&self, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -144,7 +253,6 @@ impl GtApp {
             self.ctrl.state.settings.show_details_panel,
             |s| {
                 s.set_pref(|p| p.show_details_panel = !p.show_details_panel);
-                s.details_open = s.ctrl.state.settings.show_details_panel;
             },
         ))
     }
@@ -400,4 +508,68 @@ impl GtApp {
         let typed = self.typed_config_dir();
         self.set_pref(|p| p.config_dir = typed);
     }
+}
+
+fn toolbar_order_row(k: &Kit, action: ToolbarAction, i: usize, count: usize) -> El {
+    use crate::gui::controls::tool;
+    let (key, glyph, label) = action.info();
+    let mover = |id: &str, symbol, hint: String, target: usize| {
+        tool(symbol, &hint)
+            .side(32.0)
+            .disabled(target == i)
+            .on_press(move |s: &mut GtApp, tx: &mut Tx| {
+                s.set_pref(|p| action.move_to(p, target));
+                tx.scroll_center_unless_visible_in_instant("body", format!("position-{key}"));
+            })
+            .build(k)
+            .key(format!("{id}-{key}"))
+    };
+    row()
+        .key(format!("position-{key}"))
+        .w_full()
+        .items_center()
+        .gap(4.0)
+        .child(
+            text((i + 1).to_string())
+                .w(22.0)
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted),
+        )
+        .child(icon(glyph, 18.0).color(k.c.text_accent).shrink())
+        .child(
+            text(label)
+                .grow(1.0)
+                .font(k.ty.small_medium)
+                .color(k.c.text_base),
+        )
+        .child(mover(
+            "first",
+            &crate::gui::icons::TO_TOP,
+            tf!("Mover {label} para o início", "Move {label} to the start"),
+            0,
+        ))
+        .child(mover(
+            "earlier",
+            &icon::ARROW_UP,
+            tf!(
+                "Mover {label} uma posição para cima",
+                "Move {label} up one position"
+            ),
+            i.saturating_sub(1),
+        ))
+        .child(mover(
+            "later",
+            &icon::ARROW_DOWN,
+            tf!(
+                "Mover {label} uma posição para baixo",
+                "Move {label} down one position"
+            ),
+            (i + 1).min(count - 1),
+        ))
+        .child(mover(
+            "last",
+            &crate::gui::icons::TO_BOTTOM,
+            tf!("Mover {label} para o fim", "Move {label} to the end"),
+            count - 1,
+        ))
 }

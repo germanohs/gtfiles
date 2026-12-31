@@ -1,13 +1,8 @@
 //! Pipeline acoplado L1-hot para lotes de arquivos pequenos em ext4/XFS/F2FS/tmpfs.
 //!
-//! Diferente do Btrfs (que exige desacoplar leitores do teto de 4 escritores), destinos como
-//! ext4/XFS/F2FS escalam com executores acoplados: cada thread possui exclusivamente um bloco
-//! coerente (`SmallChunk` de uma única pasta, ordenado por `ino`), eliminando disputa pela trava
-//! `i_rwsem` da pasta no destino, reutilizando um buffer único quente no cache L1 e mantendo no
-//! máximo 3 descritores abertos por thread (permanecendo abaixo do limite inicial de 64 FDs do
-//! kernel para nunca disparar `expand_fdtable` / `synchronize_rcu`). Em leituras frias de disco,
-//! um cursor compartilhado mantém uma fronteira de blocos futuros aquecida via
-//! `POSIX_FADV_WILLNEED` cruzando fronteiras de pasta com uma única operação atômica por bloco.
+//! Cada executor lê e grava um bloco da mesma pasta, reutilizando os descritores e o
+//! buffer. Se as leituras chegarem ao disco, uma fila compartilhada solicita ao kernel
+//! os próximos blocos, inclusive quando cada pasta tem apenas um ou dois arquivos.
 use std::fs;
 use std::io;
 use std::os::fd::AsRawFd;
@@ -26,8 +21,11 @@ use crate::platform::copier::{
 use crate::platform::fs_ops::{hint_read_soon, thread_read_from_disk};
 use crate::platform::linux::copy_affinity;
 
-/// Após quantos arquivos do primeiro bloco sondamos se a leitura veio do disco (`ru_inblock`).
-const COLD_PROBE_INDEX: usize = 4;
+/// A primeira amostra vem depois de quatro arquivos, as seguintes a cada 64.
+/// O contador pertence ao executor e sobrevive à mudança de pasta.
+fn probe_due(processed: usize) -> bool {
+    processed == 4 || (processed > 0 && processed.is_multiple_of(64))
+}
 
 /// Executa lotes de arquivos pequenos em destinos que escalam bem em metadados (ext4/XFS/F2FS/tmpfs).
 /// Quando todos os blocos pequenos terminam, cada executor chama `on_worker_idle(&mut copier)`
@@ -52,7 +50,7 @@ pub(super) fn run_small_coupled<'a, F>(
     // Fronteira de pré-aquecimento começa logo após os blocos iniciais atribuídos aos executores.
     let next_prefetch = AtomicUsize::new(workers);
     let cold_reads = AtomicBool::new(false);
-    let lookahead_chunks = (workers + 4).clamp(4, 16);
+    let lookahead_chunks = workers.clamp(4, 16);
     let chunks = cfg.chunks;
     let selected = cfg.selected;
     let topology = cfg.topology;
@@ -66,7 +64,6 @@ pub(super) fn run_small_coupled<'a, F>(
         }
         coupled_worker_loop(
             chunks,
-            workers,
             &next_chunk,
             &next_prefetch,
             &cold_reads,
@@ -114,7 +111,6 @@ pub(super) fn run_small_coupled<'a, F>(
 #[allow(clippy::too_many_arguments)]
 fn coupled_worker_loop<'a>(
     chunks: &'a [SmallChunk<'a>],
-    workers: usize,
     next_chunk: &AtomicUsize,
     next_prefetch: &AtomicUsize,
     cold_reads: &AtomicBool,
@@ -128,6 +124,7 @@ fn coupled_worker_loop<'a>(
     // Buffer único por thread: para arquivos de 4–32 KiB permanece 100% quente no cache L1.
     let mut buf = vec![0u8; super::copy_schedule::SMALL_TIER_MAX as usize];
     let mut xattr_unsupported = false;
+    let mut processed = 0;
 
     loop {
         if cancel.is_cancelled() {
@@ -141,17 +138,21 @@ fn coupled_worker_loop<'a>(
             continue;
         }
 
-        // Quando já sabemos que a origem está fria em disco, mantém blocos futuros aquecidos
-        // na fila do NVMe antes de começar este bloco (uma operação atômica por bloco).
-        if cold_reads.load(Ordering::Relaxed) {
-            advance_prefetch_frontier(chunks, idx, lookahead_chunks, next_prefetch, cancel);
+        let mut chunk_prefetched = cold_reads.load(Ordering::Relaxed);
+        if chunk_prefetched {
+            advance_prefetch_frontier(chunks, next_chunk, lookahead_chunks, next_prefetch, cancel);
         }
 
-        // Todos os arquivos do bloco pertencem à mesma `(pasta_origem, pasta_destino)`:
-        // abrimos `src_dir` e `dst_dir` uma única vez por bloco e fechamos ao terminar.
+        // Arquivos novos usam um descritor de destino compartilhado por bloco.
+        // Em uma pasta só de substituições o copiador já mantém seu próprio descritor.
+        let has_new_files = chunk
+            .files
+            .iter()
+            .any(|file| file.existing_target.is_none());
         let src_dir = chunk
             .files
             .first()
+            .filter(|_| has_new_files)
             .and_then(|f| f.source.parent())
             .and_then(|p| open_source_dir(p).ok());
         let dst_parent = chunk
@@ -160,7 +161,8 @@ fn coupled_worker_loop<'a>(
             .and_then(|f| f.target.as_deref())
             .and_then(Path::parent);
         let mut shared_dst: Option<(&Path, fs::File)> = None;
-        if copier.tmpfile_enabled()
+        if has_new_files
+            && copier.tmpfile_enabled()
             && let Some(parent) = dst_parent
         {
             if let Some(dir) = copier.take_dest_dir(parent) {
@@ -172,9 +174,6 @@ fn coupled_worker_loop<'a>(
                 }
             }
         }
-        // Blocos a partir de `workers` já são cobertos pela fronteira global de pré-aquecimento.
-        let mut chunk_prefetched = idx >= workers;
-
         for (pos, &file) in chunk.files.iter().enumerate() {
             if cancel.is_cancelled() {
                 break;
@@ -182,7 +181,7 @@ fn coupled_worker_loop<'a>(
             if !chunk_prefetched {
                 let is_cold = if cold_reads.load(Ordering::Relaxed) {
                     true
-                } else if pos == COLD_PROBE_INDEX && thread_read_from_disk() {
+                } else if probe_due(processed) && thread_read_from_disk() {
                     cold_reads.store(true, Ordering::Relaxed);
                     true
                 } else {
@@ -193,13 +192,33 @@ fn coupled_worker_loop<'a>(
                     // Aquece de imediato o restante deste bloco (reusando `src_dir` aberto)
                     // e empurra a fronteira futura para eliminar paradas na troca de pasta.
                     prefetch_slice(&chunk.files[pos + 1..], src_dir.as_ref(), cancel);
-                    advance_prefetch_frontier(chunks, idx, lookahead_chunks, next_prefetch, cancel);
+                    advance_prefetch_frontier(
+                        chunks,
+                        next_chunk,
+                        lookahead_chunks,
+                        next_prefetch,
+                        cancel,
+                    );
                 }
             }
+            processed += 1;
 
-            let opened = file
-                .open_source_at_with_blocks(src_dir.as_ref())
-                .map(|(f, _)| f);
+            // Substituições aproveitam a mesma fila e leitura antecipada. A transferência
+            // normal mantém o tratamento de esparsos e revalida o destino antes da troca.
+            if file.existing_target.is_some() {
+                let is_selected = selected_range.contains(&std::ptr::from_ref(file));
+                super::copy::copy_and_count(file, is_selected, copier, log, cancel);
+                continue;
+            }
+            let opened = match file.open_source_at_with_blocks(src_dir.as_ref()) {
+                Ok((source, blocks)) if file.snapshot.may_be_sparse(blocks) => {
+                    drop(source);
+                    let selected = selected_range.contains(&std::ptr::from_ref(file));
+                    super::copy::copy_and_count(file, selected, copier, log, cancel);
+                    continue;
+                }
+                result => result.map(|(source, _)| source),
+            };
             let dst_ref = shared_dst.as_ref().map(|(_, d)| d);
             copy_one_coupled(
                 file,
@@ -224,24 +243,21 @@ fn coupled_worker_loop<'a>(
 /// cada thread emitindo no máximo 2 blocos por rodada para não atrasar sua própria escrita.
 fn advance_prefetch_frontier(
     chunks: &[SmallChunk<'_>],
-    current_idx: usize,
+    next_chunk: &AtomicUsize,
     lookahead_chunks: usize,
     next_prefetch: &AtomicUsize,
     cancel: &CancelToken,
 ) {
-    let target = (current_idx + lookahead_chunks).min(chunks.len());
     for _ in 0..2 {
         if cancel.is_cancelled() {
             return;
         }
-        let observed = next_prefetch.load(Ordering::Relaxed);
-        if observed >= target {
-            return;
-        }
-        let p = next_prefetch.fetch_add(1, Ordering::Relaxed);
-        let Some(ahead) = chunks.get(p) else {
+        let first = next_chunk.load(Ordering::Relaxed);
+        let target = (first + lookahead_chunks).min(chunks.len());
+        let Some(p) = reserve_prefetch(next_prefetch, first, target) else {
             return;
         };
+        let ahead = &chunks[p];
         let ahead_dir = ahead
             .files
             .first()
@@ -249,6 +265,17 @@ fn advance_prefetch_frontier(
             .and_then(|path| open_source_dir(path).ok());
         prefetch_slice(&ahead.files, ahead_dir.as_ref(), cancel);
     }
+}
+
+/// Se a leitura sair do cache no meio da cópia, pule os blocos que já foram
+/// distribuídos. A reserva e o limite da janela são verificados juntos.
+fn reserve_prefetch(next: &AtomicUsize, first: usize, end: usize) -> Option<usize> {
+    next.try_update(Ordering::Relaxed, Ordering::Relaxed, |cursor| {
+        let index = cursor.max(first);
+        (index < end).then(|| index + 1)
+    })
+    .ok()
+    .map(|old| old.max(first))
 }
 
 fn prefetch_slice(files: &[&PlannedFile], src_dir: Option<&fs::File>, cancel: &CancelToken) {
@@ -352,5 +379,26 @@ fn copy_one_coupled(
                 log.record_error(&file.source, &err);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_for_disk_reads_even_when_the_first_folders_are_tiny_or_cached() {
+        let probes: Vec<_> = (0..130).filter(|&n| probe_due(n)).collect();
+        assert_eq!(probes, [4, 64, 128]);
+    }
+
+    #[test]
+    fn late_prefetch_starts_at_pending_work_and_stays_inside_the_window() {
+        let cursor = AtomicUsize::new(8);
+        assert_eq!(reserve_prefetch(&cursor, 200, 202), Some(200));
+        assert_eq!(reserve_prefetch(&cursor, 200, 202), Some(201));
+        assert_eq!(reserve_prefetch(&cursor, 200, 202), None);
+        assert_eq!(reserve_prefetch(&cursor, 201, 203), Some(202));
+        assert_eq!(reserve_prefetch(&cursor, 240, 240), None);
     }
 }

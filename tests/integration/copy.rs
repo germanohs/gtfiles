@@ -1,6 +1,7 @@
 //! Resultado das cópias: conteúdo, conflitos de nome, permissões e destinos recusados.
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -204,6 +205,49 @@ fn replace_overwrites_read_only_files_like_git_objects_when_folder_is_writable()
     }
     set_read_only(&src_obj, false);
     set_read_only(&dst_obj, false);
+}
+
+#[test]
+fn mixed_batches_replace_read_only_files_even_when_size_and_date_match() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("tree");
+    let dest = tmp.path().join("out");
+    let merged = dest.join("tree");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir_all(&merged).unwrap();
+    fs::write(merged.join("keep"), b"unrelated").unwrap();
+    for i in 0..256 {
+        let name = format!("file-{i}");
+        let src = source.join(&name);
+        fs::write(&src, format!("new-{i}")).unwrap();
+        set_read_only(&src, true);
+        if i % 2 == 0 {
+            let dst = merged.join(name);
+            let mut old = fs::File::create(&dst).unwrap();
+            write!(old, "old-{i}").unwrap();
+            old.set_modified(fs::metadata(&src).unwrap().modified().unwrap())
+                .unwrap();
+            set_read_only(&dst, true);
+        }
+    }
+    let result = copy(
+        std::slice::from_ref(&source),
+        &dest,
+        CopyConflictMode::Replace,
+    );
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.final_progress.completed_files, 256);
+    assert_eq!(result.final_progress.in_flight_bytes, 0);
+    assert_eq!(fs::read_dir(&merged).unwrap().count(), 257);
+    assert_eq!(fs::read(merged.join("keep")).unwrap(), b"unrelated");
+    for i in 0..256 {
+        let path = merged.join(format!("file-{i}"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), format!("new-{i}"));
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o444
+        );
+    }
 }
 
 #[test]

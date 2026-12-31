@@ -156,6 +156,22 @@ pub fn stat_at(dir: &File, name: &OsStr) -> io::Result<libc::stat> {
     Ok(st)
 }
 
+/// Mesmo retrato de `file_snapshot_from_metadata`, relativo à pasta já conferida.
+pub(crate) fn snapshot_at(dir: &File, name: &OsStr) -> io::Result<FileSnapshot> {
+    let st = stat_at(dir, name)?;
+    Ok(FileSnapshot {
+        dev: st.st_dev,
+        ino: st.st_ino,
+        len: st.st_size as u64,
+        mtime_sec: st.st_mtime,
+        mtime_nsec: st.st_mtime_nsec,
+        atime_sec: st.st_atime,
+        atime_nsec: st.st_atime_nsec,
+        mode: st.st_mode,
+        read_only: st.st_mode & 0o200 == 0,
+    })
+}
+
 /// Removes the file `name` inside `dir` (never a folder, never through a link: `unlinkat` acts on the entry).
 pub fn unlink_at(dir: &File, name: &OsStr) -> io::Result<()> {
     remove_at(dir, name, 0)
@@ -179,8 +195,13 @@ fn remove_at(dir: &File, name: &OsStr, flags: libc::c_int) -> io::Result<()> {
 /// inode, size and date (a file swapped for another with the same size and date is preserved
 /// too). Never a link; write permission on `dir` is enforced by the kernel.
 pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot) -> io::Result<()> {
-    let st = stat_at(dir, name)?;
-    if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+    check_file_at(dir, name, expected)?;
+    unlink_at(dir, name)
+}
+
+pub(crate) fn check_file_at(dir: &File, name: &OsStr, expected: &FileSnapshot) -> io::Result<()> {
+    let current = snapshot_at(dir, name)?;
+    if current.mode & libc::S_IFMT == libc::S_IFLNK {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             t!(
@@ -189,18 +210,15 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
             ),
         ));
     }
-    if st.st_dev != expected.dev
-        || st.st_ino != expected.ino
-        || st.st_size as u64 != expected.len
-        || st.st_mtime != expected.mtime_sec
-        || st.st_mtime_nsec != expected.mtime_nsec
+    if (current.dev, current.ino) != (expected.dev, expected.ino)
+        || !current.matches_content(expected)
     {
         return Err(io::Error::other(t!(
             "Arquivo alterado depois da varredura. Atualize a lista e tente novamente.",
             "File changed after the scan. Refresh the list and try again."
         )));
     }
-    unlink_at(dir, name)
+    Ok(())
 }
 
 /// Creates the folder `name` inside `dir` (mode 0777 minus umask, like `create_dir`).

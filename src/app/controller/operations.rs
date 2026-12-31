@@ -6,6 +6,7 @@ use super::{EventSender, ExplorerController};
 use crate::app::file_operations::{
     CopyConflictMode, FileOperationService, PermissionChange, PermissionTarget,
 };
+use crate::app::history::{Context, Kind};
 use crate::app::state::{
     OperationKind, OperationTask, Transfer, TransferChange, TransferConflict, UiEvent,
 };
@@ -17,16 +18,21 @@ use crate::platform::elevation::{run_root_copy, run_root_delete, run_root_move};
 type Progress = Box<dyn Fn(OperationProgress) + Send + Sync>;
 
 impl TransferChange {
-    fn from_result(kind: OperationKind, result: &mut OperationResult) -> Option<Self> {
+    fn from_result(
+        kind: OperationKind,
+        result: &mut OperationResult,
+        completed: jiff::Timestamp,
+    ) -> Option<Self> {
         if result.created.is_empty() {
             return None;
         }
         // Prepara a confirmação e agrupa a volta no executor da operação, fora da UI.
         let items = std::mem::take(&mut result.created);
         match kind {
-            OperationKind::Copy => {
-                Some(Self::Copied(items.into_iter().map(|(_, to)| to).collect()))
-            }
+            OperationKind::Copy => Some(Self::Copied {
+                paths: items.into_iter().map(|(_, to)| to).collect(),
+                completed,
+            }),
             OperationKind::Move => {
                 let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
                 for (from, to) in items {
@@ -51,6 +57,21 @@ enum FileAction {
 }
 
 impl FileAction {
+    fn history_kind(&self) -> Kind {
+        match self {
+            Self::Copy(..) => Kind::Copy,
+            Self::Move(..) => Kind::Move,
+            Self::Delete => Kind::Delete,
+        }
+    }
+
+    fn into_target(self) -> Option<PathBuf> {
+        match self {
+            Self::Copy(dest, _) | Self::Move(dest, _) => Some(dest),
+            Self::Delete => None,
+        }
+    }
+
     /// Sem decisão prévia, verifica o destino na própria thread da operação.
     /// Só um conflito ou erro exige uma nova passagem pela interface.
     fn check_destination(
@@ -196,7 +217,7 @@ impl ExplorerController {
             error_count: 0,
             error_samples: Vec::new(),
         });
-        // Histórico de operações limitado (as em execução nunca são descartadas).
+        // Lista da sessão limitada (as em execução nunca são descartadas).
         let finished = self
             .state
             .operations
@@ -233,7 +254,7 @@ impl ExplorerController {
         if as_root {
             self.start_elevated(paths, action)
         } else {
-            self.start_operation(paths, action)
+            self.start_operation(paths, action, None)
         }
     }
 
@@ -246,13 +267,19 @@ impl ExplorerController {
         } else {
             tf!("Duplicar {count} itens", "Duplicate {count} items")
         };
+        let ticket = self.history_ticket(Kind::Duplicate);
         self.run_local(
             OperationKind::Copy,
             summary,
             count,
             move |id, service, cancel, progress| {
                 let mut result = service.duplicate(&paths, cancel, progress.into());
-                let change = TransferChange::from_result(OperationKind::Copy, &mut result);
+                let completed = jiff::Timestamp::now();
+                if let Some(ticket) = ticket {
+                    ticket.finish(paths, None, &result);
+                }
+                let change =
+                    TransferChange::from_result(OperationKind::Copy, &mut result, completed);
                 UiEvent::OperationFinished {
                     version: id,
                     result,
@@ -263,10 +290,19 @@ impl ExplorerController {
     }
 
     pub fn start_delete(&mut self, paths: Vec<PathBuf>) -> Option<u64> {
-        self.start_operation(paths, FileAction::Delete)
+        self.start_operation(paths, FileAction::Delete, None)
     }
 
-    fn start_operation(&mut self, mut paths: Vec<PathBuf>, action: FileAction) -> Option<u64> {
+    pub fn undo_copy(&mut self, paths: Vec<PathBuf>, completed: jiff::Timestamp) -> Option<u64> {
+        self.start_operation(paths, FileAction::Delete, Some(completed))
+    }
+
+    fn start_operation(
+        &mut self,
+        mut paths: Vec<PathBuf>,
+        action: FileAction,
+        undo_since: Option<jiff::Timestamp>,
+    ) -> Option<u64> {
         let first = paths.first()?;
         let count = format_integer(paths.len() as u64);
         let (kind, summary) = match &action {
@@ -295,32 +331,57 @@ impl ExplorerController {
                 },
             ),
         };
+        let context = if undo_since.is_some() {
+            Context::Undo
+        } else {
+            Context::Regular
+        };
+        let ticket = self
+            .history_ticket(action.history_kind())
+            .map(|t| t.context(context));
         self.run_local(
             kind,
             summary,
             count,
             move |id, service, cancel, progress| {
                 if let Some(event) = action.check_destination(&mut paths, id, false) {
+                    // Um conflito ainda espera uma decisão. Só o erro encerra a operação.
+                    if let Some(ticket) = ticket
+                        && let UiEvent::TransferBlocked {
+                            reason: Err(error), ..
+                        } = &event
+                    {
+                        ticket.finish_simple(paths, action.into_target(), Some(error), false);
+                    }
                     return event;
                 }
-                let mut result = match action {
+                let mut result = match &action {
                     FileAction::Copy(dest, mode) => service.copy_to(
                         &paths,
-                        &dest,
+                        dest,
                         cancel,
                         mode.unwrap_or(CopyConflictMode::Rename),
                         Some(progress),
                     ),
                     FileAction::Move(dest, mode) => service.move_to(
                         &paths,
-                        &dest,
+                        dest,
                         cancel,
                         mode.unwrap_or(CopyConflictMode::Rename),
                         Some(progress),
                     ),
-                    FileAction::Delete => service.delete_items(&paths, cancel, Some(progress)),
+                    FileAction::Delete => match undo_since {
+                        Some(completed) => {
+                            service.undo_copy(&paths, completed, cancel, progress.into())
+                        }
+                        None => service.delete_items(&paths, cancel, Some(progress)),
+                    },
                 };
-                let change = TransferChange::from_result(kind, &mut result);
+                let completed = jiff::Timestamp::now();
+                if let Some(ticket) = ticket {
+                    ticket.finish(paths, action.into_target(), &result);
+                }
+                let change = TransferChange::from_result(kind, &mut result, completed);
                 UiEvent::OperationFinished {
                     version: id,
                     result,
@@ -344,12 +405,19 @@ impl ExplorerController {
             "Return {count} item(s) → {}",
             folder_display_name(&destination)
         );
+        let ticket = self.history_ticket(Kind::Move);
         self.run_local(
             OperationKind::Move,
             summary,
             count,
             move |id, service, cancel, progress| {
                 let result = service.move_back(&items, &destination, cancel, Some(progress));
+                if let Some(ticket) = ticket {
+                    let paths = items.into_iter().map(|(_, current)| current).collect();
+                    ticket
+                        .context(Context::Undo)
+                        .finish(paths, Some(destination), &result);
+                }
                 // A volta não registra outra movimentação na pilha.
                 UiEvent::OperationFinished {
                     version: id,
@@ -379,19 +447,23 @@ impl ExplorerController {
                 "Permissions for {count} items"
             )
         };
+        let ticket = self.history_ticket(Kind::Permissions);
         self.run_local(
             OperationKind::Permissions,
             summary,
             count,
-            move |id, service, cancel, progress| UiEvent::OperationFinished {
-                version: id,
-                result: service.change_permissions(
-                    &targets,
-                    change,
-                    &cancel,
-                    Some(progress.into()),
-                ),
-                change: None,
+            move |id, service, cancel, progress| {
+                let result =
+                    service.change_permissions(&targets, change, &cancel, Some(progress.into()));
+                if let Some(ticket) = ticket {
+                    let paths = targets.iter().map(|t| t.path.clone()).collect();
+                    ticket.finish(paths, None, &result);
+                }
+                UiEvent::OperationFinished {
+                    version: id,
+                    result,
+                    change: None,
+                }
             },
         )
     }
@@ -455,9 +527,20 @@ impl ExplorerController {
         let count = paths.len();
         let elev = crate::platform::elevation::elevation_label();
         let (kind, summary, waiting) = action.elevated_labels(count, elev);
+        let ticket = self
+            .history_ticket(action.history_kind())
+            .map(|t| t.context(Context::Admin));
         self.state.status = waiting;
         self.push_task(kind, summary, None, move |id, _, _| {
             if let Some(event) = action.check_destination(&mut paths, id, true) {
+                // Um conflito ainda espera uma decisão. Só o erro encerra a operação.
+                if let Some(ticket) = ticket
+                    && let UiEvent::TransferBlocked {
+                        reason: Err(error), ..
+                    } = &event
+                {
+                    ticket.finish_simple(paths, action.into_target(), Some(error), false);
+                }
                 return event;
             }
             let result = match &action {
@@ -469,9 +552,18 @@ impl ExplorerController {
                 }
                 FileAction::Delete => run_root_delete(&paths),
             };
+            let status = action.elevated_status(result.is_ok(), count, elev);
+            if let Some(ticket) = ticket {
+                ticket.finish_simple(
+                    paths,
+                    action.into_target(),
+                    result.as_ref().err().map(String::as_str),
+                    false,
+                );
+            }
             UiEvent::RootOperationFinished {
                 id,
-                status: action.elevated_status(result.is_ok(), count, elev),
+                status,
                 refresh: result.is_ok(),
                 dialog_error: result.err(),
             }

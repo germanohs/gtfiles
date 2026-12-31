@@ -158,3 +158,48 @@ fn duplicar_no_botao_direito_age_na_selecao_inteira() {
     assert!(dir.0.join("um (2).txt").is_file());
     assert!(dir.0.join("dois (2).txt").is_file());
 }
+
+#[test]
+fn desfazer_duplicacao_preserva_todo_o_lote_se_o_conteudo_mudou() {
+    let dir = Folder::new("desfazer-copia-modificada");
+    let original = dir.folder("Projeto");
+    let sub = original.join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("nota.txt"), "antes").unwrap();
+    fs::write(original.join("outra.txt"), "outra").unwrap();
+    let mut rt = open(&dir.0, (1200., 750.), true);
+    rt.update(|s, _| s.duplicate(vec![original.clone()]));
+    settle(&mut rt);
+    let copy = dir.0.join("Projeto (2)");
+    let note = copy.join("sub/nota.txt");
+    assert_eq!(fs::read_to_string(&note).unwrap(), "antes");
+    command(&mut rt, 'z');
+    rest(&mut rt);
+    rt.click("dismiss");
+    rest(&mut rt);
+    // O ctime no Linux pode ter uma resolução de um tick.
+    std::thread::sleep(Duration::from_millis(25));
+    let modified = fs::metadata(&note).unwrap().modified().unwrap();
+    fs::write(&note, "depos").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&note)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    command(&mut rt, 'z');
+    rest(&mut rt);
+    rt.click("confirm");
+    settle(&mut rt);
+    assert_eq!(fs::read_to_string(&note).unwrap(), "depos");
+    assert_eq!(fs::read_to_string(copy.join("outra.txt")).unwrap(), "outra");
+    assert_eq!(fs::read_to_string(sub.join("nota.txt")).unwrap(), "antes");
+    assert!(
+        rt.state
+            .ctrl
+            .state
+            .operations
+            .iter()
+            .any(|op| op.error_count > 0)
+    );
+}

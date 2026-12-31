@@ -122,10 +122,12 @@ impl ExplorerController {
             if let Some((_, message)) = &error {
                 task.error_count = 1;
                 task.error_samples.push(message.clone());
-            } else if matches!(
-                task.kind,
-                OperationKind::ArchiveCompress | OperationKind::ArchiveExtract
-            ) {
+            } else if !task.cancelled
+                && matches!(
+                    task.kind,
+                    OperationKind::ArchiveCompress | OperationKind::ArchiveExtract
+                )
+            {
                 task.simple_percent = Some(100);
             }
         }

@@ -13,7 +13,6 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use uuid::Uuid;
 
 use crossbeam_channel::bounded;
 
@@ -21,18 +20,17 @@ use super::{OperationLog, PlannedFile};
 use crate::core::operation_progress::CancelToken;
 use crate::core::paths::normalize_lexical;
 use crate::platform::copier::{
-    NativeCopier, cancelled_error, open_dir_no_symlinks, open_source_dir, publish_tmpfile,
-    read_user_xattrs, rename_noreplace,
+    NativeCopier, cancelled_error, check_parent, open_dir_no_symlinks, open_source_dir,
+    publish_tmpfile, read_user_xattrs, with_named_temp,
 };
-use crate::platform::fs_ops::{is_link_or_reparse, set_owner_rw_permissions};
 use crate::platform::linux::copy_affinity;
 use crate::platform::linux::storage_topology::CopyTopology;
 
 /// Capacidade fixa de cada slab (256 KiB cabe no cache L2 dos P-cores e evita realocações/memset).
 pub(super) const SLAB_CAPACITY: usize = 256 << 10;
 
-/// Um bloco coerente de arquivos pequenos da mesma pasta de origem e mesma pasta de destino,
-/// já ordenados por `ino` na origem e limitados em quantidade e carga útil.
+/// Arquivos pequenos do mesmo par de pastas, na ordem escolhida para a transferência.
+/// O pipeline desacoplado também limita a soma dos tamanhos à capacidade do slab.
 pub(super) struct SmallChunk<'a> {
     pub(super) files: Vec<&'a PlannedFile>,
     pub(super) payload_bytes: usize,
@@ -42,9 +40,8 @@ pub(super) type XattrList = Vec<(CString, Vec<u8>)>;
 
 struct ReadyItem<'a> {
     file: &'a PlannedFile,
-    offset: usize,
-    len: usize,
-    xattrs: XattrList,
+    // None exige a transferência normal, que preserva esparsos e substituições.
+    loaded: Option<LoadedSmallFile>,
 }
 
 struct Slab<'a> {
@@ -113,13 +110,14 @@ pub(super) fn run_small_pipeline<'a, F>(
     }
 
     std::thread::scope(|scope| {
+        let mut has_reader = false;
         for idx in 0..read_workers {
             let free_rx = free_rx.clone();
             let ready_tx = ready_tx.clone();
             let next_chunk = &next_chunk;
             let chunks = cfg.chunks;
             let preferred = preferred.as_deref();
-            let _ = std::thread::Builder::new()
+            let result = std::thread::Builder::new()
                 .name(format!("gt-copy-sread-{idx}"))
                 .spawn_scoped(scope, move || {
                     // Limita o requisito ao número de P-cores disponíveis para não desativar
@@ -128,6 +126,13 @@ pub(super) fn run_small_pipeline<'a, F>(
                         .and_then(|cpus| copy_affinity::prefer(cpus, read_workers.min(cpus.len())));
                     reader_loop(chunks, next_chunk, free_rx, ready_tx, log, cancel);
                 });
+            has_reader |= result.is_ok();
+        }
+        if !has_reader {
+            // Sob limite de threads, o caminho acoplado ainda consegue
+            // processar todos os lotes na própria thread da operação.
+            super::small_coupled::run_small_coupled(cfg, log, cancel, &on_writer_idle);
+            return;
         }
         // Só as threads leitoras mantêm `ready_tx`: ao terminarem, `ready_rx` fecha automaticamente.
         drop(ready_tx);
@@ -235,12 +240,7 @@ fn reader_loop<'a>(
                 cancel,
             ) {
                 Ok(loaded) => {
-                    slab.items.push(ReadyItem {
-                        file,
-                        offset: loaded.offset,
-                        len: loaded.len,
-                        xattrs: loaded.xattrs,
-                    });
+                    slab.items.push(ReadyItem { file, loaded });
                 }
                 Err(err) => {
                     if !cancel.is_cancelled() {
@@ -274,8 +274,14 @@ fn read_small_file(
     used: &mut usize,
     xattr_unsupported: &mut bool,
     cancel: &CancelToken,
-) -> io::Result<LoadedSmallFile> {
-    let (src_file, _blocks) = file.open_source_at_with_blocks(src_dir)?;
+) -> io::Result<Option<LoadedSmallFile>> {
+    if file.existing_target.is_some() {
+        return Ok(None);
+    }
+    let (src_file, blocks) = file.open_source_at_with_blocks(src_dir)?;
+    if file.snapshot.may_be_sparse(blocks) {
+        return Ok(None);
+    }
     let len = file.snapshot.len as usize;
     let offset = *used;
     if len > 0 {
@@ -305,11 +311,11 @@ fn read_small_file(
     };
     file.finish_read(src_file, cancel)?;
     *used = offset + len;
-    Ok(LoadedSmallFile {
+    Ok(Some(LoadedSmallFile {
         offset,
         len,
         xattrs,
-    })
+    }))
 }
 
 fn writer_loop<'a>(
@@ -349,7 +355,12 @@ fn writer_loop<'a>(
                 return;
             }
             let file = item.file;
-            let data = &slab.data[item.offset..item.offset + item.len];
+            let Some(loaded) = &item.loaded else {
+                let selected = selected_range.contains(&std::ptr::from_ref(file));
+                super::copy::copy_and_count(file, selected, copier, log, cancel);
+                continue;
+            };
+            let data = &slab.data[loaded.offset..loaded.offset + loaded.len];
             let metrics = &log.metrics;
             metrics.current_path(&file.source);
             let mut written: u64 = 0;
@@ -357,7 +368,7 @@ fn writer_loop<'a>(
             let result = write_preloaded_file(
                 file,
                 data,
-                &item.xattrs,
+                &loaded.xattrs,
                 dir_ref,
                 copier,
                 cancel,
@@ -429,61 +440,53 @@ pub(super) fn write_preloaded_file(
             }
             file.check_copy_paths(target).err().unwrap_or(err)
         };
-        if let Some(dir) = shared_dir {
-            match copier.write_preloaded_to_tmpfile(data, xattrs, &file.snapshot, dir, cancel) {
-                Ok(Some(unnamed)) => {
-                    if !data.is_empty() {
-                        on_written(data.len() as u64);
-                    }
-                    return publish_tmpfile(&unnamed, dir, name).map_err(name_taken);
-                }
-                Ok(None) => {}
-                Err(err) => return Err(name_taken(err)),
-            }
-        } else {
-            let opened = match open_dir_no_symlinks(&normalize_lexical(parent)) {
+        let opened = if shared_dir.is_none() {
+            match open_dir_no_symlinks(&normalize_lexical(parent)) {
                 Ok(dir) => dir,
                 Err(err) => {
                     return Err(super::validate::validate_destination_path(target, false)
                         .err()
                         .unwrap_or(err));
                 }
-            };
-            if let Some(dir) = opened {
-                match copier.write_preloaded_to_tmpfile(data, xattrs, &file.snapshot, &dir, cancel)
-                {
-                    Ok(Some(unnamed)) => {
-                        if !data.is_empty() {
-                            on_written(data.len() as u64);
-                        }
-                        return publish_tmpfile(&unnamed, &dir, name).map_err(name_taken);
-                    }
-                    Ok(None) => {}
-                    Err(err) => return Err(name_taken(err)),
-                }
             }
+        } else {
+            None
+        };
+        if let Some(dir) = shared_dir.or(opened.as_ref())
+            && let Some(unnamed) = copier
+                .write_preloaded_to_tmpfile(data, xattrs, &file.snapshot, dir, cancel)
+                .map_err(name_taken)?
+        {
+            if !data.is_empty() {
+                on_written(data.len() as u64);
+            }
+            check_parent(dir, parent)?;
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
+            return publish_tmpfile(&unnamed, dir, name).map_err(name_taken);
         }
     }
 
     // Fallback clássico (sistemas de arquivos sem O_TMPFILE ou sem openat2).
     file.check_copy_paths(target)?;
-    let temp = parent.join(format!(".gt-{}.tmp", Uuid::new_v4().simple()));
-    let result: io::Result<()> = (|| {
-        copier.write_preloaded_to_new_file(data, xattrs, &file.snapshot, &temp, cancel)?;
-        if !data.is_empty() {
-            on_written(data.len() as u64);
-        }
-        file.validate_target(target)?;
-        rename_noreplace(&temp, target)
-    })();
-    if result.is_err()
-        && let Ok(meta) = fs::symlink_metadata(&temp)
-        && !is_link_or_reparse(&meta)
-    {
-        set_owner_rw_permissions(&temp);
-        let _ = fs::remove_file(&temp);
-    }
-    result
+    with_named_temp(
+        target,
+        false,
+        |dst, _| {
+            NativeCopier::fill_preloaded(dst, data, xattrs, &file.snapshot, cancel)?;
+            if !data.is_empty() {
+                on_written(data.len() as u64);
+            }
+            Ok(())
+        },
+        |dir, name| {
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
+            file.validate_replacement_at(dir, name)
+        },
+    )
 }
 
 /// Agrupa arquivos pequenos por `(pasta_origem, pasta_destino)`, ordena cada pasta por `ino`
@@ -624,5 +627,89 @@ mod tests {
         assert_eq!(chunks[0].files.len(), 2);
         assert_eq!(chunks[0].payload_bytes, 128 << 10);
         assert_eq!(chunks[1].files.len(), 1);
+    }
+
+    #[test]
+    fn both_small_queues_keep_sparse_files_sparse_and_count_logical_bytes_once() {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("sparse");
+        let input = fs::File::create(&src).unwrap();
+        let len = 96_u64 << 10;
+        input.write_all_at(b"fim", len - 3).unwrap();
+        input.sync_all().unwrap();
+        let meta = input.metadata().unwrap();
+        if meta.blocks() * 512 >= len {
+            return;
+        }
+        for coupled in [true, false] {
+            let dst = root.path().join(format!("copy-{coupled}"));
+            let files = [PlannedFile {
+                source: src.clone(),
+                target: Some(dst.clone()),
+                snapshot: FileSnapshot::from_metadata(&meta),
+                conflict_mode: CopyConflictMode::Rename,
+                existing_target: None,
+            }];
+            let chunks = build_small_chunks(files.iter().collect(), 4, SLAB_CAPACITY);
+            let cfg = SmallPipelineConfig {
+                chunks: &chunks,
+                selected: &files,
+                read_workers: 1,
+                write_workers: 1,
+                prefer_pcores: false,
+                topology: None,
+                keep_source: true,
+            };
+            let cancel = CancelToken::new();
+            let log = OperationLog::start(None, 1);
+            if coupled {
+                super::super::small_coupled::run_small_coupled(cfg, &log, &cancel, |_| {});
+            } else {
+                run_small_pipeline(cfg, &log, &cancel, |_| {});
+            }
+            let result = log.finish(&cancel);
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!((result.bytes, result.processed), (len, 1));
+            assert_eq!(fs::read(&dst).unwrap(), fs::read(&src).unwrap());
+            fs::File::open(&dst).unwrap().sync_all().unwrap();
+            assert!(
+                fs::metadata(&dst).unwrap().blocks() * 512 < len,
+                "acoplada={coupled}"
+            );
+        }
+    }
+
+    #[test]
+    fn preloaded_cancellation_at_last_byte_preserves_the_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::write(&src, b"dados").unwrap();
+        for shared in [false, true] {
+            let dst = tmp.path().join(format!("dst-{shared}"));
+            let item = PlannedFile {
+                source: src.clone(),
+                target: Some(dst.clone()),
+                snapshot: FileSnapshot::from_metadata(&fs::metadata(&src).unwrap()),
+                conflict_mode: CopyConflictMode::Rename,
+                existing_target: None,
+            };
+            let dir = shared.then(|| fs::File::open(tmp.path()).unwrap());
+            let cancel = CancelToken::new();
+            let written = write_preloaded_file(
+                &item,
+                b"dados",
+                &[],
+                dir.as_ref(),
+                &mut NativeCopier::new(),
+                &cancel,
+                &mut |_| cancel.cancel(),
+            );
+            assert!(cancel.is_cancelled());
+            assert!(written.is_err());
+            assert!(!dst.exists());
+        }
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 }

@@ -655,3 +655,24 @@ fn fechar_permissoes_nao_navega_nem_altera_a_pasta() {
         }
     }
 }
+
+#[test]
+fn atalho_da_barra_abre_permissoes_direto_para_selecao_ou_pasta_atual() {
+    let dir = Folder::new("permissoes-atalho");
+    let file = dir.0.join("arquivo 1.c");
+    fs::write(&file, "texto").unwrap();
+    for selected in [true, false] {
+        let mut rt = open(&dir.0, (1280., 760.), true);
+        if selected {
+            press(&mut rt, Key::Home, Mods::NONE);
+        }
+        rt.click("permissions");
+        wait(&mut rt);
+        assert!(rt.find("mode-octal").is_some());
+        let props = loaded(&rt.state.properties.windows[0]);
+        assert_eq!(
+            props.item.as_ref().unwrap().full_path,
+            (if selected { &file } else { &dir.0 }).to_owned()
+        );
+    }
+}

@@ -83,7 +83,13 @@ fn o_menu_aberto_pelo_teclado_devolve_o_foco_a_quem_o_abriu() {
 #[test]
 fn clicar_num_botao_nao_prende_o_enter() {
     for key in ["refresh", "details-toggle", "tab0", "operations-toggle"] {
-        let (dir, mut rt) = two_folders("botao-foco", (1000.0, 700.0));
+        // Em janelas estreitas não há botão para um painel que não caberia.
+        let width = if key == "details-toggle" {
+            1200.0
+        } else {
+            1000.0
+        };
+        let (dir, mut rt) = two_folders("botao-foco", (width, 700.0));
         rt.click(key);
         settle(&mut rt);
         assert_enter_opens(&mut rt, &dir.0.join("a"), key);
