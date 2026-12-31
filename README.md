@@ -4,31 +4,36 @@
 
 <p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v2.0.10](https://github.com/germanohs/gtfiles/releases/tag/v2.0.10) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.11](https://github.com/germanohs/gtfiles/releases/tag/v2.0.11) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
 
 GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 2.0.10** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-linux-x86_64.tar.gz)
+**Download GT Files 2.0.11** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.11/GTFiles-2.0.11-linux-x86_64.tar.gz)
 
-**New in 2.0.10** · Choose and reorder toolbar buttons. Search local operation history with `Ctrl+Shift+H`.
+**New in 2.0.11** · The KDE menu now uses the same launcher for manual and automatic installation. Search for “history” or “permissions” to find GT Files.
 
 ![GT Files with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
 **On this page** · [Download](#download-209) · [What changed](#what-changed-in-209) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 2.0.10
+## Download 2.0.11
 
 To verify the download, put `SHA256SUMS` next to the archive and run `sha256sum --check --ignore-missing SHA256SUMS`. Then extract the package into a new folder.
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.11/GTFiles-2.0.11-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.10) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.11/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.11) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.11/GTFiles-2.0.11-source.zip)
 
 The Linux package includes English and Portuguese manuals.
 
-## What changed in 2.0.10
+## What changed in 2.0.11
+
+- **KDE menu.** The installer and the application use the same launcher, with a single System category and search keywords in English and Portuguese. The launcher supports opening folders and executable paths containing spaces and special characters.
+- **Installation.** The installer checks the executable before updating the menu and replaces the launcher atomically.
+
+### New in 2.0.10
 
 - **Customizable toolbar.** Right-click the toolbar or open **Settings → Command bar**. Choose from 20 actions and use **Reorder buttons** to change the sequence. The 14 defaults include **Permissions**, **Extract to folder** and **Copy path** with the file name and extension (`Ctrl+Shift+C`).
 - **Local history is enabled by default.** Press `Ctrl+Shift+H` to search by name, source, destination, error, operation, outcome, date or size. History stores paths and error messages in your local profile. In **Operations → History**, you can pause recording or clear records while keeping your files.
@@ -196,7 +201,7 @@ On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/
 
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-Open a terminal in the root of the extracted [2.0.10 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-source.zip).
+Open a terminal in the root of the extracted [2.0.11 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.11/GTFiles-2.0.11-source.zip).
 
 ```bash
 cargo test --locked

@@ -143,27 +143,72 @@ pub fn install_desktop_integration() {
     });
 }
 
-/// O lançador para o executável `exe`; nenhum para as compilações de desenvolvimento.
+/// A entrada manual e a automática compartilham o mesmo modelo de menu.
 fn desktop_entry(exe: &str) -> Option<String> {
-    if exe.contains("/deps/") || exe.contains("/examples/") || exe.contains("/debug/") {
+    if exe.contains("/deps/")
+        || exe.contains("/examples/")
+        || exe.contains("/debug/")
+        || exe.contains(['\n', '\r'])
+    {
         return None;
     }
-    let exec = if exe.contains(' ') {
-        format!("\"{}\"", exe.replace('"', "\\\""))
-    } else {
+    // Escapar primeiro o argumento de Exec e depois as barras da chave .desktop.
+    let exec = if exe
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-+".contains(&b))
+    {
         exe.to_owned()
+    } else {
+        let mut arg = String::from("\"");
+        for c in exe.chars() {
+            match c {
+                '\\' | '"' | '$' | '\x60' => arg.push('\\'),
+                '%' => arg.push('%'),
+                _ => {}
+            }
+            arg.push(c);
+        }
+        arg.push('"');
+        arg.replace('\\', "\\\\")
     };
-    Some(format!(
-        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=GT Files\n\
-         GenericName=File Manager\n\
-         GenericName[pt]=Gerenciador de Arquivos\n\
-         GenericName[pt_BR]=Gerenciador de Arquivos\n\
-         Comment=High-performance multithreaded file manager for Linux\n\
-         Comment[pt]=Explorador de arquivos multithread de alto desempenho para Linux\n\
-         Comment[pt_BR]=Explorador de arquivos multithread de alto desempenho para Linux\n\
-         Exec={exec} %U\nIcon={APP_ID}\nTerminal=false\n\
-         Categories=System;FileTools;FileManager;Utility;\nStartupNotify=true\n\
-         StartupWMClass={APP_ID}\nMimeType=inode/directory;\n\
-         Keywords=files;explorer;arquivos;pastas;pesquisa;7zip;copia;\n"
-    ))
+    // O GIO verifica o primeiro executável antes de expandir %% para %.
+    let exec = if exe.contains('%') {
+        format!("/usr/bin/env -- {exec}")
+    } else {
+        exec
+    };
+    let template = include_str!("../../../assets/br.gt.Files.desktop");
+    Some(template.replacen("Exec=GTFiles ", &format!("Exec={exec} "), 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_entry_opens_folders_and_keeps_the_app_id() {
+        let entry = desktop_entry("/opt/GTFiles").unwrap();
+        for line in [
+            "Exec=/opt/GTFiles %U",
+            "MimeType=inode/directory;",
+            "Icon=br.gt.Files",
+            "StartupWMClass=br.gt.Files",
+        ] {
+            assert!(entry.lines().any(|s| s == line), "{line}");
+        }
+        assert_eq!(entry.lines().filter(|s| s.starts_with("Exec=")).count(), 1);
+        assert!(desktop_entry("/opt/debug/GTFiles").is_none());
+        assert!(desktop_entry("/opt/a\nExec=outro").is_none());
+    }
+
+    #[test]
+    fn desktop_entry_quotes_a_single_path_and_preserves_the_url_argument() {
+        let entry = desktop_entry("/opt/Meus arquivos & 100%/GTFiles").unwrap();
+        assert!(entry.contains("Exec=/usr/bin/env -- \"/opt/Meus arquivos & 100%%/GTFiles\" %U\n"));
+        assert!(
+            desktop_entry("/opt/$a/GTFiles")
+                .unwrap()
+                .contains(r#"Exec="/opt/\\$a/GTFiles" %U"#)
+        );
+    }
 }

@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual descreve o **GT Files 2.0.10** no Linux com Wayland.
+Este manual descreve o **GT Files 2.0.11** no Linux com Wayland.
 
 ## Sumário
 
@@ -26,7 +26,9 @@ Este manual descreve o **GT Files 2.0.10** no Linux com Wayland.
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 2.0.10](https://github.com/germanohs/gtfiles/releases/download/v2.0.10/GTFiles-2.0.10-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.11](https://github.com/germanohs/gtfiles/releases/download/v2.0.11/GTFiles-2.0.11-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+
+Na primeira abertura, o GT Files registra o atalho na categoria Sistema. Para atualizar o menu sem abrir o programa, execute `bash assets/install-desktop-icon.sh` dentro da pasta extraída. Para instalar pelo código-fonte, execute `bash assets/install-desktop-icon.sh "/caminho/para/GTFiles"` na raiz do projeto. Use o caminho da instalação principal para manter o menu apontando para ela.
 
 Para compilar o código-fonte no Linux, instale Rust estável, Clang e LLD. Na raiz do código-fonte, execute os comandos abaixo.
 
