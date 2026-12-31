@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-pub use self::worker::{History, Reply};
+pub use self::worker::{History, Location, Reply};
 use crate::core::operation_progress::{OperationPhase, OperationResult};
 use crate::core::search_query::DateRange;
 

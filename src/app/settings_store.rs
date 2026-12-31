@@ -84,8 +84,23 @@ fn override_path() -> Option<PathBuf> {
 
 /// A mudança do local das preferências conserva o histórico da mesma instalação.
 /// Uma substituição por --config ou GT_CONFIG tem seu próprio perfil.
-pub fn history_path() -> PathBuf {
-    super::history::history_path(&override_path().unwrap_or_else(anchor_path))
+pub fn history_location(folder: Option<&str>, days: u32) -> super::history::Location {
+    let old = super::history::history_path(&override_path().unwrap_or_else(anchor_path));
+    let base = match folder {
+        Some(dir) => Some(dir_for(ConfigLocation::Manual, Some(dir))),
+        None => exe_path()
+            .and_then(|p| p.parent().map(Path::to_owned))
+            .filter(|dir| dir_is_writable(dir) || dir.join("Historico").is_dir()),
+    };
+    let path = base.map_or_else(
+        || old.clone(),
+        |p| p.join("Historico").join(old.file_name().unwrap()),
+    );
+    super::history::Location {
+        path,
+        days,
+        legacy: folder.is_none().then_some(old),
+    }
 }
 
 /// Pasta onde o arquivo fica para um dado modo.
@@ -278,4 +293,21 @@ fn reuse_only_the_settings_from_the_selected_file() {
     let (target, cached) = resolve_anchor(anchor);
     assert_eq!(target, custom.join("renomeado.conf"));
     assert!(cached.is_none());
+}
+
+#[test]
+fn historico_padrao_usa_o_diretorio_do_executavel_quando_gravavel() {
+    let prefs = ExplorerSettings::default();
+    assert_eq!(prefs.history_retention_days, 0);
+    assert!(prefs.history_dir.is_none());
+    let location = history_location(None, 0);
+    let exe = exe_path().unwrap();
+    let base = exe.parent().unwrap();
+    if dir_is_writable(base) {
+        assert_eq!(location.path.parent().unwrap(), base.join("Historico"));
+    }
+    assert_eq!(
+        location.path.file_name(),
+        location.legacy.unwrap().file_name()
+    );
 }

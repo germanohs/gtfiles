@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 2.0.11** on Linux with Wayland.
+This manual covers **GT Files 2.0.12** on Linux with Wayland.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -28,7 +28,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [2.0.11 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.11/GTFiles-2.0.11-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [2.0.12 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 On first launch, GT Files registers a menu entry in the System category. To update the menu without launching the app, run `bash assets/install-desktop-icon.sh` in the extracted directory. To install the launcher from the source tree, run `bash assets/install-desktop-icon.sh "/path/to/GTFiles"` in the project root. Use your main installation path to keep the menu pointing to it.
 
@@ -362,7 +362,9 @@ The explorer shortcuts only act when the Explorer page is on screen and no dialo
 In the settings file, `ToolbarCommands` lists the visible buttons. Omitting the key applies the defaults. An empty list hides every button. `ToolbarOrder` saves the order, including hidden buttons. Omitting it preserves the original order. `RecordHistory` controls recording of new operations. All three options are available in Settings.
 
 - **Preferences**: `GTFiles.conf`, in the same folder as the executable. In **Settings → Configuration file** you can choose the current folder or a folder you enter. If the executable's folder is not writable, `~/.config/gt-files/settings.json` is used. The `GT_CONFIG` environment variable points to another file.
-- **Operation history**. Each settings profile has a SQLite database under `$XDG_STATE_HOME/gt-files/history/` or `~/.local/state/gt-files/history/`. Settings shows the exact path. Records remain on this computer until you remove them. The directory is private and your account can read the data.
+- **Operation history**. In **Settings → Operation history**, select **Choose folder** or enter an absolute path. **Use default** restores the executable folder. Click **Apply**. This window switches to the new location and shows its full path. If the program folder is read-only, the default falls back to `$XDG_STATE_HOME/gt-files/history/` or `~/.local/state/gt-files/history/`.
+- Each profile has its own SQLite database in the private `Historico` subfolder. If the destination has no database for this profile, GT Files copies the current history, including previous versions’ history on first use of the default. Existing databases open without merging. The original stays in its previous location.
+- **Days to keep** accepts `0` (default) to keep everything or a positive integer. On apply, at startup and hourly, GT Files deletes active history entries older than the specified number of 24-hour days since completion. This continues while recording is paused. The files involved in operations and databases in other folders are unaffected.
 - **Log of unexpected errors**: `~/.local/state/gt-files/last-error.log`.
 - **Menu shortcut**: `~/.local/share/applications/br.gt.Files.desktop`.
 

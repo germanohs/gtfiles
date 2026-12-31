@@ -97,10 +97,12 @@ pub fn run() -> Result<(), String> {
     let settings = crate::app::settings_store::load_with_path();
     let state = crate::app::state::AppState::with_settings(settings);
     let mut app = GtApp::from_state(state);
-    if let Err(e) = app
-        .ctrl
-        .start_history(crate::app::settings_store::history_path())
-    {
+    let prefs = &app.ctrl.state.settings;
+    let location = crate::app::settings_store::history_location(
+        prefs.history_dir.as_deref(),
+        prefs.history_retention_days,
+    );
+    if let Err(e) = app.ctrl.start_history(location) {
         app.toast(
             tf!("Histórico indisponível. {e}", "History unavailable. {e}"),
             app::ToastKind::Error,

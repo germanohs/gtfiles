@@ -34,6 +34,14 @@ pub struct HistoryView {
 }
 
 impl HistoryView {
+    pub(in crate::gui) fn changed_database(&mut self) {
+        self.save_error = None;
+        self.list = None;
+        self.page = 0;
+        self.deleting = false;
+        self.back();
+    }
+
     fn invalidate(&mut self) {
         self.version = self.version.wrapping_add(1);
         self.pending = false;
@@ -87,7 +95,7 @@ impl HistoryView {
                     self.refresh = true;
                 }
             }
-            Reply::Erased => {
+            Reply::Expired | Reply::Erased => {
                 self.deleting = false;
                 self.list = None;
                 self.back();
@@ -176,12 +184,17 @@ impl GtApp {
     pub(in crate::gui) fn poll_history(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         let open = self.page == Shown::Operations && self.history_view.visible;
-        let view = &mut self.history_view;
         let Some(history) = &self.ctrl.history else {
             return false;
         };
         let mut notice = None;
-        for reply in history.replies() {
+        for reply in history.replies().collect::<Vec<_>>() {
+            if let Reply::Configured(result) = reply {
+                self.history_configured(result);
+                changed = true;
+                continue;
+            }
+            let view = &mut self.history_view;
             match &reply {
                 Reply::WriteFailed(err) if view.save_error.as_ref() != Some(err) => {
                     notice = Some(Notice::error(tf!(
@@ -203,6 +216,8 @@ impl GtApp {
         if let Some(notice) = notice {
             self.ui.notify(notice, tx);
         }
+        let view = &mut self.history_view;
+        let history = self.ctrl.history.as_ref().unwrap();
         if !open {
             view.was_open = false;
             view.form.open = None;

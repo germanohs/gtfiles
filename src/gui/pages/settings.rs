@@ -1,5 +1,6 @@
-//! Página Configurações: cada grupo é um card e tudo vale na hora.
+//! Página Configurações: preferências agrupadas em cartões.
 mod controls;
+mod history;
 mod performance;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,10 @@ pub struct SettingsState {
     kwin_result: Option<Result<bool, String>>,
     /// Pasta informada para o arquivo de configuração, em edição.
     config_dir: TextEdit,
+    pub(in crate::gui) history_dir: TextEdit,
+    history_days: TextEdit,
+    history_pending: bool,
+    history_error: Option<String>,
     config_name: String,
 }
 
@@ -47,6 +52,11 @@ impl GtApp {
         // Primeira visita: o que depende do disco é lido aqui, não ao desenhar.
         let saved = self.ctrl.state.settings.config_dir.clone();
         let view = &mut self.settings_view;
+        let prefs = &self.ctrl.state.settings;
+        view.history_dir
+            .replace_text(prefs.history_dir.clone().unwrap_or_default());
+        view.history_days
+            .replace_text(prefs.history_retention_days.to_string());
         view.kwin_rule = Some(desktop::kwin_rule_state());
         view.config_name = config_file_name();
         view.config_dir.replace_text(saved.unwrap_or_default());
@@ -167,24 +177,6 @@ impl GtApp {
             t!("Marque os botões que deseja no Explorador. Em janelas estreitas, os rótulos dão lugar aos ícones.",
                 "Choose the buttons to show in Explorer. Narrow windows show icons without labels.")
         })).children(groups)
-    }
-
-    fn history_card(&self, k: &Kit) -> El {
-        let location = self
-            .ctrl
-            .history
-            .as_ref()
-            .map(|h| h.path.display().to_string());
-        card(k, t!("Histórico de operações", "Operation history"), "")
-            .gap(12.0)
-            .child(toggle(k, "save-operation-history", t!("Gravar novas operações", "Record new operations"),
-                t!("Guarda caminhos, resultados e métricas neste computador até você limpar o histórico. Desativar mantém os registros anteriores.",
-                   "Keep paths, outcomes and metrics on this computer until you clear history. Turning this off keeps earlier records."),
-                self.ctrl.state.settings.record_history,
-                |s| s.set_pref(|p| p.record_history = !p.record_history)))
-            .children(location.map(|path| text(path).font(k.ty.small).color(k.c.text_muted).wrap_anywhere()))
-            .child(row().child(Button::new(t!("Consultar histórico", "View history"))
-                .on_press(|s: &mut GtApp| s.open_history()).build(k).key("settings-history")))
     }
 
     fn appearance(&self, k: &Kit, layer: &mut Vec<El>) -> El {

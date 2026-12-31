@@ -27,6 +27,7 @@ pub struct ClipboardFiles {
 /// Finalidade de um diálogo nativo (o resultado volta para a interface com ela).
 #[derive(Debug, Clone)]
 pub enum DialogPurpose {
+    HistoryFolder,
     CopyAsRootTo(Vec<PathBuf>),
     CopyTo(Vec<PathBuf>),
     MoveTo(Vec<PathBuf>),

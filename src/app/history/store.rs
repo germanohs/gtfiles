@@ -34,17 +34,22 @@ CREATE TABLE line (
 ) STRICT, WITHOUT ROWID;
 PRAGMA user_version=1;";
 
-fn prepare_file(path: &Path) -> Result<()> {
+fn private_dir(path: &Path) -> Result<&Path> {
     let dir = path.parent().ok_or("missing parent")?;
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let d = dir.symlink_metadata()?;
-    if !d.is_dir() || d.mode() & 0o077 != 0 {
+    if !d.is_dir() || d.mode() & 0o077 != 0 || d.uid() != crate::platform::fs_ops::effective_uid() {
         return Err(t!(
             "A pasta do histórico precisa ser privada (0700).",
             "The history directory must be private (0700)."
         )
         .into());
     }
+    Ok(dir)
+}
+
+fn prepare_file(path: &Path) -> Result<()> {
+    private_dir(path)?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -54,7 +59,11 @@ fn prepare_file(path: &Path) -> Result<()> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o077 != 0 || meta.uid() != d.uid() {
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != crate::platform::fs_ops::effective_uid()
+    {
         return Err(t!(
             "O histórico requer um arquivo privado (0600).",
             "History requires a private file (0600)."
@@ -65,6 +74,39 @@ fn prepare_file(path: &Path) -> Result<()> {
 }
 
 impl Store {
+    /// VACUUM INTO captura uma visão consistente, inclusive alterações no WAL.
+    /// Só publica o arquivo completo e nunca substitui um banco já existente.
+    pub(super) fn open_from(path: &Path, source: Option<&Path>) -> Result<Self> {
+        if !path.try_exists()?
+            && let Some(old) = source
+            && old != path
+            && old.try_exists()?
+        {
+            let previous = Self::open(old)?;
+            let tmp = tempfile::NamedTempFile::new_in(private_dir(path)?)?;
+            previous
+                .0
+                .execute("VACUUM INTO ?1", [tmp.path().to_str().ok_or("UTF-8")?])?;
+            tmp.as_file().sync_all()?;
+            if let Err(e) = tmp.persist_noclobber(path)
+                && e.error.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(e.error.into());
+            }
+        }
+        Self::open(path)
+    }
+
+    pub(super) fn expire(&self, days: u32, now: Timestamp) -> Result<usize> {
+        if days == 0 {
+            return Ok(0);
+        }
+        let cutoff = now.as_millisecond() - i64::from(days) * 86_400_000;
+        Ok(self
+            .0
+            .execute("DELETE FROM operation WHERE finished < ?1", [cutoff])?)
+    }
+
     pub(super) fn open(path: &Path) -> Result<Self> {
         prepare_file(path)?;
         let mut db = Connection::open_with_flags(

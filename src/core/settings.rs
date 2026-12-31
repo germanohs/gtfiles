@@ -67,6 +67,11 @@ pub struct ExplorerSettings {
     /// Guardar os resultados localmente, inclusive depois de fechar a janela.
     #[serde(default = "default_true")]
     pub record_history: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_dir: Option<String>,
+    /// Zero mantém os registros até a exclusão manual.
+    #[serde(default)]
+    pub history_retention_days: u32,
     /// Ausência usa os comandos padrão. Uma lista vazia é uma escolha explícita.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toolbar_commands: Option<Vec<String>>,
@@ -295,6 +300,8 @@ impl Default for ExplorerSettings {
             copy_workers: 8,
             continuous_write: false,
             record_history: true,
+            history_dir: None,
+            history_retention_days: 0,
             toolbar_commands: None,
             toolbar_order: Vec::new(),
             delete_scanners: 32,

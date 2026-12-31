@@ -1,6 +1,6 @@
 [package]
 name = "GTFiles"
-version = "2.0.11"
+version = "2.0.12"
 edition = "2024"
 license = "MIT"
 default-run = "GTFiles"
@@ -20,6 +20,7 @@ default = ["gui"]
 gui = ["dep:kit-rune", "dep:wl-clipboard-rs"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+tempfile = "3.27.0"
 rayon = "1.12.0"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "fallible_uint"] }
 crossbeam-channel = "0.5.17"
@@ -66,7 +67,6 @@ undocumented_unsafe_blocks = "warn"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 sha2 = "0.11.1"
-tempfile = "3.27.0"
 
 [profile.dev]
 debug = 0

@@ -435,3 +435,106 @@ fn compactar_e_extrair_registram_os_caminhos_sem_gravar_opcoes_privadas() {
     assert!(!String::from_utf8_lossy(&raw).contains(key));
     assert!(!String::from_utf8_lossy(&raw).contains("somente dados artificiais"));
 }
+
+#[test]
+fn prazo_preserva_limite_e_remove_detalhes_apenas_dos_vencidos() {
+    let root = tempdir().unwrap();
+    let mut store = Store::open(&db(root.path())).unwrap();
+    let now = Timestamp::now();
+    for age in [86_400_001, 86_400_000, 1000] {
+        let mut record = sample(Kind::Move);
+        record.finished = Timestamp::from_millisecond(now.as_millisecond() - age).unwrap();
+        store.insert(&record).unwrap();
+    }
+    assert_eq!(store.expire(0, now).unwrap(), 0);
+    assert_eq!(store.expire(1, now).unwrap(), 1);
+    assert_eq!(store.list(&Filter::default(), 0).unwrap().total, 2);
+    assert_eq!(store.details(1, 0, "").unwrap().total, 0);
+    assert!(store.details(2, 0, "").unwrap().total > 0);
+}
+
+#[test]
+fn migra_com_wal_e_respeita_banco_existente() {
+    let root = tempdir().unwrap();
+    let old = db(root.path());
+    let new = root.path().join("Historico/test.sqlite3");
+    let mut store = Store::open(&old).unwrap();
+    store.insert(&sample(Kind::Copy)).unwrap();
+    let mut copy = Store::open_from(&new, Some(&old)).unwrap();
+    assert_eq!(copy.list(&Filter::default(), 0).unwrap().total, 1);
+    assert!(copy.details(1, 0, "").unwrap().total > 0);
+    assert_eq!(new.metadata().unwrap().mode() & 0o777, 0o600);
+    drop(copy);
+    store.insert(&sample(Kind::Move)).unwrap();
+    let mut copy = Store::open_from(&new, Some(&old)).unwrap();
+    assert_eq!(copy.list(&Filter::default(), 0).unwrap().total, 1);
+    assert_eq!(store.list(&Filter::default(), 0).unwrap().total, 2);
+}
+
+#[test]
+fn abertura_com_prazo_limpa_antes_da_primeira_consulta() {
+    let root = tempdir().unwrap();
+    let file = db(root.path());
+    let mut op = sample(Kind::Move);
+    op.finished = Timestamp::from_millisecond(0).unwrap();
+    Store::open(&file).unwrap().insert(&op).unwrap();
+    let (send, recv) = std::sync::mpsc::channel();
+    let history = History::start(
+        Location {
+            path: file,
+            days: 7,
+            legacy: None,
+        },
+        move || {
+            let _ = send.send(());
+        },
+    )
+    .unwrap();
+    assert!(history.list(1, Filter::default(), 0));
+    loop {
+        recv.recv_timeout(Duration::from_secs(5)).unwrap();
+        for reply in history.replies() {
+            match reply {
+                Reply::List(1, result) => {
+                    assert_eq!(result.unwrap().total, 0);
+                    return;
+                }
+                Reply::Expired => (),
+                _ => panic!("resposta inesperada"),
+            }
+        }
+    }
+}
+
+#[test]
+fn troca_de_pasta_preserva_fila_e_recusa_exclusao_do_banco_anterior() {
+    let root = tempdir().unwrap();
+    let old = db(root.path());
+    let folder = root.path().join("nova pasta").to_str().unwrap().to_owned();
+    let new = crate::app::settings_store::history_location(Some(&folder), 0).path;
+    let history = History::start(old.clone(), || {}).unwrap();
+    let pending = history.ticket(Kind::Move);
+    history
+        .ticket(Kind::Copy)
+        .finish_simple(vec!["/original".into()], None, None, false);
+    assert!(history.configure(Some(folder), 0));
+    pending.finish_simple(vec!["/nova".into()], None, None, false);
+    assert!(history.erase(Erase::Through(2)));
+    drop(history);
+    assert_eq!(
+        Store::open(&old)
+            .unwrap()
+            .list(&Filter::default(), 0)
+            .unwrap()
+            .total,
+        1
+    );
+    assert_eq!(
+        Store::open(&new)
+            .unwrap()
+            .list(&Filter::default(), 0)
+            .unwrap()
+            .total,
+        2
+    );
+}

@@ -374,6 +374,10 @@ impl GtApp {
 
     pub fn apply_dialog(&mut self, purpose: DialogPurpose, path: PathBuf) {
         match purpose {
+            DialogPurpose::HistoryFolder => self
+                .settings_view
+                .history_dir
+                .replace_text(path.to_string_lossy().into_owned()),
             DialogPurpose::CopyAsRootTo(paths) => self.import_paths(paths, path, true),
             DialogPurpose::CopyTo(paths) => self.import_paths(paths, path, false),
             DialogPurpose::MoveTo(paths) => self.transfer(paths, path, Transfer::Move, false),

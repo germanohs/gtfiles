@@ -8,9 +8,26 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use store::Store;
 
+pub struct Location {
+    pub path: PathBuf,
+    pub days: u32,
+    pub legacy: Option<PathBuf>,
+}
+
+impl From<PathBuf> for Location {
+    fn from(path: PathBuf) -> Self {
+        Self {
+            path,
+            days: 0,
+            legacy: None,
+        }
+    }
+}
+
 pub(super) enum Write {
+    Configure(Option<String>, u32),
     Insert(Box<Record>),
-    Erase(Erase),
+    Erase(PathBuf, Erase),
     Stop,
 }
 enum Read {
@@ -20,6 +37,8 @@ enum Read {
 }
 
 pub enum Reply {
+    Configured(Result<(PathBuf, Option<String>, u32), String>),
+    Expired,
     Saved,
     Erased,
     WriteFailed(String),
@@ -36,6 +55,7 @@ pub struct History {
 }
 
 struct Worker {
+    active: Arc<Mutex<Location>>,
     path: PathBuf,
     db: Option<Store>,
     replies: Sender<Reply>,
@@ -44,11 +64,15 @@ struct Worker {
 
 impl Worker {
     fn run<T>(&mut self, f: impl FnOnce(&mut Store) -> store::Result<T>) -> Result<T, String> {
-        if self.db.is_none() {
-            // Somente a criação inicial das conexões precisa ser coordenada.
-            static OPEN: Mutex<()> = Mutex::new(());
-            let _guard = OPEN.lock().unwrap_or_else(|e| e.into_inner());
-            self.db = Some(Store::open(&self.path).map_err(|e| e.to_string())?);
+        {
+            let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            if self.db.is_none() || self.path != active.path {
+                self.db = Some(
+                    Store::open_from(&active.path, active.legacy.as_deref())
+                        .map_err(|e| e.to_string())?,
+                );
+                self.path.clone_from(&active.path);
+            }
         }
         f(self.db.as_mut().unwrap()).map_err(|e| e.to_string())
     }
@@ -59,11 +83,68 @@ impl Worker {
         }
     }
 
-    fn writer(mut self, rx: Receiver<Write>) {
-        for job in rx {
+    fn configure(&mut self, mut next: Location) -> store::Result<()> {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let source = if active.path.try_exists()? {
+            Some(active.path.as_path())
+        } else {
+            active.legacy.as_deref()
+        };
+        let db = Store::open_from(&next.path, source)?;
+        db.expire(next.days, Timestamp::now())?;
+        self.db = Some(db);
+        self.path.clone_from(&next.path);
+        next.legacy = None;
+        *active = next;
+        Ok(())
+    }
+
+    fn cleanup(&mut self, days: u32) {
+        if days == 0 {
+            return;
+        }
+        match self.run(|db| db.expire(days, Timestamp::now())) {
+            Ok(0) => (),
+            Ok(_) => self.report(Reply::Expired),
+            Err(e) => self.report(Reply::WriteFailed(e)),
+        }
+    }
+
+    fn writer(mut self, rx: Receiver<Write>, mut days: u32, ready: Sender<()>) {
+        self.cleanup(days);
+        let _ = ready.send(());
+        let interval = Duration::from_secs(3600);
+        let mut last = Instant::now();
+        loop {
+            if last.elapsed() >= interval {
+                self.cleanup(days);
+                last = Instant::now();
+            }
+            let job = match rx.recv_timeout(interval.saturating_sub(last.elapsed())) {
+                Ok(job) => job,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => break,
+            };
             let result = match job {
+                Write::Configure(folder, limit) => {
+                    let next =
+                        crate::app::settings_store::history_location(folder.as_deref(), limit);
+                    let result = self
+                        .configure(next)
+                        .map(|()| {
+                            days = limit;
+                            (self.path.clone(), folder, days)
+                        })
+                        .map_err(|e| e.to_string());
+                    Ok(Reply::Configured(result))
+                }
                 Write::Insert(op) => self.run(|db| db.insert(&op)).map(|_| Reply::Saved),
-                Write::Erase(what) => self.run(|db| db.erase(what)).map(|_| Reply::Erased),
+                Write::Erase(path, what) if path == self.path => {
+                    self.run(|db| db.erase(what)).map(|_| Reply::Erased)
+                }
+                Write::Erase(..) => {
+                    Err(t!("A pasta do histórico mudou.", "History folder changed.").into())
+                }
                 Write::Stop => break,
             };
             self.report(result.unwrap_or_else(Reply::WriteFailed));
@@ -89,14 +170,20 @@ impl Worker {
 
 impl History {
     pub fn start(
-        path: PathBuf,
+        location: impl Into<Location>,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
+        let location = location.into();
+        let path = location.path.clone();
+        let days = location.days;
+        let active = Arc::new(Mutex::new(location));
+        let (ready, initialized) = mpsc::channel();
         let (write, wr) = mpsc::channel();
         let (read, rd) = mpsc::channel();
         let (send, replies) = mpsc::channel();
         let notify = Arc::new(notify);
         let worker = || Worker {
+            active: active.clone(),
             path: path.clone(),
             db: None,
             replies: send.clone(),
@@ -107,10 +194,14 @@ impl History {
         let handles = vec![
             thread::Builder::new()
                 .name("gt-history-save".into())
-                .spawn(move || writer.writer(wr))?,
+                .spawn(move || writer.writer(wr, days, ready))?,
             thread::Builder::new()
                 .name("gt-history-read".into())
-                .spawn(move || reader.reader(rd))?,
+                .spawn(move || {
+                    if initialized.recv().is_ok() {
+                        reader.reader(rd)
+                    }
+                })?,
         ];
         Ok(Self {
             path,
@@ -139,8 +230,14 @@ impl History {
             .is_ok()
     }
 
+    pub fn configure(&self, folder: Option<String>, days: u32) -> bool {
+        self.write.send(Write::Configure(folder, days)).is_ok()
+    }
+
     pub fn erase(&self, what: Erase) -> bool {
-        self.write.send(Write::Erase(what)).is_ok()
+        self.write
+            .send(Write::Erase(self.path.clone(), what))
+            .is_ok()
     }
 
     pub fn replies(&self) -> impl Iterator<Item = Reply> + '_ {

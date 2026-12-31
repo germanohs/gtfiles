@@ -111,7 +111,10 @@ impl ExplorerController {
     }
 
     /// Somente a janela ou um cliente explícito opta pela persistência.
-    pub fn start_history(&mut self, path: std::path::PathBuf) -> std::io::Result<()> {
+    pub fn start_history(
+        &mut self,
+        path: impl Into<super::history::Location>,
+    ) -> std::io::Result<()> {
         let notifier = self.tx.notifier.clone();
         self.history = Some(History::start(path, move || {
             if let Ok(guard) = notifier.read()

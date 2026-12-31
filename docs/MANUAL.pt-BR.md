@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual descreve o **GT Files 2.0.11** no Linux com Wayland.
+Este manual descreve o **GT Files 2.0.12** no Linux com Wayland.
 
 ## Sumário
 
@@ -26,7 +26,7 @@ Este manual descreve o **GT Files 2.0.11** no Linux com Wayland.
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 2.0.11](https://github.com/germanohs/gtfiles/releases/download/v2.0.11/GTFiles-2.0.11-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.12](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Na primeira abertura, o GT Files registra o atalho na categoria Sistema. Para atualizar o menu sem abrir o programa, execute `bash assets/install-desktop-icon.sh` dentro da pasta extraída. Para instalar pelo código-fonte, execute `bash assets/install-desktop-icon.sh "/caminho/para/GTFiles"` na raiz do projeto. Use o caminho da instalação principal para manter o menu apontando para ela.
 
@@ -360,7 +360,9 @@ Os atalhos do explorador só agem quando a página Explorador está na tela e ne
 No arquivo de preferências, `ToolbarCommands` guarda a lista dos botões visíveis. A ausência dessa chave aplica o padrão e uma lista vazia oculta todos os botões. `ToolbarOrder` guarda a ordem, inclusive dos botões ocultos. A ausência dessa chave mantém a ordem original. `RecordHistory` controla a gravação de novas operações. Os três ajustes ficam disponíveis pela interface.
 
 - **Preferências**: `GTFiles.conf`, na mesma pasta do executável. Em **Configurações → Arquivo de configuração** dá para escolher a pasta corrente ou uma pasta informada. Se a pasta do executável não aceitar gravação, é usado `~/.config/gt-files/settings.json`. A variável de ambiente `GT_CONFIG` aponta para outro arquivo.
-- **Histórico de operações**. Cada perfil de configuração tem um banco SQLite em `$XDG_STATE_HOME/gt-files/history/` ou `~/.local/state/gt-files/history/`. O caminho completo aparece nas Configurações. Os registros ficam neste computador até você removê-los. A pasta é privada e os dados são legíveis pela sua conta.
+- **Histórico de operações**. Em **Configurações → Histórico de operações**, selecione **Escolher pasta** ou digite um caminho absoluto. **Usar padrão** volta à pasta do executável. Clique em **Aplicar**. A janela passa a usar o novo destino e mostra o caminho completo. Se a pasta do programa não permitir gravação, o padrão usa `$XDG_STATE_HOME/gt-files/history/` ou `~/.local/state/gt-files/history/`.
+- O GT Files guarda um banco SQLite por perfil na subpasta privada `Historico`. Se ainda não houver banco nesse destino, ele copia o histórico atual, inclusive o da versão anterior ao usar o padrão pela primeira vez. Um banco existente é aberto sem mesclar registros. A cópia anterior permanece no local de origem.
+- **Manter por quantos dias?** Use `0` (padrão) para manter tudo ou um número inteiro positivo. Ao aplicar, ao abrir o programa e a cada hora, o GT Files remove do banco ativo os registros concluídos há mais que o prazo em dias de 24 horas. Isso vale mesmo com a gravação pausada. Os arquivos das operações e os bancos em outras pastas ficam intactos.
 - **Registro de erros inesperados**: `~/.local/state/gt-files/last-error.log`.
 - **Atalho do menu**: `~/.local/share/applications/br.gt.Files.desktop`.
 

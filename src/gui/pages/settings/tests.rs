@@ -415,3 +415,38 @@ fn maquina_dev_mostra_o_perfil_ativo_e_preserva_os_demais_ajustes() {
                 .is_some_and(|text| text.contains("Maquina DEV"))
     }));
 }
+
+#[test]
+fn historico_valida_prazo_e_so_muda_apos_aplicar_com_sucesso() {
+    let dir = Folder::new("config-historico");
+    let mut rt = visit(&dir, 1200.0, true);
+    let base = dir.0.join("destino");
+    rt.update(|s, _| {
+        s.ctrl
+            .start_history(dir.0.join("old/history.sqlite3"))
+            .unwrap();
+        s.apply_dialog(desktop::DialogPurpose::HistoryFolder, base.clone());
+        s.settings_view.history_days.replace_text("-3");
+    });
+    rt.click("history-apply");
+    assert!(rt.state.settings_view.history_error.is_some());
+    assert_eq!(prefs(&rt).history_retention_days, 0);
+    assert!(prefs(&rt).history_dir.is_none());
+    rt.update(|s, _| s.settings_view.history_days.replace_text("30"));
+    rt.click("history-apply");
+    wait(&mut rt, "grava prazo", |rt| {
+        prefs(rt).history_retention_days == 30
+    });
+    assert_eq!(prefs(&rt).history_dir.as_deref(), base.to_str());
+    let file = rt.state.ctrl.history.as_ref().unwrap().path.clone();
+    assert!(file.starts_with(base.join("Historico")) && file.is_file());
+    rt.update(|s, _| s.apply_dialog(desktop::DialogPurpose::HistoryFolder, file.clone()));
+    rt.click("history-apply");
+    wait(&mut rt, "recusa destino inválido", |rt| {
+        rt.state.settings_view.history_error.is_some()
+    });
+    assert_eq!(prefs(&rt).history_dir.as_deref(), base.to_str());
+    assert_eq!(rt.state.ctrl.history.as_ref().unwrap().path, file);
+    rt.click("history-default");
+    assert!(rt.state.settings_view.history_dir.text.is_empty());
+}
