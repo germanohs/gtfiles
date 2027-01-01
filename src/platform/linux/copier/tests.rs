@@ -107,38 +107,52 @@ fn extent_files() -> (File, File) {
 }
 
 #[test]
-fn extent_resets_cursors_and_writes_only_the_requested_bytes() {
-    let (mut src, mut dst) = extent_files();
-    let start = 8195;
+fn extent_ignores_the_cursors_and_writes_only_the_requested_bytes() {
     let data: Vec<_> = (0..CHUNK_SIZE + 123).map(|i| (i % 251) as u8).collect();
-    let end = start + data.len() as u64;
-    src.write_all_at(&data, start).unwrap();
-    dst.write_all_at(b"<", start - 1).unwrap();
-    dst.write_all_at(b">", end).unwrap();
-    src.seek(SeekFrom::End(0)).unwrap();
-    dst.seek(SeekFrom::End(0)).unwrap();
-    let mut written = 0;
-    LinuxNativeCopier::new()
-        .copy_extent(
-            &mut src,
-            &mut dst,
-            start..end,
-            true,
-            None,
-            &CancelToken::new(),
-            &mut |n| {
-                written += n;
-                Ok(())
-            },
-        )
-        .unwrap();
-    assert_eq!(written, end - start);
-    assert_eq!(dst.metadata().unwrap().len(), end + 1);
-    let mut actual = vec![0; data.len() + 2];
-    dst.read_exact_at(&mut actual, start - 1).unwrap();
-    assert_eq!(actual[0], b'<');
-    assert_eq!(&actual[1..=data.len()], data);
-    assert_eq!(actual[data.len() + 1], b'>');
+    // Um trecho que começa em zero também: SEEK_HOLE deixa o cursor da origem mais adiante.
+    for start in [0, 8195] {
+        let end = start + data.len() as u64;
+        // `sendfile` e buffer comum, com a recusa de `copy_file_range` já conhecida ou não.
+        for (sendfile, known) in [(true, false), (true, true), (false, false), (false, true)] {
+            let (mut src, mut dst) = extent_files();
+            src.write_all_at(&data, start).unwrap();
+            if start > 0 {
+                dst.write_all_at(b"<", start - 1).unwrap();
+            }
+            dst.write_all_at(b">", end).unwrap();
+            src.seek(SeekFrom::Start(4096)).unwrap();
+            dst.seek(SeekFrom::End(0)).unwrap();
+            let mut copier = LinuxNativeCopier::new();
+            copier.local_disk_pair = Some(sendfile);
+            copier.cfr_exdev_src_dev = known.then_some(1);
+            let mut written = 0;
+            copier
+                .copy_extent(
+                    &mut src,
+                    &mut dst,
+                    start..end,
+                    sendfile,
+                    Some(1),
+                    &CancelToken::new(),
+                    &mut |n| {
+                        written += n;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            let case = format!("início {start}, sendfile {sendfile}, recusa conhecida {known}");
+            assert_eq!(written, end - start, "{case}");
+            assert_eq!(dst.metadata().unwrap().len(), end + 1, "{case}");
+            let mut actual = vec![0; data.len() + 1];
+            dst.read_exact_at(&mut actual, start).unwrap();
+            assert!(actual[..data.len()] == data, "{case}");
+            assert_eq!(actual[data.len()], b'>', "{case}");
+            if start > 0 {
+                dst.read_exact_at(&mut actual[..1], start - 1).unwrap();
+                assert_eq!(actual[0], b'<', "{case}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -186,34 +200,103 @@ fn fallback_buffer_grows_only_when_needed_and_remains_bounded() {
     assert_eq!(copier.fallback_buffer(u64::MAX).len(), FALLBACK_BUF_SIZE);
 }
 
+/// Cada método que o copiador pode escolher, imposto pelas mesmas dicas que a topologia fornece.
 #[test]
-fn sparse_copy_preserves_offsets_and_counts_holes_once() {
+fn sparse_copy_is_identical_with_every_transfer_method() {
+    const MIB: u64 = 1 << 20;
+    type Setup = fn(&mut LinuxNativeCopier);
+    let methods: [(&str, Setup); 5] = [
+        ("kernel", |_| {}),
+        ("buffer", |c| c.local_disk_pair = Some(false)),
+        ("sendfile", |c| c.local_disk_pair = Some(true)),
+        ("leitor adiantado", |c| {
+            c.local_disk_pair = Some(true);
+            c.parallel_ranges = true;
+        }),
+        ("faixas", |c| {
+            c.local_disk_pair = Some(true);
+            c.stripe_workers = 4;
+        }),
+    ];
+    /// Nome, trechos `(início, fim)` com dados e tamanho do arquivo.
+    type Layout = (&'static str, &'static [(u64, u64)], u64);
+    // O primeiro é o começo de um qcow2 real.
+    let layouts: [Layout; 7] = [
+        (
+            "cabeçalho",
+            &[
+                (0, 200_704),
+                (262_144, 348_160),
+                (393_216, 458_752),
+                (503_808, MIB),
+            ],
+            2 * MIB + 19,
+        ),
+        (
+            "páginas",
+            &[(0, 4096), (8192, 12_288), (20_480, 24_576)],
+            96 << 10,
+        ),
+        ("buraco no fim", &[(0, 700_416)], MIB),
+        ("buraco no meio", &[(0, 700_416), (900_000, MIB)], MIB),
+        (
+            "começa com buraco",
+            &[(8192, 8195), (MIB, MIB + 3)],
+            MIB + 3,
+        ),
+        ("só buraco", &[], MIB),
+        (
+            "trechos longos",
+            &[(0, 70 * MIB), (72 * MIB, 73 * MIB), (74 * MIB, 110 * MIB)],
+            111 * MIB,
+        ),
+    ];
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("esparso");
     let output = dir.path().join("copia");
-    let len = 3 * 1024 * 1024 + 19;
-    let src = File::create(&input).unwrap();
-    src.set_len(len).unwrap();
-    src.write_all_at(b"abc", 8192).unwrap();
-    src.write_all_at(b"fim", len - 8192).unwrap();
-    drop(src);
-    let mut written = 0;
-    LinuxNativeCopier::new()
-        .copy_sparse(
-            &mut File::open(&input).unwrap(),
-            &mut File::create(&output).unwrap(),
-            len,
-            true,
-            None,
-            &CancelToken::new(),
-            &mut |n| {
-                written += n;
-                Ok(())
-            },
-        )
-        .unwrap();
-    assert_eq!(written, len);
-    assert_eq!(fs::read(input).unwrap(), fs::read(output).unwrap());
+    let mut failures = Vec::new();
+    for (layout, ranges, len) in layouts {
+        let src = File::create(&input).unwrap();
+        src.set_len(len).unwrap();
+        for &(start, end) in ranges {
+            let data: Vec<_> = (start..end).map(|i| (i % 251) as u8 + 1).collect();
+            src.write_all_at(&data, start).unwrap();
+        }
+        let meta = FileSnapshot::from_metadata(&src.metadata().unwrap());
+        let sparse = src.metadata().unwrap().blocks() * 512 < len;
+        for (method, setup) in methods {
+            let mut copier = LinuxNativeCopier::new();
+            copier.no_reflink_src_dev = Some(meta.dev);
+            if method != "kernel" {
+                copier.cfr_exdev_src_dev = Some(meta.dev);
+            }
+            setup(&mut copier);
+            let mut written = 0;
+            let result = copier.fill(
+                &mut File::open(&input).unwrap(),
+                &meta,
+                &mut File::create(&output).unwrap(),
+                &CancelToken::new(),
+                &mut |n| {
+                    written += n;
+                    Ok(())
+                },
+                None,
+            );
+            let blocks = fs::metadata(&output).unwrap().blocks();
+            let problem = match result {
+                Err(err) => err.to_string(),
+                Ok(()) if fs::read(&input).unwrap() != fs::read(&output).unwrap() => {
+                    "terminou bem com conteúdo diferente".into()
+                }
+                Ok(()) if written != len => format!("contou {written} de {len} bytes"),
+                Ok(()) if sparse && blocks * 512 >= len => "perdeu os buracos".into(),
+                Ok(()) => continue,
+            };
+            failures.push(format!("{layout}, {method}: {problem}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]

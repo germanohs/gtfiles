@@ -269,6 +269,18 @@ fn link_in_the_destination_path_is_refused() {
     assert!(!outside.join("shared.txt").exists());
 }
 
+/// O `/proc` informa zero bytes e mesmo assim entrega dados, como alguns servidores montados.
+#[test]
+fn a_file_with_more_data_than_its_reported_size_is_never_a_successful_copy() {
+    let source = PathBuf::from("/proc/version");
+    assert_eq!(fs::metadata(&source).unwrap().len(), 0);
+    assert!(!fs::read(&source).unwrap().is_empty());
+    let tmp = TempDir::new().unwrap();
+    let result = copy(&[source], tmp.path(), CopyConflictMode::Rename);
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
 /// Pasta só do dono (0700) continua só do dono na cópia.
 #[test]
 fn copied_private_folder_keeps_owner_only_mode() {

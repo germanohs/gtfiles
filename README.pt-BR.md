@@ -91,7 +91,7 @@ No Linux com glibc, o Rune pode devolver ao sistema páginas livres das bibliote
 - **Receber arquivos** arrastados de outro programa.
 - **Nomes repetidos.** Antes de começar, o programa pergunta: substituir, manter os dois ou cancelar.
 - **Cópia em paralelo.** Primeiro o inventário completo da origem, depois a execução com vários arquivos ao mesmo tempo. Um arquivo só aparece no destino quando está completo.
-- **Metadados.** O programa preserva datas, permissões, atributos estendidos de usuário e arquivos esparsos nos sistemas de arquivos compatíveis.
+- **Metadados.** O programa preserva datas, permissões, atributos estendidos de usuário e arquivos esparsos nos sistemas de arquivos compatíveis. Links simbólicos são copiados como links, sem serem seguidos.
 - **Clonagem de blocos** pode acelerar as cópias em volumes compatíveis com Btrfs, XFS e bcachefs no Linux.
 - **Gravação contínua no Linux** é opcional. Em [Configurações → Desempenho](docs/MANUAL.pt-BR.md#9-operações-e-desempenho), você pode antecipar a gravação e esperar pela sincronização dos dados em arquivos locais a partir de 32 MiB.
 - **Mover entre discos:** a origem só é apagada depois que tudo foi copiado sem erro.

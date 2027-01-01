@@ -26,9 +26,11 @@ impl OperationPlan {
         cancel: &CancelToken,
     ) -> bool {
         use std::os::unix::fs::MetadataExt;
-        let check = |path: &Path| {
+        let check = |path: &Path, link: bool| {
             let result = fs::symlink_metadata(path).and_then(|meta| {
-                reject_symlink(&meta)?;
+                if !link {
+                    reject_symlink(&meta)?;
+                }
                 let changed = jiff::Timestamp::new(meta.ctime(), meta.ctime_nsec() as i32)
                     .map_err(io::Error::other)?;
                 if changed > completed {
@@ -53,7 +55,7 @@ impl OperationPlan {
             cancel,
             "gt-undo-dir",
             || (),
-            |_, d| check(&d.source),
+            |_, d| check(&d.source, false),
         );
         for_each_batched(
             &self.files,
@@ -62,7 +64,7 @@ impl OperationPlan {
             cancel,
             "gt-undo-file",
             || (),
-            |_, f| check(&f.source),
+            |_, f| check(&f.source, f.snapshot.is_link()),
         );
         !cancel.is_cancelled() && log.metrics.snapshot().errors == 0
     }

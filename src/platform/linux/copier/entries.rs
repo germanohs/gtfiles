@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::core::file_snapshot::FileSnapshot;
 use crate::platform::unix_copier::{
-    check_file_at, entry_name, path_to_cstring, remove_file_at_checked,
+    check_file_at, entry_name, path_to_cstring, remove_file_at_checked, unlink_at,
 };
 
 /// Em kernels antigos sem `linkat(AT_EMPTY_PATH)` para usuário comum, pula direto para `/proc/self/fd`.
@@ -272,11 +272,84 @@ pub(crate) fn replace_tmpfile(
     result
 }
 
-/// Para sistemas sem O_TMPFILE. Cria com O_EXCL, grava e valida sem fechar
-/// o descritor. Nenhum caminho temporário é seguido ao ajustar permissões.
+/// Cria com O_EXCL, sem seguir links.
+pub(crate) fn create_file(dir: &File, name: &OsStr) -> io::Result<File> {
+    let name = entry_name(name)?;
+    // SAFETY: a pasta está aberta e o nome é uma string C com um só componente.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: o descritor acabou de ser aberto e pertence ao File.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Cria um link com o mesmo `text` e as datas de `source`. O descritor é do próprio link.
+pub(crate) fn create_link(
+    dir: &File,
+    name: &OsStr,
+    text: &Path,
+    source: &FileSnapshot,
+) -> io::Result<File> {
+    let text = path_to_cstring(text)?;
+    let c_name = entry_name(name)?;
+    // SAFETY: a pasta está aberta e os dois textos terminam em NUL.
+    if unsafe { libc::symlinkat(text.as_ptr(), dir.as_raw_fd(), c_name.as_ptr()) } != 0 {
+        let err = io::Error::last_os_error();
+        // FAT e exFAT respondem EPERM.
+        return Err(match err.raw_os_error() {
+            Some(libc::EPERM | libc::EOPNOTSUPP | libc::ENOSYS) => io::Error::new(
+                io::ErrorKind::Unsupported,
+                t!(
+                    "O destino não aceita links simbólicos.",
+                    "The destination does not support symbolic links."
+                ),
+            ),
+            _ => err,
+        });
+    }
+    let time = |tv_sec, tv_nsec| libc::timespec { tv_sec, tv_nsec };
+    let times = [
+        time(source.atime_sec, source.atime_nsec),
+        time(source.mtime_sec, source.mtime_nsec),
+    ];
+    // Há destinos que não guardam a data de um link. O conteúdo dele é o texto, que já está lá.
+    // SAFETY: a pasta está aberta, o nome termina em NUL e `times` tem os dois registros lidos.
+    let fd = unsafe {
+        libc::utimensat(
+            dir.as_raw_fd(),
+            c_name.as_ptr(),
+            times.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        );
+        libc::openat(
+            dir.as_raw_fd(),
+            c_name.as_ptr(),
+            libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let err = io::Error::last_os_error();
+        let _ = unlink_at(dir, name);
+        return Err(err);
+    }
+    // SAFETY: o descritor acabou de ser aberto e pertence ao File.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Para links e sistemas sem O_TMPFILE. `create` ocupa um nome temporário, e o item é gravado e
+/// validado sem fechar o descritor. Nenhum caminho temporário é seguido ao ajustar permissões.
 pub(crate) fn with_named_temp(
     target: &Path,
     replace: bool,
+    create: impl FnOnce(&File, &OsStr) -> io::Result<File>,
     write: impl FnOnce(&mut File, &Path) -> io::Result<()>,
     verify: impl FnOnce(&File, &OsStr) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -285,21 +358,7 @@ pub(crate) fn with_named_temp(
     let dir = open_parent(parent)?;
     let temp = format!(".gt-{}.tmp", uuid::Uuid::new_v4().simple());
     let temp = OsStr::new(&temp);
-    let from = entry_name(temp)?;
-    // SAFETY: a pasta está aberta e o nome é uma string C com um só componente.
-    let fd = unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            from.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            0o600,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: o descritor acabou de ser aberto e pertence a file.
-    let mut file = unsafe { File::from_raw_fd(fd) };
+    let mut file = create(&dir, temp)?;
     let result = (|| {
         write(&mut file, &parent.join(temp))?;
         check_parent(&dir, parent)?;

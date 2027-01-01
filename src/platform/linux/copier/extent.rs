@@ -180,10 +180,6 @@ impl LinuxNativeCopier {
             {
                 return Ok(());
             }
-            if pos > 0 {
-                src.seek(SeekFrom::Start(pos))?;
-                dst.seek(SeekFrom::Start(pos))?;
-            }
             if across_local_fs {
                 let dst_btrfs = self
                     .dst_is_btrfs
@@ -200,7 +196,7 @@ impl LinuxNativeCopier {
                 return crate::platform::files::copy_buffered(
                     src,
                     dst,
-                    remaining,
+                    pos..range.end,
                     self.fallback_buffer(remaining),
                     cancel,
                     &mut |delta| writeback.record(delta, false, cancel, on_written),
@@ -215,9 +211,11 @@ impl LinuxNativeCopier {
             let remaining = range.end - pos;
             let len = remaining.min(CHUNK_SIZE as u64) as usize;
             let n = if use_sendfile {
-                // SAFETY: os descritores estão abertos. Os dois cursores foram posicionados ao trocar
-                // de método.
-                unsafe { libc::sendfile(dst_fd, src.as_raw_fd(), std::ptr::null_mut(), len) }
+                // `sendfile` só grava no cursor do destino. O da origem não serve: SEEK_HOLE o move.
+                dst.seek(SeekFrom::Start(pos))?;
+                let mut from = pos as libc::off_t;
+                // SAFETY: os descritores estão abertos e `from` vive até o fim da chamada.
+                unsafe { libc::sendfile(dst_fd, src.as_raw_fd(), &mut from, len) }
             } else {
                 let mut from = pos as libc::loff_t;
                 let mut to = from;
@@ -292,13 +290,8 @@ impl LinuxNativeCopier {
             {
                 return Ok(());
             }
-            // Tanto sendfile quanto o caminho por buffer devem retomar no
-            // primeiro byte pendente, inclusive após uma transferência parcial.
-            // Em `pos == 0` nos descritores recém-abertos, evita 2 `lseek` por arquivo pequeno.
-            if pos > 0 || range.start > 0 {
-                src.seek(SeekFrom::Start(pos))?;
-                dst.seek(SeekFrom::Start(pos))?;
-            }
+            // Tanto sendfile quanto o caminho por buffer retomam no primeiro
+            // byte pendente, inclusive após uma transferência parcial.
             if across_local_fs {
                 let dst_btrfs = self
                     .dst_is_btrfs
@@ -316,7 +309,7 @@ impl LinuxNativeCopier {
             return crate::platform::files::copy_buffered(
                 src,
                 dst,
-                remaining,
+                pos..range.end,
                 self.fallback_buffer(remaining),
                 cancel,
                 &mut |delta| writeback.record(delta, false, cancel, on_written),

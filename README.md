@@ -91,7 +91,7 @@ On Linux with glibc, Rune can return unused pages from C libraries to the system
 - **Receive files** dragged from another program.
 - **Name conflicts.** Before starting, the app asks: replace, keep both or cancel.
 - **Parallel copy.** First a full inventory of the source, then the copy with several files at once. A file only appears at the destination when it is complete.
-- **Metadata.** The app preserves timestamps, permissions, user extended attributes and sparse files on supported file systems.
+- **Metadata.** The app preserves timestamps, permissions, user extended attributes and sparse files on supported file systems. Symbolic links are copied as links, without following them.
 - **Block cloning** can speed up copies on supported Btrfs, XFS and bcachefs volumes on Linux.
 - **Continuous writing on Linux** is optional. In [Settings → Performance](docs/MANUAL.md#9-operations-and-performance), you can start disk writes early and wait for data to sync for local files of 32 MiB or more.
 - **Move between drives:** the source is only deleted after everything was copied without error.

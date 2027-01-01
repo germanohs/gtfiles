@@ -16,8 +16,8 @@ use crate::core::parallel::for_each_batched;
 use crate::core::paths::normalize_lexical;
 use crate::platform::DirCache;
 use crate::platform::copier::{
-    NativeCopier, cancelled_error, check_parent, make_dir_at, open_dir_no_symlinks,
-    publish_tmpfile, replace_tmpfile, with_named_temp,
+    NativeCopier, cancelled_error, check_parent, create_file, create_link, make_dir_at,
+    open_dir_no_symlinks, publish_tmpfile, replace_tmpfile, with_named_temp,
 };
 use crate::platform::linux::copy_affinity;
 use crate::platform::linux::storage_topology::CopyTopology;
@@ -567,6 +567,11 @@ where
     if cancel.is_cancelled() {
         return Err(cancelled_error());
     }
+    if file.snapshot.is_link() {
+        // Um link ou um arquivo no caminho até a pasta tem uma mensagem própria.
+        return copy_link(file, target, cancel, on_written)
+            .map_err(|err| validate_destination_path(parent, true).err().unwrap_or(err));
+    }
     if copy_planned_file_unnamed(file, target, parent, copier, cancel, on_written)? {
         return Ok(());
     }
@@ -577,6 +582,7 @@ where
     with_named_temp(
         target,
         replace,
+        create_file,
         |dst, temp| {
             copier.fill(
                 &mut src_file,
@@ -588,6 +594,33 @@ where
             )?;
             file.finish_read(src_file, cancel)
         },
+        |dir, name| {
+            if cancel.is_cancelled() {
+                return Err(cancelled_error());
+            }
+            file.validate_replacement_at(dir, name)
+        },
+    )
+}
+
+/// Como no `cp -a`, recria o próprio link com o mesmo texto, sem olhar para onde ele aponta.
+fn copy_link<F>(
+    file: &PlannedFile,
+    target: &Path,
+    cancel: &CancelToken,
+    on_written: &mut F,
+) -> io::Result<()>
+where
+    F: FnMut(u64) -> Result<(), io::Error>,
+{
+    let text = fs::read_link(&file.source)?;
+    // O texto de um link nunca muda. Se ainda é o do inventário, foi dele a leitura.
+    file.validate_source()?;
+    with_named_temp(
+        target,
+        file.existing_target.is_some(),
+        |dir, temp| create_link(dir, temp, &text, &file.snapshot),
+        |_, _| on_written(file.snapshot.len),
         |dir, name| {
             if cancel.is_cancelled() {
                 return Err(cancelled_error());

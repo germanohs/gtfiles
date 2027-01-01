@@ -12,7 +12,9 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 
-pub(crate) use self::entries::{check_parent, replace_tmpfile, with_named_temp};
+pub(crate) use self::entries::{
+    check_parent, create_file, create_link, replace_tmpfile, with_named_temp,
+};
 pub use self::entries::{
     open_dir_beneath, open_dir_no_symlinks, publish_tmpfile, rename_noreplace,
 };

@@ -193,7 +193,8 @@ fn remove_at(dir: &File, name: &OsStr, flags: libc::c_int) -> io::Result<()> {
 
 /// Removes the file `name` inside `dir` if it still is the one of the scan (`expected`): same
 /// inode, size and date (a file swapped for another with the same size and date is preserved
-/// too). Never a link; write permission on `dir` is enforced by the kernel.
+/// too). A link only when the scan saw that link; write permission on `dir` is enforced by the
+/// kernel.
 pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot) -> io::Result<()> {
     check_file_at(dir, name, expected)?;
     unlink_at(dir, name)
@@ -201,7 +202,7 @@ pub fn remove_file_at_checked(dir: &File, name: &OsStr, expected: &FileSnapshot)
 
 pub(crate) fn check_file_at(dir: &File, name: &OsStr, expected: &FileSnapshot) -> io::Result<()> {
     let current = snapshot_at(dir, name)?;
-    if current.mode & libc::S_IFMT == libc::S_IFLNK {
+    if current.is_link() && !expected.is_link() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             t!(

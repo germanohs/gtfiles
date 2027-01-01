@@ -204,8 +204,8 @@ fn coupled_worker_loop<'a>(
             processed += 1;
 
             // Substituições aproveitam a mesma fila e leitura antecipada. A transferência
-            // normal mantém o tratamento de esparsos e revalida o destino antes da troca.
-            if file.existing_target.is_some() {
+            // normal mantém o tratamento de esparsos e links e revalida o destino antes da troca.
+            if file.existing_target.is_some() || file.snapshot.is_link() {
                 let is_selected = selected_range.contains(&std::ptr::from_ref(file));
                 super::copy::copy_and_count(file, is_selected, copier, log, cancel);
                 continue;

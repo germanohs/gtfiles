@@ -286,6 +286,8 @@ impl FileOperationService {
     ) -> (OperationResult, Option<OperationPlan>) {
         let duplicate = matches!(operation, Operation::Duplicate);
         let keep_source = duplicate || matches!(operation, Operation::Copy(_));
+        // Só a exclusão comum deixa os links no lugar.
+        let links = !matches!(operation, Operation::Delete);
         let undo_since = match operation {
             Operation::UndoCopy(time) => Some(time),
             _ => None,
@@ -314,6 +316,7 @@ impl FileOperationService {
             plan = OperationPlan::scan(
                 paths,
                 target,
+                links,
                 job.budget(profile.scanners),
                 conflict_mode,
                 names,

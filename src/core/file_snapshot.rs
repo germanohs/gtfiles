@@ -50,6 +50,11 @@ impl FileSnapshot {
             && self.mtime_nsec == other.mtime_nsec
     }
 
+    /// O próprio link simbólico, não o item para onde ele aponta.
+    pub(crate) fn is_link(&self) -> bool {
+        self.mode & libc::S_IFMT == libc::S_IFLNK
+    }
+
     /// Um bloco de 4 KiB pode estar ausente. Arquivos menores costumam estar
     /// embutidos no inode no Btrfs e não precisam da leitura por extensões.
     pub(crate) fn may_be_sparse(&self, blocks: u64) -> bool {

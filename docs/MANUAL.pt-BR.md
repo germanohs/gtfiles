@@ -131,7 +131,7 @@ A área de transferência é a do sistema: o que for copiado no Dolphin, no Naut
 - **Copiar com outro nome** (ou **Manter os dois**, ao mover) grava o item com um sufixo no nome.
 - **Cancelar** não faz nada.
 
-**Como a cópia é feita.** Toda cópia tem duas etapas: primeiro o inventário completo da origem, depois a execução em paralelo. Em discos Btrfs, XFS e bcachefs o programa usa clonagem de blocos (reflink), que copia sem duplicar os dados. São preservados datas, permissões, atributos estendidos de usuário e arquivos esparsos. Um arquivo só aparece no destino quando está completo.
+**Como a cópia é feita.** Toda cópia tem duas etapas: primeiro o inventário completo da origem, depois a execução em paralelo. Em discos Btrfs, XFS e bcachefs o programa usa clonagem de blocos (reflink), que copia sem duplicar os dados. São preservados datas, permissões, atributos estendidos de usuário e arquivos esparsos. Links simbólicos são recriados como links, com o mesmo destino, sem copiar o item para onde apontam. Um arquivo só aparece no destino quando está completo.
 
 **Ao mover entre discos**, a origem só é apagada depois que tudo foi copiado sem erro.
 

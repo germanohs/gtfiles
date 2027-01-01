@@ -20,8 +20,8 @@ use super::{OperationLog, PlannedFile};
 use crate::core::operation_progress::CancelToken;
 use crate::core::paths::normalize_lexical;
 use crate::platform::copier::{
-    NativeCopier, cancelled_error, check_parent, open_dir_no_symlinks, open_source_dir,
-    publish_tmpfile, read_user_xattrs, with_named_temp,
+    NativeCopier, cancelled_error, check_parent, create_file, open_dir_no_symlinks,
+    open_source_dir, publish_tmpfile, read_user_xattrs, with_named_temp,
 };
 use crate::platform::linux::copy_affinity;
 use crate::platform::linux::storage_topology::CopyTopology;
@@ -40,7 +40,7 @@ pub(super) type XattrList = Vec<(CString, Vec<u8>)>;
 
 struct ReadyItem<'a> {
     file: &'a PlannedFile,
-    // None exige a transferência normal, que preserva esparsos e substituições.
+    // None exige a transferência normal, que preserva esparsos, substituições e links.
     loaded: Option<LoadedSmallFile>,
 }
 
@@ -275,7 +275,7 @@ fn read_small_file(
     xattr_unsupported: &mut bool,
     cancel: &CancelToken,
 ) -> io::Result<Option<LoadedSmallFile>> {
-    if file.existing_target.is_some() {
+    if file.existing_target.is_some() || file.snapshot.is_link() {
         return Ok(None);
     }
     let (src_file, blocks) = file.open_source_at_with_blocks(src_dir)?;
@@ -473,6 +473,7 @@ pub(super) fn write_preloaded_file(
     with_named_temp(
         target,
         false,
+        create_file,
         |dst, _| {
             NativeCopier::fill_preloaded(dst, data, xattrs, &file.snapshot, cancel)?;
             if !data.is_empty() {
@@ -630,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn both_small_queues_keep_sparse_files_sparse_and_count_logical_bytes_once() {
+    fn both_small_queues_keep_sparse_files_and_links_and_count_logical_bytes_once() {
         use std::os::unix::fs::MetadataExt;
 
         let root = tempfile::tempdir().unwrap();
@@ -643,15 +644,21 @@ mod tests {
         if meta.blocks() * 512 >= len {
             return;
         }
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink("sparse", &link).unwrap();
+        let link_meta = fs::symlink_metadata(&link).unwrap();
         for coupled in [true, false] {
             let dst = root.path().join(format!("copy-{coupled}"));
-            let files = [PlannedFile {
-                source: src.clone(),
-                target: Some(dst.clone()),
-                snapshot: FileSnapshot::from_metadata(&meta),
-                conflict_mode: CopyConflictMode::Rename,
-                existing_target: None,
-            }];
+            let dst_link = root.path().join(format!("link-{coupled}"));
+            let files = [(&src, &dst, &meta), (&link, &dst_link, &link_meta)].map(
+                |(source, target, meta)| PlannedFile {
+                    source: source.clone(),
+                    target: Some(target.clone()),
+                    snapshot: FileSnapshot::from_metadata(meta),
+                    conflict_mode: CopyConflictMode::Rename,
+                    existing_target: None,
+                },
+            );
             let chunks = build_small_chunks(files.iter().collect(), 4, SLAB_CAPACITY);
             let cfg = SmallPipelineConfig {
                 chunks: &chunks,
@@ -671,8 +678,10 @@ mod tests {
             }
             let result = log.finish(&cancel);
             assert!(result.errors.is_empty(), "{:?}", result.errors);
-            assert_eq!((result.bytes, result.processed), (len, 1));
+            let bytes = len + "sparse".len() as u64;
+            assert_eq!((result.bytes, result.processed), (bytes, 2));
             assert_eq!(fs::read(&dst).unwrap(), fs::read(&src).unwrap());
+            assert_eq!(fs::read_link(&dst_link).unwrap(), Path::new("sparse"));
             fs::File::open(&dst).unwrap().sync_all().unwrap();
             assert!(
                 fs::metadata(&dst).unwrap().blocks() * 512 < len,

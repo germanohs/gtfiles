@@ -1,6 +1,8 @@
 //! Regras de cópia e renomeação compartilhadas pelos sistemas de arquivos.
 use std::fs::{self, File};
 use std::io;
+use std::ops::Range;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -125,28 +127,29 @@ pub(super) fn truncated_error() -> io::Error {
 
 /// Caminho comum de cópia com o buffer reutilizado pelo leitor. O intervalo
 /// pode acabar antes do fim do arquivo, por exemplo, numa região esparsa.
+/// As posições são explícitas: a busca por buracos move o cursor da origem.
 pub(super) fn copy_buffered(
-    src: &mut File,
-    dst: &mut File,
-    mut remaining: u64,
+    src: &File,
+    dst: &File,
+    Range { start, end }: Range<u64>,
     buffer: &mut [u8],
     cancel: &CancelToken,
     on_written: &mut impl FnMut(u64) -> io::Result<()>,
 ) -> io::Result<()> {
-    use std::io::{Read, Write};
-    while remaining > 0 {
+    let mut pos = start;
+    while pos < end {
         if cancel.is_cancelled() {
             return Err(cancelled_error());
         }
-        let want = remaining.min(buffer.len() as u64) as usize;
-        let n = match src.read(&mut buffer[..want]) {
+        let want = (end - pos).min(buffer.len() as u64) as usize;
+        let n = match src.read_at(&mut buffer[..want], pos) {
             Ok(0) => return Err(truncated_error()),
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         };
-        dst.write_all(&buffer[..n])?;
-        remaining -= n as u64;
+        dst.write_all_at(&buffer[..n], pos)?;
+        pos += n as u64;
         on_written(n as u64)?;
     }
     Ok(())
@@ -334,9 +337,9 @@ mod tests {
         let run = |len, cancel| {
             let mut written = 0;
             let res = copy_buffered(
-                &mut File::open(&src).unwrap(),
-                &mut File::create(&dst).unwrap(),
-                len,
+                &File::open(&src).unwrap(),
+                &File::create(&dst).unwrap(),
+                0..len,
                 &mut [0; 4],
                 &token,
                 &mut |n| {

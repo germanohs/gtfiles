@@ -133,7 +133,7 @@ The clipboard is the system's: what is copied in Dolphin, Nautilus or Thunar can
 - **Copy with another name**, or **Keep both** when moving, writes the item with a suffix in its name.
 - **Cancel** does nothing.
 
-**How the copy is done.** Every copy has two stages: first the full inventory of the source, then the parallel execution. On Btrfs, XFS and bcachefs disks the program uses block cloning (reflink), which copies without duplicating the data. Dates, permissions, user extended attributes and sparse files are preserved. A file only appears at the destination when it is complete.
+**How the copy is done.** Every copy has two stages: first the full inventory of the source, then the parallel execution. On Btrfs, XFS and bcachefs disks the program uses block cloning (reflink), which copies without duplicating the data. Dates, permissions, user extended attributes and sparse files are preserved. Symbolic links are recreated as links with the same target, and the items they point to are not copied. A file only appears at the destination when it is complete.
 
 **When moving between disks**, the source is only deleted after everything has been copied without errors.
 

@@ -16,7 +16,7 @@ use crate::core::parallel::{available_threads, walk_jobs};
 use crate::core::paths::{RootSet, indexed_roots, unique_path};
 use crate::platform::fs_ops::{
     check_exact_path, file_mode, file_snapshot_from_metadata, file_snapshot_with_id,
-    local_disk_path, same_path, scan_dir,
+    is_link_or_reparse, local_disk_path, same_path, scan_dir,
 };
 use crate::platform::paths::name_key;
 
@@ -67,6 +67,8 @@ struct ScanJob {
 struct Inventory<'a> {
     protected: RootSet,
     conflict_mode: CopyConflictMode,
+    /// Os próprios links entram no plano. A exclusão comum os preserva e avisa.
+    links: bool,
     log: &'a mut OperationLog,
     cancel: &'a CancelToken,
 }
@@ -87,9 +89,11 @@ impl OperationPlan {
         levels
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn scan(
         paths: &[PathBuf],
         destination: Option<Destination<'_>>,
+        links: bool,
         scanners: usize,
         conflict_mode: CopyConflictMode,
         names: TransferNames,
@@ -109,6 +113,7 @@ impl OperationPlan {
         let inventory = Inventory {
             protected,
             conflict_mode,
+            links,
             log,
             cancel,
         };
@@ -221,7 +226,7 @@ impl Inventory<'_> {
                 Ok((meta, target)) if meta.is_dir() => {
                     self.add_directory(source.clone(), target, parent, &mut |job| jobs.push(job));
                 }
-                Ok((meta, target)) if meta.is_file() => {
+                Ok((meta, target)) if meta.is_file() || is_link_or_reparse(&meta) => {
                     self.add_file(
                         source.clone(),
                         target,
@@ -244,7 +249,9 @@ impl Inventory<'_> {
         names: &mut TransferNames,
     ) -> io::Result<(fs::Metadata, Option<PathBuf>)> {
         let meta = source_metadata(source)?;
-        reject_symlink(&meta)?;
+        if !self.links {
+            reject_symlink(&meta)?;
+        }
         let Some(dest) = destination else {
             return Ok((meta, None));
         };
@@ -267,7 +274,7 @@ impl Inventory<'_> {
         } else {
             unique_path(&candidate, meta.is_dir(), &mut names.reserved)
         };
-        if meta.is_file() && same_path(source, &target) {
+        if !meta.is_dir() && same_path(source, &target) {
             return Err(same_path_error());
         }
         Ok((meta, Some(target)))
@@ -310,10 +317,12 @@ impl Inventory<'_> {
             let target = job.target.as_ref().map(|dir| dir.join(&entry.name));
             match entry.info {
                 Err(err) => self.log.record_error(&path, &err),
-                Ok((EntryKind::Link, _)) => self.log.record_error(&path, &link_error()),
+                Ok((EntryKind::Link, _)) if !self.links => {
+                    self.log.record_error(&path, &link_error())
+                }
                 Ok((EntryKind::Other, _)) => self.log.record_error(&path, &special_file_error()),
                 Ok((EntryKind::Directory, _)) => self.add_directory(path, target, parent, enqueue),
-                Ok((EntryKind::File, snapshot)) => {
+                Ok((EntryKind::File | EntryKind::Link, snapshot)) => {
                     self.add_file(path, target, snapshot, parent, plan)
                 }
             }
@@ -329,7 +338,7 @@ impl Inventory<'_> {
         enqueue: &mut dyn FnMut(ScanJob),
     ) {
         let target_absent = if let Some(path) = &target {
-            match self.probe_target(path, true, parent) {
+            match self.probe_target(path, EntryKind::Directory, parent) {
                 Ok(meta) => meta.is_none(),
                 Err(err) => {
                     self.log.record_error(&source, &err);
@@ -377,10 +386,18 @@ impl Inventory<'_> {
     fn probe_target(
         &self,
         path: &Path,
-        directory: bool,
+        kind: EntryKind,
         parent: DestParent,
     ) -> io::Result<Option<fs::Metadata>> {
         protect_selected_source(&self.protected, path)?;
+        // Um link dá lugar a outro, sem ser seguido. A pasta ainda é conferida antes da cópia.
+        if kind == EntryKind::Link
+            && let Ok(meta) = fs::symlink_metadata(path)
+            && is_link_or_reparse(&meta)
+        {
+            return Ok(Some(meta));
+        }
+        let directory = kind == EntryKind::Directory;
         match parent {
             DestParent::Unchecked => probe_destination_path(path, directory),
             DestParent::Checked => probe_destination_leaf(path, directory),
@@ -395,7 +412,12 @@ impl Inventory<'_> {
         snapshot: &FileSnapshot,
         parent: DestParent,
     ) -> io::Result<Option<FileSnapshot>> {
-        let Some(meta) = self.probe_target(target, false, parent)? else {
+        let kind = if snapshot.is_link() {
+            EntryKind::Link
+        } else {
+            EntryKind::File
+        };
+        let Some(meta) = self.probe_target(target, kind, parent)? else {
             return Ok(None);
         };
         let current = file_snapshot_from_metadata(target, &meta);

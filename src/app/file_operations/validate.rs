@@ -78,13 +78,13 @@ fn changed_error() -> io::Error {
 }
 
 fn check_source(file: &PlannedFile, meta: &fs::Metadata) -> io::Result<FileSnapshot> {
-    if meta.is_dir() {
+    let current = file_snapshot_from_metadata(&file.source, meta);
+    if meta.is_dir() || current.is_link() != file.snapshot.is_link() {
         return Err(changed_error());
     }
-    if !meta.is_file() {
+    if !meta.is_file() && !current.is_link() {
         return Err(special_file_error());
     }
-    let current = file_snapshot_from_metadata(&file.source, meta);
     if let Some(old) = file.existing_target
         && (old.dev, old.ino) != (0, 0)
         && (old.dev, old.ino) == (current.dev, current.ino)
@@ -95,7 +95,10 @@ fn check_source(file: &PlannedFile, meta: &fs::Metadata) -> io::Result<FileSnaps
     if !current.matches_content(&file.snapshot)
         || (expected != (0, 0)
             && (current.dev, current.ino) != expected
-            && crate::platform::fs_ops::stable_file_ids(&file.source))
+            // Pela pasta: a consulta seguiria um link.
+            && crate::platform::fs_ops::stable_file_ids(
+                file.source.parent().unwrap_or(&file.source),
+            ))
     {
         return Err(changed_error());
     }
@@ -105,7 +108,9 @@ fn check_source(file: &PlannedFile, meta: &fs::Metadata) -> io::Result<FileSnaps
 impl PlannedFile {
     pub(super) fn validate_source(&self) -> io::Result<FileSnapshot> {
         let meta = fs::symlink_metadata(&self.source)?;
-        reject_symlink(&meta)?;
+        if !self.snapshot.is_link() {
+            reject_symlink(&meta)?;
+        }
         check_source(self, &meta)
     }
 
@@ -143,7 +148,15 @@ impl PlannedFile {
 
     /// Mantém o descritor aberto até a segunda conferência, imediatamente antes da publicação.
     pub(super) fn finish_read(&self, src: fs::File, cancel: &CancelToken) -> io::Result<()> {
+        use std::os::unix::fs::FileExt;
         check_source(self, &src.metadata()?)?;
+        // O `/proc` e alguns servidores montados informam um tamanho menor que o conteúdo.
+        if src.read_exact_at(&mut [0], self.snapshot.len).is_ok() {
+            return Err(io::Error::other(t!(
+                "O arquivo tem mais dados do que o tamanho informado. A cópia ficaria incompleta.",
+                "The file has more data than its reported size. The copy would be incomplete."
+            )));
+        }
         drop(src);
         if cancel.is_cancelled() {
             return Err(cancelled_error());

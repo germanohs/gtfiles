@@ -2,13 +2,16 @@
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use rawzip::{CompressionMethod, ZipArchiveWriter};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 pub use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
+use tempfile::TempDir;
 
 use gt_files::app::controller::{EventOutcome, ExplorerController};
 use gt_files::app::file_operations::{CopyConflictMode, FileOperationService};
@@ -33,6 +36,42 @@ pub fn sample_tree(root: &Path) {
         }
     }
     fs::create_dir_all(root.join("pasta.vazia")).unwrap();
+}
+
+/// Duas pastas em sistemas de arquivos diferentes: ali não há clone nem renomeação, e os dados
+/// passam mesmo pela cópia. `None` se a máquina só oferecer um.
+pub fn two_volumes() -> Option<(TempDir, TempDir)> {
+    let dev = |dir: &TempDir| fs::metadata(dir.path()).unwrap().dev();
+    let first = TempDir::new().unwrap();
+    let second = ["/dev/shm", "/var/tmp"]
+        .into_iter()
+        .filter_map(|dir| tempfile::tempdir_in(dir).ok())
+        .find(|second| dev(second) != dev(&first))?;
+    Some((first, second))
+}
+
+/// Retrato de uma árvore para comparar por conteúdo: o tipo de cada item com o resumo dos dados
+/// ou o texto do link, que nunca é seguido.
+pub fn tree(root: &Path) -> BTreeMap<PathBuf, String> {
+    fn visit(root: &Path, dir: &Path, items: &mut BTreeMap<PathBuf, String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let (path, kind) = (entry.path(), entry.file_type().unwrap());
+            let item = if kind.is_symlink() {
+                format!("link {}", fs::read_link(&path).unwrap().display())
+            } else if kind.is_dir() {
+                visit(root, &path, items);
+                "pasta".into()
+            } else {
+                let data = fs::read(&path).unwrap();
+                format!("{} bytes {:x?}", data.len(), Sha256::digest(&data))
+            };
+            items.insert(path.strip_prefix(root).unwrap().to_owned(), item);
+        }
+    }
+    let mut items = BTreeMap::new();
+    visit(root, root, &mut items);
+    items
 }
 
 pub fn create_zip_package(path: &Path, parts: &[(&str, &str)]) {
