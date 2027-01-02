@@ -50,7 +50,6 @@ pub struct SearchForm {
     subfolders: bool,
     hidden: bool,
     documents: bool,
-    use_index: bool,
     /// Modificado, criado e acessado: o começo e o fim de cada período, como digitados.
     dates: [TextEdit; 6],
     /// O calendário de cada campo de `dates`.
@@ -83,7 +82,6 @@ impl Default for SearchForm {
             subfolders: true,
             hidden: false,
             documents: false,
-            use_index: false,
             dates: Default::default(),
             calendars: Default::default(),
             more: false,
@@ -140,7 +138,6 @@ impl SearchForm {
             search_subfolders: self.subfolders,
             show_hidden: self.hidden,
             search_documents: self.documents,
-            use_index: self.use_index,
             modified: self.range(0, t!("modificação", "modified"))?,
             created: self.range(2, t!("criação", "created"))?,
             last_accessed: self.range(4, t!("acesso", "accessed"))?,

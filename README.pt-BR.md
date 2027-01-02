@@ -4,31 +4,37 @@
 
 <p align="center"><strong>Gerenciador de arquivos em Rust para Linux</strong></p>
 
-[English](README.md) · **Português** · [v2.0.12](https://github.com/germanohs/gtfiles/releases/tag/v2.0.12) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [MIT](LICENSE)
+[English](README.md) · **Português** · [v2.0.13](https://github.com/germanohs/gtfiles/releases/tag/v2.0.13) · [Manual](docs/MANUAL.pt-BR.md) · [Desempenho](docs/benchmark/README.pt-BR.md) · [Guia para agentes](AGENTS.md) · [MIT](LICENSE)
 
 O GT Files roda no **Linux (Wayland)**. Navegue por pastas em abas, copie e exclua arquivos em paralelo e pesquise no conteúdo de milhares de arquivos.
 
-**Baixar GT Files 2.0.12** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-linux-x86_64.tar.gz)
+**Baixar GT Files 2.0.13** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-linux-x86_64.tar.gz)
 
-**Novidades da 2.0.12** · Escolha onde salvar o histórico de operações e por quantos dias mantê-lo.
+**Novidades da 2.0.13** · Busca direta no conteúdo e melhorias na cópia de links simbólicos e arquivos esparsos.
 
 ![GT Files em português, com três abas abertas e o painel de detalhes](docs/images/01_explorador_escuro.pt-BR.png)
 
-**Nesta página** · [Baixar](#baixar-209) · [Novidades](#novidades-da-209) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
+**Nesta página** · [Baixar](#baixar-2013) · [Novidades](#novidades-da-2013) · [Desempenho](#desempenho) · [Funções](#funções) · [Atalhos](#atalhos-de-teclado) · [Requisitos](#requisitos) · [Compilar](#compilar-a-partir-do-código-fonte)
 
-## Baixar 2.0.12
+## Baixar 2.0.13
 
 Para conferir o download, coloque o arquivo `SHA256SUMS` na mesma pasta do pacote e execute `sha256sum --check --ignore-missing SHA256SUMS`. Em seguida, extraia o pacote em uma pasta nova.
 
 | Plataforma | Download | Depois de extrair |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-linux-x86_64.tar.gz) | Execute `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-linux-x86_64.tar.gz) | Execute `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.12) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/SHA256SUMS) · [Notas da versão](https://github.com/germanohs/gtfiles/releases/tag/v2.0.13) · [Código-fonte · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-source.zip)
 
 O pacote Linux inclui os manuais em português e inglês.
 
-## Novidades da 2.0.12
+## Novidades da 2.0.13
+
+- **Busca direta no conteúdo.** A pesquisa avançada lê os arquivos diretamente. O índice local opcional foi removido. A busca por texto ou expressão regular continua disponível, inclusive em documentos compatíveis.
+- **Cópia de arquivos.** Links simbólicos são recriados sem seguir o alvo. Arquivos esparsos mantêm as lacunas nos sistemas de arquivos compatíveis. A cópia acusa erro quando a origem contém mais dados do que o tamanho informado.
+- **Guias técnicos.** Veja as [instruções para agentes](AGENTS.md), os [limites conhecidos](docs/agentes/LIMITES.md) e o [guia do usuário e do desenvolvedor](docs/GTFiles-Guia-Usuario-Desenvolvedor.pt-BR.docx).
+
+### Novidades da 2.0.12
 
 - **Pasta do histórico.** Escolha o local em **Configurações → Histórico de operações**. O padrão é a subpasta privada `Historico` ao lado do executável. Um destino novo recebe uma cópia do histórico atual. Se já existir um banco desse perfil no destino, o GT Files abre esse banco sem mesclar registros. O banco anterior permanece na origem.
 - **Prazo de retenção.** O padrão, `0`, mantém todos os registros. Um valor positivo remove os registros vencidos do banco ativo ao aplicar, ao abrir o programa e a cada hora. A limpeza continua com a gravação pausada e preserva seus arquivos.
@@ -119,7 +125,6 @@ No Linux com glibc, o Rune pode devolver ao sistema páginas livres das bibliote
 - **Resultados** com o trecho encontrado em destaque. Em cada linha você abre o arquivo, abre a pasta já com o arquivo selecionado, copia o caminho ou arrasta o arquivo para o editor.
 - **Exportar** os resultados, com as linhas encontradas ou só a lista de caminhos.
 - **Salvar a lista de uma pasta** em texto, com tudo o que existe nela e nas subpastas.
-- **Índice local opcional** (Linux): acelera pesquisas repetidas de texto literal na mesma árvore de código.
 
 ### Acompanhar as operações
 
@@ -206,7 +211,7 @@ No X11, use o [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/ta
 
 No Linux, instale Rust estável, Clang e LLD. Os comandos abaixo preservam o número da versão.
 
-Abra um terminal na raiz do [código-fonte da 2.0.12](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-source.zip) extraído.
+Abra um terminal na raiz do [código-fonte da 2.0.13](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-source.zip) extraído.
 
 ```bash
 cargo test --locked

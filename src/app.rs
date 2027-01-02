@@ -13,5 +13,4 @@ mod regex_stream;
 pub mod search_service;
 pub mod settings_store;
 pub mod state;
-mod trigram;
 pub mod update_check;

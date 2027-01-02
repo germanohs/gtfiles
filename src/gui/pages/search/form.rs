@@ -300,13 +300,6 @@ impl GtApp {
                 f.documents,
                 |f| &mut f.documents,
             ))
-            .child(check(
-                k,
-                "search-index",
-                t!("Índice local (texto literal)", "Local index (literal text)"),
-                f.use_index,
-                |f| &mut f.use_index,
-            ))
     }
 
     /// Datas e threads, que ficam recolhidas.

@@ -7,7 +7,6 @@ name = "GTFiles"
 version = "2.0.13"
 dependencies = [
  "aho-corasick",
- "crc32fast",
  "crossbeam-channel",
  "encoding_rs",
  "flate2",

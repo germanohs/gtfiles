@@ -6,13 +6,15 @@ Esta revisão do GT Files 2.0.0 é exclusiva para Linux. As medições no mesmo 
 
 ## O que foi verificado
 
+As tabelas e os arquivos de dados a seguir são um recorte dos testes de 26 de dezembro de 2026. Para a pesquisa, mantivemos os casos de leitura direta. As contagens se referem aos casos incluídos neste recorte.
+
 | Ambiente | Casos distintos aprovados | Cobertura |
 |---|---:|---|
-| Linux x64 | 422 | 412 testes funcionais, incluindo área de transferência Wayland e regra do KWin, e 10 testes de carga ou medição |
-| Linux sem interface | 231 | Parte da mesma cobertura com os recursos gráficos desativados |
+| Linux x64 | 421 | 411 testes funcionais, incluindo área de transferência Wayland e regra do KWin, e 10 testes de carga ou medição |
+| Linux sem interface | 230 | Parte da mesma cobertura com os recursos gráficos desativados |
 | Kit de interface | 12 | Biblioteca, idioma e galeria de exemplos |
 
-Os [casos do GT Files](gtfiles-2026-12-26/testes.csv) incluem os testes opcionais chamados separadamente. As configurações compartilham casos. A contagem de execuções no CSV corresponde a uma bateria por configuração. Os 412 casos funcionais passaram em depuração e em modo otimizado. Repetimos os mesmos 412 com AddressSanitizer e detecção de vazamentos, sem erros. O Clippy passou com e sem os recursos gráficos.
+Os [casos do GT Files](gtfiles-2026-12-26/testes.csv) incluem os testes opcionais chamados separadamente. As configurações compartilham casos. A contagem de execuções no CSV corresponde a uma bateria por configuração. Os 411 casos funcionais passaram em depuração e em modo otimizado. Repetimos esses testes com AddressSanitizer e detecção de vazamentos, sem erros. O Clippy passou com e sem os recursos gráficos.
 
 - **Duplicar** agora aparece no menu da lista, da árvore de pastas e dos resultados. O teste incluiu um documento com extensão, nome já ocupado, pasta com subpasta vazia, seleção mista e resultados vindos de pastas diferentes. Cada cópia ficou ao lado da sua origem. Um único desfazer reverteu o lote.
 - **Na janela do executável de distribuição**, o clique direito mostrou a opção **Duplicar** para um arquivo e uma pasta. Foram criados `Relatório (2).txt` e `Aplicativo (2)/src/main.rs`. As cópias e os originais coincidiram byte a byte. Após fechar e reabrir o aplicativo, o perfil **Maquina DEV** manteve os limites de cópia e exclusão.
@@ -21,7 +23,7 @@ Os [casos do GT Files](gtfiles-2026-12-26/testes.csv) incluem os testes opcionai
 
 ## Conferência da versão exclusiva para Linux
 
-Em uma execução do teste otimizado `lista_enorme`, o primeiro quadro levou 3,0 ms com 10 mil itens, 3,3 ms com 100 mil e 6,4 ms com 1 milhão. A busca literal em 10 mil arquivos retornou os mesmos 2 mil resultados, com a mesma assinatura, com o índice opcional ligado e desligado. As cópias para Btrfs passaram nas verificações de conteúdo e de interrupção.
+Em uma execução do teste otimizado `lista_enorme`, o primeiro quadro levou 3,0 ms com 10 mil itens, 3,3 ms com 100 mil e 6,4 ms com 1 milhão. A busca literal em 10 mil arquivos retornou 2 mil resultados. As cópias para Btrfs passaram nas verificações de conteúdo e de interrupção.
 
 ## Listas e busca
 
@@ -59,9 +61,9 @@ Em um teste separado, o mesmo leitor alimentou cada versão do ordenador com pas
 
 ## Pesquisa de conteúdo
 
-A pesquisa padrão lê os arquivos diretamente. Não há indexação por SQLite. O reconhecimento de um cabeçalho de banco permite pular binários durante a busca em texto. No Linux, o índice opcional grava bitmaps de trigramas em um formato próprio. Um teste em ambiente vazio confirmou que a busca direta não criou cache. Desativar o índice depois de uma pesquisa manteve os dados do cache intactos.
+A pesquisa lê os arquivos diretamente. O reconhecimento de cabeçalhos de bancos de dados permite pular binários durante a busca em texto.
 
-Em 100 mil arquivos, 50 execuções combinaram cinco tipos de consulta, cinco repetições e duas configurações do índice. As contagens e os resumos dos resultados coincidiram em todos os pares. A primeira consulta literal com criação do índice levou 226,28 ms. A mediana das cinco consultas literais, incluindo a primeira, passou de 36,68 ms na leitura direta para 26,28 ms com a opção ligada. O índice atende apenas consultas compatíveis. A expressão regular continuou pela leitura normal. Uma alteração com o mesmo tamanho e horário de modificação também foi detectada. [Consultas por rodada](gtfiles-2026-12-26/busca.csv)
+Em 100 mil arquivos, as 25 execuções de leitura direta cobriram cinco tipos de consulta, com cinco repetições cada. As contagens e os resumos dos resultados permaneceram iguais entre as repetições de cada consulta. A mediana das cinco buscas literais (`literal`), incluindo a primeira, foi de 36,68 ms. [Consultas por rodada](gtfiles-2026-12-26/busca.csv)
 
 ## Janela, recarga e uso contínuo
 

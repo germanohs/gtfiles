@@ -7,9 +7,7 @@ use std::io;
 use std::path::Path;
 use thiserror::Error;
 
-pub use self::encoding::{
-    ResolvedEncoding, StrictStreamDecoder, detect_encoding, resolve_encoding,
-};
+pub use self::encoding::{ResolvedEncoding, StrictStreamDecoder, resolve_encoding};
 pub(super) use self::plain::{READ_BUFFER_SIZE, Source, search_plain_text, with_encoding_fallback};
 pub use crate::core::binary_filter::is_document_path;
 use crate::core::binary_filter::{DocumentKind, document_kind};

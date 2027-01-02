@@ -6,7 +6,7 @@ pub const APP_NAME: &str = env!("GT_APP_NAME");
 pub const APP_VERSION: &str = env!("GT_APP_VERSION");
 /// Data e hora local da build (dd/mm/aaaa HH:MM:SS).
 pub const BUILD_DATE: &str = env!("GT_BUILD_DATE");
-/// Perfil do Cargo (`release` ou `debug`).
+/// Perfil de compilação (`release`, `debug` ou um perfil local como `rapido`).
 pub const BUILD_PROFILE: &str = env!("GT_BUILD_PROFILE");
 /// Versão do compilador usada.
 pub const RUSTC_VERSION: &str = env!("GT_RUSTC_VERSION");

@@ -55,7 +55,6 @@ kit-rune = { path = "vendor/kit-rune", optional = true }
 libc = "0.2.191"
 # Pesquisa por conteúdo: arquivos de 128 KiB ou mais são varridos direto do cache do sistema.
 memmap2 = "0.9.12"
-crc32fast = "1.5.6"
 tikv-jemallocator = "0.7.0"
 inotify = { version = "0.11.5", default-features = false }
 sha2 = "0.11.1"

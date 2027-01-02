@@ -14,6 +14,8 @@ export CARGO_TARGET_DIR="$PWD/target/package-$(tr -d '\r\n' < VERSION)/linux"
 export RUSTFLAGS="--remap-path-prefix=$PWD=/build/gtfiles --remap-path-prefix=$HOME=/build -C target-cpu=x86-64"
 
 target=x86_64-unknown-linux-gnu
+# O RUSTFLAGS do pacote substitui as opções locais, inclusive o linker.
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang
 sysroot="$PWD/target/debian12"
 [[ -d "$sysroot" ]] || python3 -I scripts/release/sysroot.py
 gcc="$sysroot/usr/lib/gcc/x86_64-linux-gnu/12"

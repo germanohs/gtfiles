@@ -338,10 +338,6 @@ pub fn try_detect_bom(sample: &[u8]) -> Option<(ResolvedEncoding, usize)> {
     }
 }
 
-pub fn detect_encoding(sample: &[u8]) -> Result<(ResolvedEncoding, usize), ContentReadError> {
-    resolve_encoding(sample, ContentEncoding::Automatic)
-}
-
 pub fn resolve_encoding(
     sample: &[u8],
     selection: ContentEncoding,

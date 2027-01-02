@@ -2,7 +2,7 @@
 
 [English](MANUAL.md) | **Português**
 
-Este manual descreve o **GT Files 2.0.12** no Linux com Wayland.
+Este manual descreve o **GT Files 2.0.13** no Linux com Wayland.
 
 ## Sumário
 
@@ -26,7 +26,7 @@ Este manual descreve o **GT Files 2.0.12** no Linux com Wayland.
 
 ## 1. Instalar e abrir
 
-Baixe o [pacote da versão 2.0.12](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
+Baixe o [pacote da versão 2.0.13](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-linux-x86_64.tar.gz) e extraia os arquivos. Execute `./GTFiles` dentro da pasta extraída. Para abrir uma pasta específica, use `./GTFiles ~/Documentos`.
 
 Na primeira abertura, o GT Files registra o atalho na categoria Sistema. Para atualizar o menu sem abrir o programa, execute `bash assets/install-desktop-icon.sh` dentro da pasta extraída. Para instalar pelo código-fonte, execute `bash assets/install-desktop-icon.sh "/caminho/para/GTFiles"` na raiz do projeto. Use o caminho da instalação principal para manter o menu apontando para ela.
 
@@ -169,7 +169,7 @@ Ao desfazer uma cópia ou duplicação, confira os caminhos antes de confirmar. 
 - **Opções**: Subpastas, Diferenciar maiúsculas, Palavra inteira, Ocultos e DOCX/XLSX/PPTX/PDF (procura também dentro desses documentos).
 - **Datas e threads**: intervalos de data de modificação, criação e acesso, e o número de threads de leitura.
 
-Arquivos binários (imagens, vídeos, executáveis) são reconhecidos e ignorados na pesquisa por conteúdo.
+A cada pesquisa por conteúdo, o GT Files lê diretamente os arquivos que passaram pelos filtros de nome e data. Arquivos binários, como imagens, vídeos e executáveis, são ignorados. Para reduzir a leitura em pastas grandes, indique uma extensão em **Nome**, por exemplo `*.rs`.
 
 Os resultados usam as mesmas colunas da lista do Explorador, com **Local** sempre à vista, e as linhas encontradas aparecem embaixo de cada arquivo. Ordenar, mudar de lugar e mudar a largura funcionam do mesmo jeito; a ordem e as larguras valem para as duas listas, e a ordenação é de cada uma. A exportação segue a ordem da tela.
 
@@ -182,16 +182,6 @@ O total inclui todas as linhas encontradas. A prévia mostra até 200 linhas por
 O menu de contexto de cada resultado permite abrir o arquivo, abrir a pasta com o arquivo selecionado ou copiar o caminho. **Exportar com linhas…** grava os caminhos e as prévias exibidas. **Exportar caminhos…** grava só a lista de arquivos.
 
 **Salvar a lista de uma pasta.** No menu de contexto, **Salvar lista de pastas e arquivos…** grava em um arquivo de texto tudo o que existe na pasta e nas subpastas.
-
-### Índice local opcional no Linux
-
-Por padrão, a pesquisa lê os arquivos diretamente. Quando você ativa o índice, o GT Files grava os dados em arquivos binários próprios.
-
-Em **Pesquisa avançada**, marque **Índice local (texto literal)** para repetir pesquisas em uma árvore de código. A primeira pesquisa constrói o índice e pode demorar mais. Cada nova busca confere os metadados e relê os candidatos. Para fontes ABL antigos, mantenha a opção de UTF-8 com fallback para Windows-1252.
-
-O índice usa trigramas para termos ASCII com três ou mais bytes. Arquivos acima de 1 MiB, documentos e codificações incompatíveis seguem pelo leitor habitual. O limite por raiz é de 150 mil registros. A identificação por dispositivo, inode, tamanho e data de alteração do inode depende da precisão do sistema de arquivos. Prefira a varredura direta em sistemas remotos ou com horários de baixa resolução.
-
-Os bitmaps podem revelar fragmentos do conteúdo. Ficam no diretório privado `$XDG_CACHE_HOME/gtfiles-trigrams-v1` ou `~/.cache/gtfiles-trigrams-v1`. Para descartar o índice, feche o programa e remova apenas esse diretório de cache. Desmarcar a opção faz a busca direta sem apagar o índice.
 
 ## 9. Operações e desempenho
 

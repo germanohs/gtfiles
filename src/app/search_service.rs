@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use self::counters::SearchCounters;
 use self::run::SearchRun;
-use crate::app::trigram;
 use crate::core::matcher::FileSearchMatcher;
 use crate::core::models::{ContentSearchSummary, ExplorerItem};
 use crate::core::operation_progress::{CancelToken, PeriodicReporter};
@@ -181,29 +180,17 @@ impl FileSearchService {
         } else {
             1
         };
-        let index = if request.use_index && query.is_literal_content() {
-            trigram::Index::open(&root, query.literal_content())
-        } else {
-            None
-        };
         let search = SearchRun {
             request,
             query: &query,
             cancel: &cancel,
             counters: &counters,
-            index: index.as_ref(),
         };
         let shards = if cancel.is_cancelled() {
             Vec::new()
         } else {
             search.run(root, walk_threads, job.budget(request.content_workers))?
         };
-        if let Some(index) = index
-            && !cancel.is_cancelled()
-        {
-            // Um erro ao gravar o cache não invalida os resultados já conferidos.
-            let _ = index.save(&cancel);
-        }
         let files = merge_shards(shards);
         drop(reporter);
         if let Some(cb) = cb {

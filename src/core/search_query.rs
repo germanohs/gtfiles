@@ -65,8 +65,6 @@ pub struct SearchRequest {
     pub contents_mode: ContentSearchMode,
     pub content_encoding: ContentEncoding,
     pub content_workers: usize,
-    /// Opt-in local cache for repeated literal searches.
-    pub use_index: bool,
     pub match_case: bool,
     pub whole_word: bool,
     pub search_subfolders: bool,
@@ -88,7 +86,6 @@ impl Default for SearchRequest {
             contents_mode: ContentSearchMode::Literal,
             content_encoding: ContentEncoding::Automatic,
             content_workers: cpus,
-            use_index: false,
             match_case: false,
             whole_word: false,
             search_subfolders: false,

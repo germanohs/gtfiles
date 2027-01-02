@@ -2,7 +2,7 @@
 
 **English** | [Português](MANUAL.pt-BR.md)
 
-This manual covers **GT Files 2.0.12** on Linux with Wayland.
+This manual covers **GT Files 2.0.13** on Linux with Wayland.
 
 The interface is available in Portuguese and English. It follows the system language, and you can change it in Settings → Appearance → Language. This manual uses the labels of the English interface; the [Portuguese manual](MANUAL.pt-BR.md) uses the Portuguese ones.
 
@@ -28,7 +28,7 @@ The interface is available in Portuguese and English. It follows the system lang
 
 ## 1. Install and run
 
-Download and extract the [2.0.12 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
+Download and extract the [2.0.13 package](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-linux-x86_64.tar.gz). Run `./GTFiles` in the extracted folder. To open a specific folder, run `./GTFiles ~/Documents`.
 
 On first launch, GT Files registers a menu entry in the System category. To update the menu without launching the app, run `bash assets/install-desktop-icon.sh` in the extracted directory. To install the launcher from the source tree, run `bash assets/install-desktop-icon.sh "/path/to/GTFiles"` in the project root. Use your main installation path to keep the menu pointing to it.
 
@@ -171,7 +171,7 @@ When undoing a copy or duplication, check the paths before confirming. If the sc
 - **Options**: Subfolders, Match case, Whole word, Hidden files and DOCX/XLSX/PPTX/PDF (also searches inside those documents).
 - **Dates and threads**: ranges for the modified, created and accessed dates, and the number of reading threads.
 
-Binary files (images, videos, executables) are recognized and skipped in the content search.
+Each content search reads files directly after applying the name and date filters. GT Files skips binary files such as images, videos and executables. To read fewer files in a large folder, enter a pattern such as `*.rs` in **Name**.
 
 The results use the same columns as the Explorer list, with **Location** always shown, and the matching lines appear under each file. Sorting, moving and resizing work the same way; the order and widths apply to both lists, and each list keeps its own sorting. The export follows the order on screen.
 
@@ -184,16 +184,6 @@ The total includes all matching lines. The preview shows up to 200 lines per fil
 Use the context menu of a result to open the file, open its folder with the file selected, or copy its path. **Export with lines…** saves the paths and their previews. **Export paths…** saves only the file list.
 
 **Saving the listing of a folder.** In the context menu, **Save list of folders and files…** writes to a text file everything that exists in the folder and its subfolders.
-
-### Optional local index on Linux
-
-By default, search reads files directly. When you enable indexing, GT Files stores the index in its own binary files.
-
-In **Advanced search**, enable **Local index (literal text)** for repeated searches in source trees. Building the index can slow down the first search. Each subsequent search checks file metadata and reads candidate files to verify matches. Keep the UTF-8 option with Windows-1252 fallback for legacy ABL sources.
-
-The index uses trigrams for ASCII terms of three bytes or more. Files over 1 MiB, documents and incompatible encodings use the normal reader. A root holds up to 150,000 entries. Identity checks use the device, inode, size and inode change time. Prefer direct scanning on network volumes or filesystems with coarse timestamps.
-
-Bitmaps can reveal content fragments. They reside in the private directory `$XDG_CACHE_HOME/gtfiles-trigrams-v1` or `~/.cache/gtfiles-trigrams-v1`. To discard the index, close the program and remove only that cache directory. Clearing the checkbox switches to direct search while keeping the cache.
 
 ## 9. Operations and performance
 

@@ -2,7 +2,7 @@
 //!
 //! * `cargo build --release` → incrementa o patch em `VERSION` (ex.: 0.0.7 → 0.0.8), grava a data/hora
 //!   local em `BUILD_DATE` e sincroniza `version` do `[package]` no `Cargo.toml`.
-//! * builds de depuração (`cargo build`, `cargo test`) → apenas leem os valores atuais, sem incrementar.
+//! * perfis locais, como `debug` e `rapido` → apenas leem os valores atuais, sem incrementar.
 //!
 //! Os valores chegam ao código como `env!("GT_APP_VERSION")`, `env!("GT_BUILD_DATE")` e
 //! `env!("GT_BUILD_PROFILE")`, exibidos no título da janela, em Propriedades e em Sobre.
@@ -35,11 +35,21 @@ fn main() {
         .or_else(|| env::var("CARGO_PKG_VERSION").ok())
         .unwrap_or_else(|| "0.0.0".to_string());
 
-    let profile = env::var("PROFILE").unwrap_or_default();
+    // PROFILE também vale "release" em perfis derivados. OUT_DIR fica em <perfil>/build/.../out.
+    let out = env::var_os("OUT_DIR").expect("OUT_DIR");
+    let profile = Path::new(&out)
+        .ancestors()
+        .find(|dir| dir.ends_with("build"))
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown");
 
     // `GT_NO_BUMP=1` permite compilar em release (ex.: benchmarks) sem gerar nova versão.
+    if profile == "release" {
+        println!("cargo:rerun-if-env-changed=GT_NO_BUMP");
+    }
     let no_bump = env::var("GT_NO_BUMP").is_ok_and(|v| v == "1");
-    println!("cargo:rerun-if-env-changed=GT_NO_BUMP");
     let (final_version, final_date) = if profile == "release" && !no_bump {
         // Só uma versão nova exige repetir o carimbo a cada compilação.
         println!("cargo:rerun-if-changed=.gt_always_trigger_release_stamp");

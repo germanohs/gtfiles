@@ -39,7 +39,6 @@ Linux,com interface,app::settings_store::settings_writer_keeps_order_and_skips_s
 Linux,com interface,app::state::tests::multitask_operation_helpers_manage_concurrent_tasks,ok,1
 Linux,com interface,app::state::tests::tabs_keep_search_sort_and_history_when_an_earlier_tab_closes,ok,1
 Linux,com interface,app::state::tests::tabs_manage_independent_paths_and_history,ok,1
-Linux,com interface,app::trigram::tests::validates_identity_and_handles_corruption,ok,1
 Linux,com interface,app::update_check::tests::only_newer_published_releases_with_a_package_count,ok,1
 Linux,com interface,archives::archive_name_cannot_be_a_path_or_special_component,ok,1
 Linux,com interface,archives::archive_names_are_recognized,ok,1
@@ -458,7 +457,6 @@ Linux,sem interface,app::settings_store::settings_writer_keeps_order_and_skips_s
 Linux,sem interface,app::state::tests::multitask_operation_helpers_manage_concurrent_tasks,ok,1
 Linux,sem interface,app::state::tests::tabs_keep_search_sort_and_history_when_an_earlier_tab_closes,ok,1
 Linux,sem interface,app::state::tests::tabs_manage_independent_paths_and_history,ok,1
-Linux,sem interface,app::trigram::tests::validates_identity_and_handles_corruption,ok,1
 Linux,sem interface,app::update_check::tests::only_newer_published_releases_with_a_package_count,ok,1
 Linux,sem interface,archives::archive_name_cannot_be_a_path_or_special_component,ok,1
 Linux,sem interface,archives::archive_names_are_recognized,ok,1

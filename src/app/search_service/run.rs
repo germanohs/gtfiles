@@ -15,7 +15,6 @@ use crate::app::content_reader::{
 };
 use crate::app::find_text_worker::FindTextContentWorker;
 use crate::app::regex_stream;
-use crate::app::trigram;
 use crate::core::binary_filter::is_skippable_binary_extension;
 use crate::core::models::ContentSearchSummary;
 use crate::core::operation_progress::CancelToken;
@@ -34,41 +33,33 @@ const CANDIDATE_BATCH_BYTES: u64 = 1024 * 1024;
 /// quando os leitores não dão conta.
 const CANDIDATE_QUEUE_BATCHES: usize = 32;
 
-pub(super) type Candidates = Vec<FileSearchMatch>;
+type Candidates = Vec<FileSearchMatch>;
 
 /// Fila dos leitores de conteúdo e quantos eles são.
-type ReadQueue<'a> = (&'a Sender<Vec<ReadJob>>, usize);
-
-/// A fila é limitada por quantidade e bytes. Em acertos durante a criação do índice,
-/// o leitor recebe os próprios bytes já lidos pelo scanner.
-struct ReadJob {
-    file: FileSearchMatch,
-    data: Option<Box<[u8]>>,
-}
+type ReadQueue<'a> = (&'a Sender<Candidates>, usize);
 
 /// O que um leitor de pastas acumula.
 #[derive(Default)]
 struct Batch {
     unreported: u64,
+    /// Resultados por nome e data ou o próximo lote para os leitores de conteúdo.
     files: Candidates,
-    queued: Vec<ReadJob>,
     bytes: u64,
     since: Option<Instant>,
-    scratch: trigram::Scratch,
 }
 
 impl Batch {
-    fn push(&mut self, candidate: ReadJob, limit: usize) -> Option<Vec<ReadJob>> {
+    fn push(&mut self, candidate: FileSearchMatch, limit: usize) -> Option<Candidates> {
         let age = self.since.get_or_insert_with(Instant::now).elapsed();
-        self.bytes = self.bytes.saturating_add(candidate.file.length);
-        self.queued.push(candidate);
-        if self.queued.len() >= limit
+        self.bytes = self.bytes.saturating_add(candidate.length);
+        self.files.push(candidate);
+        if self.files.len() >= limit
             || self.bytes >= CANDIDATE_BATCH_BYTES
             || age >= Duration::from_millis(25)
         {
             self.bytes = 0;
             self.since = None;
-            return Some(std::mem::take(&mut self.queued));
+            return Some(std::mem::take(&mut self.files));
         }
         None
     }
@@ -80,7 +71,6 @@ pub(super) struct SearchRun<'a> {
     pub(super) query: &'a CompiledSearchQuery,
     pub(super) cancel: &'a CancelToken,
     pub(super) counters: &'a SearchCounters,
-    pub(super) index: Option<&'a trigram::Index>,
 }
 
 impl SearchRun<'_> {
@@ -147,7 +137,7 @@ impl SearchRun<'_> {
         })
     }
 
-    fn read_batches(&self, rx: Receiver<Vec<ReadJob>>, stream_regex: bool) -> Candidates {
+    fn read_batches(&self, rx: Receiver<Candidates>, stream_regex: bool) -> Candidates {
         let options = self.request;
         // Cada leitor de regex possui seu cache de execução. A busca literal
         // compartilha a consulta e usa um único conjunto de buffers por leitor.
@@ -165,17 +155,11 @@ impl SearchRun<'_> {
         let mut regex_buffer = stream_regex.then(Vec::new);
         let mut hits = Vec::new();
         for batch in rx {
-            for ReadJob { mut file, data } in batch {
+            for mut file in batch {
                 if self.cancel.is_cancelled() {
                     return hits;
                 }
-                let result = self.read_file(
-                    &file,
-                    data.as_deref(),
-                    query,
-                    literal.as_mut(),
-                    regex_buffer.as_mut(),
-                );
+                let result = self.read_file(&file, query, literal.as_mut(), regex_buffer.as_mut());
                 match result {
                     Ok(Some(mut summary)) => {
                         // A capacidade extra de cada prévia se acumula em buscas amplas.
@@ -205,7 +189,6 @@ impl SearchRun<'_> {
     fn read_file(
         &self,
         file: &FileSearchMatch,
-        data: Option<&[u8]>,
         query: &CompiledSearchQuery,
         literal: Option<&mut FindTextContentWorker>,
         regex_buffer: Option<&mut Vec<u8>>,
@@ -215,9 +198,7 @@ impl SearchRun<'_> {
         let read =
             || TextContentReader::read(path, self.request.search_documents, encoding, self.cancel);
         if let Some(worker) = literal {
-            let summary = if let Some(bytes) = data {
-                worker.search_bytes(bytes, self.cancel)?
-            } else if is_document_path(path) {
+            let summary = if is_document_path(path) {
                 worker.search_text(&read()?, self.cancel)?
             } else {
                 worker.search_file(path, self.cancel)?
@@ -256,19 +237,15 @@ impl SearchRun<'_> {
         );
         let mut hits = Vec::new();
         for batch in batches {
-            if let Some(idx) = self.index {
-                let mut scratch = batch.scratch;
-                idx.submit(&mut scratch);
-            }
             counters
                 .examined
                 .fetch_add(batch.unreported, Ordering::Relaxed);
-            if let Some((tx, _)) = queue
-                && !batch.queued.is_empty()
-            {
-                let _ = tx.send(batch.queued);
+            if batch.files.is_empty() {
+                continue;
             }
-            if !batch.files.is_empty() {
+            if let Some((tx, _)) = queue {
+                let _ = tx.send(batch.files);
+            } else {
                 hits.push(batch.files);
             }
         }
@@ -296,8 +273,13 @@ impl SearchRun<'_> {
         WalkDecision::Skip
     }
 
-    /// Aplica os filtros a um arquivo, do mais barato ao que precisa abrir o arquivo.
-    fn candidate(&self, entry: &DirEntry, name: OsString, batch: &mut Batch) -> Option<ReadJob> {
+    /// Filtra por nome e extensão antes de consultar os metadados. Só os leitores abrem o arquivo.
+    fn candidate(
+        &self,
+        entry: &DirEntry,
+        name: OsString,
+        batch: &mut Batch,
+    ) -> Option<FileSearchMatch> {
         let (request, counters, query) = (self.request, self.counters, self.query);
         // Um incremento global por grupo evita disputar o contador a cada nome.
         batch.unreported += 1;
@@ -330,37 +312,23 @@ impl SearchRun<'_> {
         if !query.matches_dates(modified, created, meta.accessed().ok()) {
             return None;
         }
-        let data = match self.index {
-            Some(index) if !is_document_path(&path) => {
-                match index.probe(&path, &meta, &mut batch.scratch) {
-                    trigram::Probe::Skip => return None,
-                    trigram::Probe::Read => None,
-                    trigram::Probe::Buffered(bytes) => Some(bytes),
-                }
-            }
-            _ => None,
-        };
-        Some(ReadJob {
-            file: FileSearchMatch {
-                full_path: path,
-                // A maioria dos candidatos à leitura não tem o texto: o nome deles só é montado
-                // quando um leitor guarda o resultado.
-                name: if query.has_contents() {
-                    String::new()
-                } else {
-                    name.into_string()
-                        .unwrap_or_else(|s| s.to_string_lossy().into_owned())
-                },
-                created: created.and_then(|t| Timestamp::try_from(t).ok()),
-                modified: modified.and_then(|t| Timestamp::try_from(t).ok()),
-                length: meta.len(),
-                content_matches: None,
+        Some(FileSearchMatch {
+            full_path: path,
+            // Com filtro de conteúdo, o leitor só monta o nome se encontrar o texto.
+            name: if query.has_contents() {
+                String::new()
+            } else {
+                name.into_string()
+                    .unwrap_or_else(|s| s.to_string_lossy().into_owned())
             },
-            data,
+            created: created.and_then(|t| Timestamp::try_from(t).ok()),
+            modified: modified.and_then(|t| Timestamp::try_from(t).ok()),
+            length: meta.len(),
+            content_matches: None,
         })
     }
 
-    fn accept(&self, candidate: ReadJob, batch: &mut Batch, queue: Option<ReadQueue<'_>>) {
+    fn accept(&self, candidate: FileSearchMatch, batch: &mut Batch, queue: Option<ReadQueue<'_>>) {
         if let Some((tx, readers)) = queue {
             let limit = if tx.len() < readers / 2 {
                 16
@@ -371,7 +339,7 @@ impl SearchRun<'_> {
                 let _ = tx.send(files);
             }
         } else if self.counters.claim_without_content(self.cancel) {
-            batch.files.push(candidate.file);
+            batch.files.push(candidate);
         }
     }
 }
@@ -407,7 +375,6 @@ mod tests {
             query: &query,
             cancel: &cancel,
             counters: &counters,
-            index: None,
         };
         let hits = run.run(dir.path().to_owned(), 4, 2).unwrap();
         (hits.into_iter().flatten().collect(), counters, cancel)

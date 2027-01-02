@@ -4,31 +4,37 @@
 
 <p align="center"><strong>A Rust file manager for Linux</strong></p>
 
-**English** · [Português](README.pt-BR.md) · [v2.0.12](https://github.com/germanohs/gtfiles/releases/tag/v2.0.12) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [MIT](LICENSE)
+**English** · [Português](README.pt-BR.md) · [v2.0.13](https://github.com/germanohs/gtfiles/releases/tag/v2.0.13) · [Manual](docs/MANUAL.md) · [Benchmarks](docs/benchmark/README.md) · [Agent guide (PT-BR)](AGENTS.md) · [MIT](LICENSE)
 
 GT Files runs on **Linux (Wayland)**. Browse folders in tabs, copy and delete files in parallel, and search the contents of thousands of files.
 
-**Download GT Files 2.0.12** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-linux-x86_64.tar.gz)
+**Download GT Files 2.0.13** · [Linux x64](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-linux-x86_64.tar.gz)
 
-**New in 2.0.12** · Choose where to save operation history and how many days to keep it.
+**New in 2.0.13** · Direct content search and improved copying of symbolic links and sparse files.
 
 ![GT Files with three open tabs and the details pane](docs/images/01_explorador_escuro.png)
 
-**On this page** · [Download](#download-209) · [What changed](#what-changed-in-209) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
+**On this page** · [Download](#download-2013) · [What changed](#what-changed-in-2013) · [Performance](#performance) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Requirements](#requirements) · [Build](#build-from-source)
 
-## Download 2.0.12
+## Download 2.0.13
 
 To verify the download, put `SHA256SUMS` next to the archive and run `sha256sum --check --ignore-missing SHA256SUMS`. Then extract the package into a new folder.
 
 | Platform | Download | After extraction |
 |---|---|---|
-| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-linux-x86_64.tar.gz) | Run `./GTFiles` |
+| Linux x64 · Wayland · glibc 2.35+ | [GTFiles · tar.gz](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-linux-x86_64.tar.gz) | Run `./GTFiles` |
 
-[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.12) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-source.zip)
+[SHA-256](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/SHA256SUMS) · [Release notes](https://github.com/germanohs/gtfiles/releases/tag/v2.0.13) · [Source code · ZIP](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-source.zip)
 
 The Linux package includes English and Portuguese manuals.
 
-## What changed in 2.0.12
+## What changed in 2.0.13
+
+- **Direct content search.** Advanced search reads files directly. The optional local index was removed. Search by text or regular expression, including inside supported documents.
+- **File copies.** Symbolic links are recreated without following their targets. Sparse files retain their holes on supported file systems. Copies report an error if the source has more data than its reported size.
+- **Technical guides.** See the [agent guide](AGENTS.md), [known limits](docs/agentes/LIMITES.md) and the [Portuguese user and developer guide](docs/GTFiles-Guia-Usuario-Desenvolvedor.pt-BR.docx).
+
+### New in 2.0.12
 
 - **History folder.** Choose a folder in **Settings → Operation history**. The default is a private `Historico` subfolder next to the executable. A new destination receives a copy of the current history. If a database for this profile already exists there, GT Files opens it without merging. The previous database stays in place.
 - **Days to keep.** The default, `0`, keeps all records. A positive value removes expired entries from the active database when applied, at startup and hourly. This continues while recording is paused and leaves your files intact.
@@ -119,7 +125,6 @@ On Linux with glibc, Rune can return unused pages from C libraries to the system
 - **Results** with the matching text highlighted. On each row you can open the file, open its folder with the file selected, copy the path or drag the file to your editor.
 - **Export** the results, with the matching lines or only the list of paths.
 - **Save a folder listing** as text, with everything in the folder and its subfolders.
-- **Optional local index** (Linux): speeds up repeated literal-text searches in the same source tree.
 
 ### Track operations
 
@@ -206,7 +211,7 @@ On X11, use [GT Files 0.0.20](https://github.com/germanohs/gtfiles/releases/tag/
 
 On Linux, install stable Rust, Clang and LLD. The following commands preserve the release number.
 
-Open a terminal in the root of the extracted [2.0.12 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.12/GTFiles-2.0.12-source.zip).
+Open a terminal in the root of the extracted [2.0.13 source archive](https://github.com/germanohs/gtfiles/releases/download/v2.0.13/GTFiles-2.0.13-source.zip).
 
 ```bash
 cargo test --locked

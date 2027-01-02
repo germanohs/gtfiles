@@ -3,12 +3,17 @@
 # Limita a fragmentação entre as arenas dos leitores de conteúdo.
 JEMALLOC_SYS_WITH_MALLOC_CONF = "background_thread:true,dirty_decay_ms:500,muzzy_decay_ms:0,narenas:32"
 
-[target.x86_64-unknown-linux-gnu]
-linker = "clang"
-rustflags = [
-    "-C", "target-cpu=native",
-    "-C", "link-arg=-fuse-ld=lld",
-    "-C", "link-arg=-Wl,--as-needed",
-    "-C", "link-arg=-Wl,--gc-sections",
-    "-C", "link-arg=-Wl,--icf=safe",
+[alias]
+# Cargo 1.100+: cargo rapido check, cargo rapido build, cargo rapido test.
+rapido = [
+    "--config", 'build.profile="rapido"',
+    "--config", 'target.x86_64-unknown-linux-gnu.rustflags=""',
+    "--config", 'env.GT_NO_BUMP="1"',
 ]
+
+[target.x86_64-unknown-linux-gnu]
+# Uma string pode ser substituída pelo atalho; o Cargo concatenaria listas.
+rustflags = """
+    -C linker=clang -C target-cpu=native -C link-arg=-fuse-ld=lld
+    -C link-arg=-Wl,--as-needed -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=safe
+"""

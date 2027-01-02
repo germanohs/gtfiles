@@ -29,7 +29,6 @@ fn release_comparison() {
     assert!(!work.starts_with(&root));
     let mode = env::var("GT_CASE").unwrap();
     let mut req = SearchRequest {
-        use_index: env::var_os("GT_INDEX").is_some(),
         search_subfolders: true,
         show_hidden: true,
         ..Default::default()

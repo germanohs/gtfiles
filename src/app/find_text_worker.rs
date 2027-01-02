@@ -133,21 +133,6 @@ impl FindTextContentWorker {
         res
     }
 
-    pub(super) fn search_bytes(
-        &mut self,
-        data: &[u8],
-        cancel: &CancelToken,
-    ) -> Result<ContentSearchSummary, ContentReadError> {
-        self.search_source(
-            &mut Source::Mem {
-                data,
-                pos: 0,
-                prefiltered: None,
-            },
-            cancel,
-        )
-    }
-
     fn search_open_file(
         &mut self,
         file: &mut File,
